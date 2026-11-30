@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v123; puente versión 56). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v124; puente versión 57). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -133,3 +133,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Varios meses** (`d.meses` en `pas_cotizar` / `pas_verificar`): `pasCotizarBase_` cobra cada mes con su tarifa (Estándar 50 o 60 según `pasDeclEnFecha_`) y devuelve `multi: [{anio, mes, texto, enFecha, monto}]`; rechaza meses ya recepcionados o futuros. Sin código de referido, billetera ni cumpleaños (`pasAplicarExtras_`, `pasCumple`). `pasConfirmar` crea **una recepción por mes** (cada una con su N° de recepción y recibo, su período e importe; mismo `compNroOperacion`) unidas por `pagoGrupo` `{id: "P<1.er N°>", orden, meses, total, periodos}`, y envía una Orden por mes.
 - **QR sin importe:** Panel → Pasarela → QR por importe → «QR sin importe» (`config/qr_libre`). `pas_cotizar` lo usa cuando el total no tiene QR propio (`qrLibre: true`) y la pasarela pide escribir el monto exacto. La IA sigue exigiendo el monto exacto.
 - Término de la declaración actualizado (`PAS_TERMINOS_VERSION` 2026-11-30). Facturación todavía no usa el historial (siguiente paso).
+
+### v124 · Pasarela: pagar por adelantado el mes siguiente si está al día (puente 57)
+- Si el cliente ya tiene recepcionado el mes en curso (`calcPend` → `alDia` con `adel`), la pasarela le sugiere el mes siguiente por adelantado (aviso, opción «📌 por adelantado» primero en la lista, ya elegida; `perSigObj`, `perLista`). Solo un mes hacia adelante.
+- `pasCotizarBase_` acepta el mes siguiente al actual solo si `pasHistorialCache_` tiene el mes en curso; si no, «Ese mes todavía no se puede declarar». Varios meses juntos siguen sin permitir meses futuros.

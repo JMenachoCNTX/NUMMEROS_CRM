@@ -552,7 +552,12 @@ function pasCotizarBase_(d) {
   if (s === "decl") {
     var def = pasPeriodoDeclDefault_(c, hoy);
     var anio = Number(d.anio) || def.anio, mes = Number(d.mes) || def.mes;
-    if (anio * 12 + mes > hoy.anio * 12 + hoy.mes) return { ok: false, error: "Ese mes todavía no se puede declarar." };
+    // El mes siguiente (por adelantado) solo si el cliente ya tiene recepcionado el mes en curso (está al día)
+    if (anio * 12 + mes > hoy.anio * 12 + hoy.mes) {
+      var hoyK = hoy.anio + "-" + ("0" + hoy.mes).slice(-2), nitA = String(d.nit || "").replace(/\D/g, "");
+      var alDia = nitA && anio * 12 + mes === hoy.anio * 12 + hoy.mes + 1 && (pasHistorialCache_(nitA).declaracion || []).indexOf(hoyK) >= 0;
+      if (!alDia) return { ok: false, error: "Ese mes todavía no se puede declarar." };
+    }
     var texto = PAS_MESES[mes - 1] + " " + anio;
     var cli = d.nit ? pasClienteCache_(String(d.nit).replace(/\D/g, "")) : null;
     var repartidor = cli ? pasEsRepartidor_(cli) : true;

@@ -726,7 +726,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
         '<div class="planElegido"><div><span>Tu plan</span><b>Plan ' + esc(selP[1]) + '</b><small>' + esc(selP[2]) + '</small></div><button class="link" id="bCambiarPlan">Cambiar plan</button></div>' +
         (S.multiUI ? pendHtml() : histAvisoHtml() +
         '<div><label class="l" for="selPer">Mes a declarar</label><select id="selPer">' +
-        S.cfg.periodosDecl.map(function (x, i) { return '<option value="' + i + '"' + (S.per && x.anio === S.per.anio && x.mes === S.per.mes ? " selected" : "") + ">" + esc(perOpc(x, i)) + "</option>"; }).join("") + "</select>" +
+        perLista().map(function (x, i) { return '<option value="' + i + '"' + (S.per && x.anio === S.per.anio && x.mes === S.per.mes ? " selected" : "") + ">" + esc(perOpc(x, i - (S.pend && S.pend.adel ? 1 : 0))) + "</option>"; }).join("") + "</select>" +
         perAyudaHtml() +
         '<p class="chico suave" style="margin-top:6px">Cada pago cubre un mes.' + (S.pend && S.pend.lista.length > 1 ? ' <button class="link" id="bVerPend" style="display:inline;width:auto;padding:0">Ver mis meses pendientes</button>' : " Si debes varios, paga uno por uno.") + "</p></div>") +
         (S.plan && S.plan !== "basico" ? '<p class="l" style="margin:4px 0 0">¿Qué facturas tuviste?</p><div class="tipos">' +
@@ -905,14 +905,22 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
     var h = histDecl(), l = S.cfg.periodosDecl || [];
     if (!h.length || !l.length) return null;
     var ult = h[h.length - 1], tope = perKey(perDefault()), hoyK = perKey(l[0]), sig = keyMas(ult, 1), lista = [];
-    if (sig > hoyK) return { ult: ult, lista: [], alDia: true };
+    // Al día con el mes en curso: puede pagar por adelantado el mes siguiente (solo ese)
+    if (sig > hoyK) return sig === keyMas(hoyK, 1) ? { ult: ult, lista: [], alDia: true, sig: sig, adel: perSigObj(sig) } : { ult: ult, lista: [], alDia: true };
     if (sig >= tope) return { ult: ult, lista: [sig], sig: sig };
     for (var k = sig; k <= tope && lista.length < 40; k = keyMas(k, 1)) lista.push(k);
     return { ult: ult, lista: lista, sig: sig, muchos: lista.length > ((S.cfg && S.cfg.multiMax) || 12) };
   }
+  function perSigObj(k) {   // mes siguiente al actual, armado igual que los de la lista del servidor
+    var a = Number(k.slice(0, 4)), m = Number(k.slice(5, 7)), t = keyTxt(k);
+    return { anio: a, mes: m, texto: t, enFecha: true, adelantado: true, estado: "adelantado", seDeclara: keyTxt(keyMas(k, 1)).split(" ")[0] };
+  }
+  // Meses del selector: si está al día, primero el mes siguiente (por adelantado)
+  function perLista() { var l = S.cfg.periodosDecl || []; return S.pend && S.pend.adel ? [S.pend.adel].concat(l) : l; }
   function initDeclMeses() {
     S.pend = calcPend(); S.multiUI = false; S.meses = null;
     if (!S.pend) return;
+    if (S.pend.adel) { S.per = S.pend.adel; return; }
     if (S.pend.lista.length === 1) { var p1 = perPorKey(S.pend.lista[0]); if (p1) S.per = p1; return; }
     if (S.pend.lista.length > 1 && !S.pend.muchos) { S.multiUI = true; S.meses = S.pend.lista.slice(); var p2 = perPorKey(S.meses[S.meses.length - 1]); if (p2) S.per = p2; }
   }
@@ -924,6 +932,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
   function perSugeridoHist() { return !!(S.pend && S.pend.sig && S.per && perKey(S.per) === S.pend.sig); }
   function histAvisoHtml() {
     var p = S.pend; if (!p) return "";
+    if (p.alDia && p.adel) return '<div class="aviso ok">✔ Ya tenemos recepcionada tu declaración de <b>' + esc(keyTxt(p.ult)) + "</b>. Estás al día.<br>📌 Si quieres, ya puedes pagar <b>" + esc(p.adel.texto) + "</b> por adelantado, al precio normal. La presentamos en " + esc(p.adel.seDeclara.toLowerCase()) + ", antes de tu vencimiento.</div>";
     if (p.alDia) return '<div class="aviso ok">✔ Ya tenemos recepcionada tu declaración de <b>' + esc(keyTxt(p.ult)) + "</b>. Estás al día.</div>";
     if (p.muchos) return '<div class="aviso warn"><b>Tu última declaración con nosotros fue ' + esc(keyTxt(p.ult)) + ".</b><br>Tienes " + p.lista.length + " meses pendientes. Para ponerte al día escríbenos por WhatsApp y vemos tu caso." +
       '<a class="btn" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:8px" href="' + waPend() + '" target="_blank" rel="noopener">Escribir por WhatsApp</a>' +
@@ -955,6 +964,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
   function perOpc(x, i) {
     var l = S.cfg.periodosDecl || [], hoyNom = perMesNom(l[0]).toLowerCase();
     if (histDecl().indexOf(perKey(x)) >= 0) return x.texto + " · ✔ ya recepcionada con nosotros";
+    if (S.pend && S.pend.adel && S.pend.sig === perKey(x)) return x.texto + " · 📌 por adelantado (se presenta en " + String(x.seDeclara || "").toLowerCase() + ")";
     if (S.pend && S.pend.sig === perKey(x)) return x.texto + " · 📌 la que te toca" + (x.estado === "adelantado" ? " (se presenta en " + String(x.seDeclara || "").toLowerCase() + ")" : "");
     if (i === 0 && x.estado === "adelantado") return x.texto + " · ⚠ ADELANTADO: el mes aún no termina, se presenta recién en " + String(x.seDeclara || "").toLowerCase();
     if (i === 1 && l[0].estado === "adelantado") return x.texto + " · ✔ la que se presenta este mes (" + hoyNom + ")" + (x.estado === "atrasado" ? " · recepción tardía" : "");
@@ -1220,7 +1230,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
     }; });
     document.querySelectorAll("[data-plan]").forEach(function (b) { b.onclick = function () { if (S.plan !== b.dataset.plan) { S.acepta = false; S.tipoFact = ""; } S.plan = b.dataset.plan; ir("detalle"); cotizar(); }; });
     document.querySelectorAll("[data-tf]").forEach(function (b) { b.onclick = function () { S.tipoFact = b.dataset.tf; cotizar(); }; });
-    if ($("selPer")) $("selPer").onchange = function () { S.per = S.cfg.periodosDecl[Number(this.value)]; if (S.plan) cotizar(); else pintar(); };
+    if ($("selPer")) $("selPer").onchange = function () { S.per = perLista()[Number(this.value)]; if (S.plan) cotizar(); else pintar(); };
     document.querySelectorAll("[data-mk]").forEach(function (c) { c.onchange = function () {
       S.meses = [].slice.call(document.querySelectorAll("[data-mk]")).filter(function (x) { return x.checked; }).map(function (x) { return x.dataset.mk; });
       if (S.meses.length === 1) { var p1 = perPorKey(S.meses[0]); if (p1) S.per = p1; }
