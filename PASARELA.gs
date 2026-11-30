@@ -1292,14 +1292,15 @@ function pasCumple(d) {
   if (!ant.cumple) return no("El mes de cumpleaños sin cobro es para clientes con al menos " + ant.requeridos + " meses pagados con CONTAX (no hace falta que sean seguidos). Llevas " + ant.pagos + (ant.pagos === 1 ? " mes" : " meses") + ". Puedes pagar normalmente con el QR.");
   if (pasCumpleUsado_(nit, "", hoy.anio)) return no("Ya usaste tu mes de cumpleaños sin cobro este año. Puedes pagar normalmente con el QR.");
   var img = String(d.imagen || "");
-  if (img.indexOf("data:image/") !== 0) return { ok: false, error: "Sube una foto de tu C.I. o de tu licencia de conducir." };
-  if (img.length > 3500000) return { ok: false, error: "La foto es muy pesada. Toma una más pequeña." };
-  var lect = pasIALeer_(img, "Eres un asistente en Bolivia. La imagen debería ser una cédula de identidad (C.I.) o una licencia de conducir boliviana. " +
+  var esPdf = img.indexOf("data:application/pdf;base64,") === 0;
+  if (img.indexOf("data:image/") !== 0 && !esPdf) return { ok: false, error: "Sube una foto o un PDF de tu C.I. o de tu licencia de conducir." };
+  if (img.length > 3500000) return { ok: false, error: esPdf ? "El PDF es muy pesado (máximo 2,5 MB). Sube una foto del documento." : "La foto es muy pesada. Toma una más pequeña." };
+  var lect = pasIALeer_(img, "Eres un asistente en Bolivia. La imagen (o el PDF) debería ser una cédula de identidad (C.I.) o una licencia de conducir boliviana. " +
     "Responde ÚNICAMENTE con un JSON válido con estas claves exactas: " +
     '{"esDocumento":false,"tipoDoc":"","numeroDoc":"","nombre":"","fechaNacimiento":"","legible":false,"pareceEditado":false}. ' +
     "esDocumento=true solo si es un C.I. o una licencia de conducir real (no una captura de otra cosa). tipoDoc: \"CI\" o \"LICENCIA\". numeroDoc = número de C.I. o de la licencia (solo el número, sin extensión ni complemento). " +
     "nombre = nombres y apellidos completos. fechaNacimiento en formato dd/mm/aaaa. legible=true solo si la fecha de nacimiento se lee con total claridad. " +
-    "pareceEditado=true si ves señales de que la imagen fue alterada o es una pantalla con otra imagen. Si un dato no aparece, cadena vacía.", "Documento");
+    "pareceEditado=true si ves señales de que la imagen fue alterada o es una pantalla con otra imagen (un PDF escaneado o una foto del documento dentro de un PDF es normal, no es alteración). Si un dato no aparece, cadena vacía.", "Documento");
   if (lect.error) return no(lect.error === "ia_no_disponible" ? "No pudimos revisar tu documento en este momento. Intenta en unos minutos o paga normalmente con el QR." : "No pudimos leer tu documento. Toma otra foto clara, sin reflejos y con la fecha de nacimiento visible.");
   var x = lect.data || {}, nac = pasNacISO_(x.fechaNacimiento);
   if (!x.esDocumento) return no("La foto no parece un C.I. ni una licencia de conducir. Toma una foto del documento completo.");

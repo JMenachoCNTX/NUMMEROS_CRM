@@ -546,9 +546,9 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
     if (!cu || !cu.activo || S.serv !== "decl" || !q || q.multi || (q.plan !== "estandar" && q.plan !== "premium") || (S.cli && S.cli.externo)) return "";
     if (!S.cli || !S.cli.antig || !S.cli.antig.cumple) return "";   // solo aparece a quienes ya tienen 12 meses pagados
     return '<div class="card pila cumpleBox" style="gap:8px"><b style="font-size:16px">🎂 ¿Cumples años en ' + esc(String((S.per && S.per.mes && S.per.mes !== cu.mes ? MESES_N[S.per.mes - 1] + " o " : "") + (cu.mesTexto || "")).toLowerCase()) + '?</b>' +
-      '<p class="c13 suave" style="line-height:19px">Como ya llevas <b>más de un año</b> con CONTAX, este mes tu declaración es <b>sin cobro</b> (una vez al año). Sube una foto de tu <b>C.I.</b> o de tu <b>licencia de conducir</b> donde se vea tu fecha de nacimiento y no pagas nada.</p>' +
+      '<p class="c13 suave" style="line-height:19px">Como ya llevas <b>más de un año</b> con CONTAX, este mes tu declaración es <b>sin cobro</b> (una vez al año). Sube una foto o PDF de tu <b>C.I.</b> o de tu <b>licencia de conducir</b> donde se vea tu fecha de nacimiento y no pagas nada.</p>' +
       (S.cumpleMsg ? '<div class="aviso warn" role="alert">' + esc(S.cumpleMsg) + "</div>" : "") +
-      '<label class="subir" for="fCumple">' + ICON.subir + "Subir foto de mi C.I. o licencia</label><input type=\"file\" id=\"fCumple\" accept=\"image/*\" class=\"oculto\">" +
+      '<label class="subir" for="fCumple">' + ICON.subir + "Subir foto o PDF de mi C.I. o licencia</label><input type=\"file\" id=\"fCumple\" accept=\"image/*,application/pdf\" class=\"oculto\">" +
       '<p class="chico suave">La usamos solo para verificar tu fecha de nacimiento. Debe ser el documento del titular del NIT.</p></div>';
   }
   // Código de referido (solo clientes nuevos, declaración) y saldo de la billetera, en la pantalla de pago
@@ -1340,6 +1340,14 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
     document.querySelectorAll("[data-img]").forEach(function (b) { b.onclick = function () { compartirImagen(b); }; });
     if ($("fCumple")) $("fCumple").onchange = function () {
       var f = this.files && this.files[0]; if (!f) return;
+      // PDF del C.I. o licencia: se manda tal cual (la IA lo lee igual que una foto)
+      if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
+        if (f.size > 2500000) { S.cumpleMsg = "El PDF es muy pesado (máximo 2,5 MB). Sube una foto del documento."; pintar(); return; }
+        var fr = new FileReader();
+        fr.onload = function () { pedirCumple(String(fr.result).replace(/^data:[^;]*;/, "data:application/pdf;")); };
+        fr.onerror = function () { S.cumpleMsg = "No se pudo abrir el PDF."; pintar(); };
+        fr.readAsDataURL(f); return;
+      }
       comprimir(f).then(pedirCumple).catch(function (e) { S.cumpleMsg = e.message; pintar(); });
     };
     if ($("bOtra")) $("bOtra").onclick = function () { S.img = ""; ir("pago"); };
