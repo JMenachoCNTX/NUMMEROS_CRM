@@ -3,7 +3,7 @@
 Script de Apps Script que mantiene los contactos de Google de **info@contaxbolivia.com** al día con la Base de Datos del Panel (`crm-contax/bdclientes`). Reemplaza a «Sincronizar Contactos» del proyecto viejo **SGBD-Begins**, que leía la hoja `ContactosImportar` de «02 Base de Datos GENERAL - CONTAX».
 
 - Nombre del contacto: `ESTADO/RUBRO- NOMBRE` (igual que antes). El RUBRO sale de «Brinda Servicios A».
-- ESTADO: en el sistema viejo la fórmula miraba la columna equivocada (el costo) y siempre salía `0`. Con `usarEstado: false` se mantiene `0`; con `true` usa «Estado Usuario» (C, E/C, C/I/S, L/N) y renombra los contactos la primera vez.
+- ESTADO (`usarEstado: true`, elegido el 30/11/2026): sale de «Estado Usuario» → ACTIVO `C`, CLIENTE INACTIVO `E/C`, INACTIVO SOLICITADO `C/I/S`, LISTA NEGRA `L/N`, SUSCRIPCIÓN FACTURACIÓN `S/F`, otro `0`. En el sistema viejo la fórmula miraba la columna del costo y siempre salía `0`, así que la primera sincronización renombra casi todos los contactos (~1 por segundo; sigue sola cada 2 min hasta terminar, alrededor de 1 hora y media).
 - Repartidores Yango: sigue leyendo `RIDERSActivosMTG` y `RIDERSActivosMTGCbba` (R:S) → `<contacto CONTAX o N/C>/Y - Nombre`.
 - Crea los que faltan y corrige el nombre si cambió; nunca borra. Corre a diario a las 2 AM; si se acaba el tiempo, sigue a los 2 minutos.
 

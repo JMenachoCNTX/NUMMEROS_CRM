@@ -28,7 +28,7 @@ var CFG = {
   coleccion: "bdclientes",          // Base de Datos de clientes del Panel
   // true = el código del estado sale de "Estado Usuario" (C, E/C, C/I/S, L/N).
   // false = siempre "0", como venía saliendo en el sistema viejo.
-  usarEstado: false,
+  usarEstado: true,
   // Repartidores Yango que agregaba el sistema viejo (hojas de "02 Base de Datos GENERAL - CONTAX")
   incluirRepartidores: true,
   hojaRepartidores: "1XHTIwrZ8T4jN9HBQ1RwFTqR8GR3Aa15uz9sJFhzW3EM",
@@ -117,7 +117,7 @@ function sincronizar_(soloVer) {
         errores++;
         Logger.log("⚠️ " + (tipo === "crear" ? "No se pudo crear " : "No se pudo actualizar ") + d.mostrar + ": " + e.message);
       }
-      Utilities.sleep(350); // Google limita cuántos cambios por minuto se pueden hacer
+      Utilities.sleep(1000); // Google permite ~60 cambios por minuto
     }
 
     if (cortado) {
@@ -197,8 +197,9 @@ function campo_(doc, prueba) {
 
 function codigoEstado_(estado) {
   if (!CFG.usarEstado) return "0";
-  var e = String(estado || "").toUpperCase().trim();
-  return { "ACTIVO": "C", "CLIENTE INACTIVO": "E/C", "INACTIVO SOLICITADO": "C/I/S", "LISTA NEGRA": "L/N" }[e] || "0";
+  var e = String(estado || "").toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
+  return { "ACTIVO": "C", "CLIENTE INACTIVO": "E/C", "INACTIVO SOLICITADO": "C/I/S", "LISTA NEGRA": "L/N",
+           "SUSCRIPCION FACTURACION": "S/F" }[e] || "0";
 }
 
 function rubro_(brinda) {
