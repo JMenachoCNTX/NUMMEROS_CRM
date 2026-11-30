@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v129; puente versión 59). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v130; puente versión 59). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -151,3 +151,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 
 ### v129 · Conocimiento de la IA más largo
 - `asisSend` lee hasta **40.000** caracteres de `config/app.aiContext` (antes 6.000). Ahí vive el prompt de atención de la línea 69021969 (versión 3: sin caritas ni frase de cierre, con la sección «Nuestros sistemas»: pasarela, portal, referidos, billetera, cashback, cumpleaños). Se edita solo en Panel → Configuración → Conocimiento. La extensión de WhatsApp (Sugerir/Mejorar) no está en esta carpeta: revisar si también recorta el texto.
+- **v130:** `asisSend` agrega la fecha y hora de Bolivia (`America/La_Paz`) y el saludo que corresponde (Buen día 5–12 h, Buenas tardes 12–19 h, Buenas noches el resto).

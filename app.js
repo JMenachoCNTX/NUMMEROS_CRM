@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "129";
+const APP_VERSION = "130";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -2660,6 +2660,9 @@ async function asisSend() {
   asisMsgs.push({ role: "assistant", text: "…" }); paintAsis();
   const cfg = await loadConfigDoc();
   let sys = "Eres el asistente interno de CONTAX (consultora de contabilidad e impuestos en Santa Cruz, Bolivia). Responde de forma clara, útil y bien organizada, con tono cordial y profesional. Si la pregunta es sobre precios o servicios, usa EXACTAMENTE las tarifas provistas. No inventes datos; si no lo sabes, dilo con honestidad.";
+  { const ahora = new Date(), hBo = Number(new Intl.DateTimeFormat("es-BO", { timeZone: "America/La_Paz", hour: "numeric", hourCycle: "h23" }).format(ahora));
+    sys += "\n\nFECHA Y HORA ACTUAL EN BOLIVIA: " + new Intl.DateTimeFormat("es-BO", { timeZone: "America/La_Paz", dateStyle: "full", timeStyle: "short" }).format(ahora) +
+      ". Saludo que corresponde ahora: " + (hBo >= 5 && hBo < 12 ? "Buen día" : hBo >= 12 && hBo < 19 ? "Buenas tardes" : "Buenas noches") + "."; }
   if (cfg.aiContext) sys += "\n\nCONOCIMIENTO DE LA EMPRESA:\n" + String(cfg.aiContext).slice(0, 40000);
   if (cfg.tarifasText) sys += "\n\n" + String(cfg.tarifasText).slice(0, 6000);
   if (!USERS.length) { try { (await getDocs(collection(db, "users"))).forEach(d => USERS.push({ ...d.data(), uid: d.id })); } catch (e) {} }
