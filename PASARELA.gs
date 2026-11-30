@@ -1213,6 +1213,44 @@ function admRefAsignar_(yo, d) {
   return { ok: true };
 }
 
+// Recepción manual del Panel (antes de guardar): ¿este NIT puede pagar con código de referido?
+// Sin código escrito usa el que quedó registrado (asignado a mano o «Quiero ser cliente»).
+function admRefValidar_(d) {
+  var nit = String(d.nit || "").replace(/\D/g, "");
+  if (!nit) return { ok: false, error: "Falta el NIT del cliente." };
+  var rf = refAplicable_(nit, String(d.codigo || "").trim());
+  if (rf.ref) return { ok: true, ref: rf.ref, pct: REF_PCT };
+  return { ok: true, ref: null, error: rf.error || "" };
+}
+// Recepción manual del Panel (después de guardar una declaración):
+// - con código: queda como referido con su 1er pago (el premio = precio normal del servicio);
+// - sin código: si es un referido que ya tiene 2 meses pagados, el premio pasa ya a la billetera de quien lo refirió.
+function admRefRecep_(yo, d) {
+  var nit = String(d.nit || "").replace(/\D/g, ""), id = refNorm_(d.codigo);
+  if (!nit) return { ok: false, error: "Falta el NIT." };
+  if (!id) {
+    var liberado = false;
+    refConCandado_(function () { try { liberado = refRevisar_(nit); } catch (e) { console.error(e); } });
+    var dl = liberado ? fsGet_("referidos/" + nit) : null;
+    return { ok: true, liberado: liberado, premio: dl ? dl.premio : 0, nombreRef: dl ? dl.nombreRef : "" };
+  }
+  var actual = fsGet_("referidos/" + nit);
+  if (actual && (actual.estado === "primer_pago" || actual.estado === "liberado")) return { ok: false, error: "Ese cliente ya pagó con un código de referido." };
+  if (pasAntiguedad_(nit).pagos > 1) return { ok: false, error: "El código de referido es solo para el primer pago de un cliente nuevo." };
+  var r = pasClientePorCodigo_(id);
+  if (!r || !pasPermitido_(r)) return { ok: false, error: "No encontramos ese código." };
+  if (r.nitBuscado === nit) return { ok: false, error: "No puede referirse a sí mismo." };
+  var cli = pasClienteCache_(nit), premio = refR2_(d.premio), nombre = cli ? cli.nombre : String(d.nombre || "");
+  if (!(premio > 0)) return { ok: false, error: "Falta el precio normal del servicio." };
+  fsUpsert_("referidos/" + nit, { nitNuevo: nit, nombreNuevo: nombre, codigo: REF_PREFIJO + id, nitRef: r.nitBuscado, nombreRef: r.nombre,
+    estado: "primer_pago", plan: String(d.plan || ""), premio: premio, pagoNuevo: refR2_(d.importe), recPrimer: d.nroRec || "", fechaPrimerPago: new Date().toISOString(),
+    origen: "panel", registradoPor: yo.nombre, _upd: Date.now() });
+  refAvisar_(r, "¡Alguien usó tu código " + REF_PREFIJO + id + "!",
+    "Hola " + (r.nombre || "") + ":\n\n" + nombre + " acaba de pagar su primera declaración con tu código " + REF_PREFIJO + id + ".\n\n" +
+    "Cuando pague su segundo mes recibirás Bs " + pasFmt_(premio) + " en tu billetera CONTAX. Puedes usarlos para pagar tus servicios o pedir el retiro en efectivo.\n\n¡Gracias por recomendarnos!");
+  return { ok: true, registrado: true, nombreRef: r.nombre, premio: premio };
+}
+
 // ---------------- Mes de cumpleaños sin cobro (Plan Estándar y Premium) ----------------
 // El beneficio está activo mientras el Plan Estándar lo anuncie en sus beneficios ("Mes de tu cumpleaños sin cobro").
 function pasCumpleActivo_(c) {
@@ -1475,6 +1513,8 @@ function adminHandle(d) {
     if (d.action === "admin_ctrl_hoja") return ctrlHoja_(d.idToken, d.hoja);                   // CONTROL: leer BDYango / pagos de Google Sheets
     if (d.action === "admin_referidos") { admVerificar_(d.idToken, true); return admReferidos_(); }
     if (d.action === "admin_ref_asignar") return admRefAsignar_(admVerificar_(d.idToken, true), d);
+    if (d.action === "admin_ref_validar") { admVerificar_(d.idToken, true); return admRefValidar_(d); }
+    if (d.action === "admin_ref_recep") return admRefRecep_(admVerificar_(d.idToken, true), d);
     var yo = admVerificar_(d.idToken);   // de aquí para abajo: solo Admin
     if (d.action === "admin_retiro") return admRetiro_(yo, d);
     if (d.action === "admin_billetera_ajuste") return admBilleteraAjuste_(yo, d);

@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v126; puente versión 58). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v127; puente versión 59). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -142,3 +142,8 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - `pas_cotizar` de `fact` acepta `meses` (varios), `anio`/`mes` (uno) o nada (= mes en curso, como antes). Rango: 24 meses atrás hasta el mes en curso; el mes siguiente solo si ya pagó el mes en curso. Con mes explícito rechaza los ya pagados (`historial.facturacion`). Varios meses → `multi` (Bs 20 c/u) y `pasConfirmar` crea una recepción por mes, igual que en declaraciones.
 - pagos.html (`calcFact`, `initFact`, `factHtml`, `factPeriodo`, `periodoDe`): sin historial igual que antes; al día → ofrece el mes siguiente por adelantado; ya pagado hasta el mes siguiente → aviso y sin botón de pago; 1 mes pendiente → «Te toca …»; 2 a 12 → casillas, «Pagar solo …» y WhatsApp; más de 12 → aviso con WhatsApp y solo el mes en curso.
 - **v126:** en facturación, el cliente atrasado paga **solo el mes en curso** (los meses sin suscripción no se cobran: puede que no haya trabajado). La lista de varios meses ya no aparece en facturación (el puente la sigue aceptando).
+
+### v127 · Referidos en Recepción (puente 59)
+- **Recepción → Registrar:** campo «Código de referido (cliente nuevo · solo declaración)». Al elegir el cliente (o tocar «Revisar») el Panel pregunta al puente `admin_ref_validar` (`refAplicable_`: código válido, no propio, cliente sin meses pagados; sin código usa el que quedó registrado). Si vale (`REC_REF`), el total automático es el 50% del precio normal (`recAutoTotal`) y la recepción guarda `referidoCodigo`, `referidoPor`, `referidoPrecioNormal`.
+- Después de guardar una declaración (no DEUDOR), `recRefDespues` llama a `admin_ref_recep`: con código deja `referidos/<nit>` en `primer_pago` (premio = precio normal, `origen: panel`) y avisa por correo a quien refirió; sin código revisa si era el 2.º mes de un referido (`refRevisar_`) y carga el premio en la billetera al instante (aviso emergente). Sin código se hace en segundo plano para no demorar el registro.
+- **Recepción → Referidos:** la misma lista de Pasarela → Premios (`paRefHTML`, `paRefEnlazar` ahora busca los campos dentro de su pestaña; `paRefRepintar`) con **Finanzas de referidos**: cobrado a referidos, descuento otorgado, premios cargados y por cargar, retiros pagados, saldo que se debe en billeteras, costo total, y la tabla «Clientes que refirieron».

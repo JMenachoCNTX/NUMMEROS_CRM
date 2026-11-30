@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "126";
+const APP_VERSION = "127";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -2972,9 +2972,57 @@ function recTarifaDe(servicio, detalle, per, cli) {
 function recAutoTotal() {
   const t = el("r_total"), sv = el("r_serv"), dt = el("r_det"); if (!t || !sv || !dt || REC_FASE) return;
   if (t.value && t.dataset.auto !== "1") return;
-  const pr = recTarifaDe(sv.value, dt.value, recLeerPeriodo(), recCli);
+  const pr0 = recTarifaDe(sv.value, dt.value, recLeerPeriodo(), recCli);
+  // Cliente nuevo con código de referido: paga el % de descuento de su primera declaración (como en la pasarela)
+  const conRef = REC_REF && pr0 != null && recCategoria(sv.value, dt.value) === "declaracion";
+  if (REC_REF) REC_REF.normal = conRef ? Number(pr0) : 0;
+  const pr = conRef ? Math.round(Number(pr0) * (100 - (REC_REF.pct || 50)) / 100) : pr0;
+  if (REC_REF) recRefPintar();
   if (pr != null && !isNaN(pr)) { t.value = pr; t.dataset.auto = "1"; t.classList.remove("r-falta"); }
   else if (t.dataset.auto === "1") { t.value = ""; t.dataset.auto = ""; }
+}
+// ===== Código de referido en la recepción manual (solo declaraciones del cliente nuevo) =====
+// REC_REF = { codigo, nitRef, nombreRef, pct, normal } cuando el puente confirmó que el código vale para este NIT.
+let REC_REF = null, recRefClave = "", recRefNota = "";
+function recRefPintar() {
+  const b = el("r_refbox"); if (!b) return;
+  if (REC_REF) {
+    const n = REC_REF.normal, pagar = n ? Math.round(n * (100 - (REC_REF.pct || 50)) / 100) : 0;
+    b.innerHTML = `<div class="note" style="margin:0;color:var(--ok)">✓ Referido de <b>${escape(REC_REF.nombreRef || "")}</b> (${escape(REC_REF.codigo)}). Paga el ${REC_REF.pct || 50}% de su primera declaración${n ? `: <b>${money(pagar)}</b> (precio normal ${money(n)})` : ""}. Cuando tenga 2 meses pagados, ${escape(REC_REF.nombreRef || "quien lo refirió")} recibe ${n ? money(n) : "el precio normal"} en su billetera.</div>`;
+  } else b.innerHTML = recRefNota ? `<div class="note" style="margin:0;color:var(--danger)">${escape(recRefNota)}</div>` : "";
+}
+// Pregunta al puente si el código (o el que quedó registrado para ese NIT) vale. forzar = la persona tocó «Revisar».
+async function recRefRevisar(forzar) {
+  const nit = (el("r_nit") ? el("r_nit").value : "").replace(/\D/g, ""), cod = el("r_refcod") ? el("r_refcod").value.trim() : "";
+  const decl = recCategoria(el("r_serv") ? el("r_serv").value : "", el("r_det") ? el("r_det").value : "") === "declaracion";
+  const clave = nit + "|" + cod.toUpperCase();
+  if (!forzar && clave === recRefClave) return;
+  recRefClave = clave;
+  const antes = !!REC_REF;
+  if (!nit || (!cod && !decl)) { REC_REF = null; recRefNota = cod && !nit ? "Primero elige el cliente (falta el NIT)." : ""; recRefPintar(); if (antes) { const t = el("r_total"); if (t) t.dataset.auto = "1"; recAutoTotal(); } return; }
+  const b = el("r_refbox"); if (b && cod) b.innerHTML = `<div class="note" style="margin:0"><span class="cx-spin"></span> Revisando el código…</div>`;
+  try {
+    const r = await paRefApi({ action: "admin_ref_validar", nit, codigo: cod });
+    if (clave !== recRefClave) return;   // cambiaron el cliente o el código mientras se revisaba
+    REC_REF = r.ref ? Object.assign({ pct: r.pct || 50, normal: 0 }, r.ref) : null;
+    recRefNota = r.ref ? "" : (cod ? (r.error || "Ese código no vale para este cliente.") : "");
+    if (REC_REF && el("r_refcod") && !cod) el("r_refcod").value = REC_REF.codigo;
+  } catch (e) { REC_REF = null; recRefNota = cod ? "No se pudo revisar el código: " + e.message : ""; }
+  recRefPintar();
+  if (REC_REF || antes) { const t = el("r_total"); if (t) t.dataset.auto = "1"; recAutoTotal(); }
+}
+// Después de guardar una declaración a mano: registra al referido (1er pago) o, si ya tiene 2 meses pagados, carga el premio
+async function recRefDespues(rec) {
+  if (rec.tipo !== "declaracion" && recCategoria(rec.servicio, rec.detalleServicio) !== "declaracion") return "";
+  if (rec.tipoPago === "DEUDOR") return "";
+  const nit = String(rec.nit || "").replace(/\D/g, ""); if (!nit) return "";
+  try {
+    const r = await paRefApi({ action: "admin_ref_recep", nit, codigo: rec.referidoCodigo || "", premio: rec.referidoPrecioNormal || 0, importe: rec.importe, nroRec: rec.nroRecepcion, plan: rec.detalleServicio || "", nombre: rec.clienteNombre });
+    PA_UI.ref = null;
+    if (r.registrado) return ` Quedó como referido de ${r.nombreRef}: recibirá ${money(r.premio)} cuando pague su 2.º mes.`;
+    if (r.liberado) return ` 🎁 Era su 2.º mes: se cargaron ${money(r.premio)} a la billetera de ${r.nombreRef}.`;
+    return "";
+  } catch (e) { return rec.referidoCodigo ? ` ⚠️ No se pudo registrar el referido (${e.message}); asígnalo en Recepción → Referidos.` : ""; }
 }
 // Del monto del comprobante al servicio: 30 = sin movimiento; 50/60 = Estándar; 95 = Premium; 20 = facturación
 function recServicioPorMonto(monto) {
@@ -3191,6 +3239,8 @@ function paintRecepcion() {
             <div class="field"><label>Detalle de servicio</label><select id="r_det"><option value="">— elige primero el servicio —</option></select></div>
             <div id="r_periodo_wrap">${recPeriodoWidget("")}</div>
             <div class="field"><label>Comentarios</label><input id="r_com" placeholder="Observaciones"></div>
+            <div class="field"><label>Código de referido (cliente nuevo · solo declaración)</label><div style="display:flex;gap:8px"><input id="r_refcod" placeholder="Ej. CONTAX-245" style="flex:1;min-width:0" autocomplete="off"><button type="button" class="btn sec" id="r_refok" style="border:1px solid var(--line);white-space:nowrap">Revisar</button></div></div>
+            <div id="r_refbox" style="margin:-4px 0 6px"></div>
           </div>
 
           <div>
@@ -3245,9 +3295,11 @@ function paintRecepcion() {
       <div class="subtabs">
         <button class="subtab ${recSubtab === 'form' ? 'on' : ''}" data-st="form">Registrar</button>
         <button class="subtab ${recSubtab === 'list' ? 'on' : ''}" data-st="list">Lista (${RECEP.length})</button>
+        <button class="subtab ${recSubtab === 'ref' ? 'on' : ''}" data-st="ref">Referidos</button>
       </div>
       <div ${recSubtab === 'form' ? '' : 'style="display:none"'} id="r_pane_form">${formHTML}</div>
-      <div ${recSubtab === 'list' ? '' : 'style="display:none"'} id="r_pane_list" class="${recFull ? "rec-full" : ""}">${recFull ? '<h2 style="margin:0 0 8px;font-size:18px">Recepción · Lista</h2>' : ""}${listHTML}</div>`;
+      <div ${recSubtab === 'list' ? '' : 'style="display:none"'} id="r_pane_list" class="${recFull ? "rec-full" : ""}">${recFull ? '<h2 style="margin:0 0 8px;font-size:18px">Recepción · Lista</h2>' : ""}${listHTML}</div>
+      ${recSubtab === 'ref' ? `<div id="r_pane_ref">${paRefHTML(isAdmin())}</div>` : ""}`;
 
     el("v-recepcion").querySelectorAll(".subtab").forEach(b => b.onclick = () => { recSubtab = b.dataset.st; paintRecepcion(); });
 
@@ -3266,6 +3318,7 @@ function paintRecepcion() {
           recPintarEstado();
           if (REC_FASE) recFasePintar(true);
           recAutoTotal();
+          recRefRevisar(false);
         }
       };
       // Servicio → detalle dependiente + período según categoría
@@ -3284,6 +3337,10 @@ function paintRecepcion() {
       };
       recPreciosCargar().catch(() => {});
       if (el("r_det")) el("r_det").addEventListener("change", recAutoTotal);
+      if (el("r_det")) el("r_det").addEventListener("change", () => recRefRevisar(false));
+      if (el("r_refcod")) el("r_refcod").addEventListener("change", () => recRefRevisar(true));
+      if (el("r_refok")) el("r_refok").onclick = () => recRefRevisar(true);
+      REC_REF = null; recRefClave = ""; recRefNota = "";
       if (el("r_total")) el("r_total").addEventListener("input", () => { el("r_total").dataset.auto = ""; if (REC_FASE) recFasePintar(false); });
       if (serv) serv.onchange = refreshServicio;
       // Comprobante con IA (igual que en el CRM)
@@ -3359,6 +3416,7 @@ function paintRecepcion() {
         if (el("r_vercomp")) el("r_vercomp").onclick = () => verComprobante(recLastRec);
       }
     }
+    if (recSubtab === "ref" && el("r_pane_ref")) paRefEnlazar(el("r_pane_ref"));
     if (recSubtab === "list") {
       // El repintado es asíncrono (espera la config): el foco se devuelve DESPUÉS de dibujar, y se espera a que deje de teclear
       const bq = el("r_buscar");
@@ -3570,6 +3628,10 @@ async function registrarRecepcion1() {
       reciboNro: String(nroCom), reciboEnviado: false,
       registradoPorUid: (ME && ME.uid) || "", registradoPorNombre: (ME && (ME.name || ME.email)) || "", createdAt: serverTimestamp()
     };
+    if (REC_REF && REC_REF.normal && recCategoria(servicio, detalle) === "declaracion" && tipoPago !== "DEUDOR") {
+      rec.referidoCodigo = REC_REF.codigo; rec.referidoPor = REC_REF.nombreRef || ""; rec.referidoPrecioNormal = REC_REF.normal;
+      rec.comentarios = (rec.comentarios ? rec.comentarios + " · " : "") + (REC_REF.pct || 50) + " % de descuento con el código " + REC_REF.codigo + " (" + (REC_REF.nombreRef || "") + ")";
+    }
     rec._upd = Date.now();
     const ref = doc(collection(db, "recepciones")); await setDoc(ref, rec); rec.id = ref.id; rcPoner(ref.id, rec); LT_DATA = null;
     eeffContar(rec, 1);
@@ -3580,11 +3642,16 @@ async function registrarRecepcion1() {
       if (enviado) { try { await setDoc(doc(db, "recepciones", ref.id), { reciboEnviado: true, _upd: Date.now() }, { merge: true }); } catch (e) {} rec.reciboEnviado = true; }
     }
     // Solo se reactiva si el usuario lo eligió en la pregunta
+    // Con código: se espera (sale en el mensaje). Sin código: se revisa en segundo plano si era el 2.º mes de un referido.
+    let notaRef = "";
+    if (rec.referidoCodigo) notaRef = await recRefDespues(rec);
+    else recRefDespues(rec).then(n => { if (n) setTimeout(() => cxPopupOk("Premio por referido", rec.clienteNombre || "", n.trim(), false), 4500); });
+    REC_REF = null; recRefClave = ""; recRefNota = "";
     let reactivado = false;
     if (activarAlRegistrar) { try { reactivado = await recReactivarSiInactivo(recCli); } catch (e) {} }
     // Inserción inmediata en la lista (no dependemos de releer todo)
     RECEP.unshift(Object.assign({}, rec));
-    recFlash = (reactivado ? `✓ Cliente reactivado a ACTIVO. ` : "") + `✓ Recepción N° ${nroRec} registrada` + (rec.clienteCorreo ? (enviado ? " y Orden enviada al correo." : " (no se pudo enviar el PDF; revisa la URL de recibos en Configuración).") : " (el cliente no tiene correo: no se envió PDF).") + ` — míralo en la pestaña "Lista".`;
+    recFlash = (reactivado ? `✓ Cliente reactivado a ACTIVO. ` : "") + `✓ Recepción N° ${nroRec} registrada` + (rec.clienteCorreo ? (enviado ? " y Orden enviada al correo." : " (no se pudo enviar el PDF; revisa la URL de recibos en Configuración).") : " (el cliente no tiene correo: no se envió PDF).") + ` — míralo en la pestaña "Lista".` + notaRef;
     recLastRec = rec;
     recCli = null; recComprobante = null; recCompData = null;
     paintRecepcion();
@@ -6597,7 +6664,12 @@ async function paRefCargar() {
   try { PA_UI.ref = await paRefApi({ action: "admin_referidos" }); PA_UI.refErr = ""; }
   catch (e) { PA_UI.refErr = e.message; PA_UI.ref = PA_UI.ref || null; }
   PA_UI.refCargando = false;
-  if (PA_UI.tab === "premios" && el("pa_ref")) paintPasarela();
+  paRefRepintar();
+}
+// La lista de referidos se ve en Pasarela → Premios y en Recepción → Referidos: repinta la que esté abierta
+function paRefRepintar() {
+  if (PA_UI.tab === "premios" && el("v-pasarela") && el("v-pasarela").querySelector("#pa_ref")) paintPasarela();
+  if (recSubtab === "ref" && el("r_pane_ref")) paintRecepcion();
 }
 const REF_ESTADOS = { registrado: ["Registrado (aún no paga)", "off"], primer_pago: ["Pagó su 1er mes (premio pendiente)", "warn"], liberado: ["Premio entregado a la billetera", "ok"], anulado: ["Anulado", "off"] };
 function paRefHTML(admin) {
@@ -6614,6 +6686,34 @@ function paRefHTML(admin) {
   const pros = (R.prospectos || []).slice().sort((a, b) => String(b.fechaISO || "").localeCompare(String(a.fechaISO || "")));
   const suma = k => bill.reduce((t, b) => t + (Number(b[k]) || 0), 0);
   const pc = R.pctCash || {};
+  // Finanzas: lo que representan los referidos (sin los anulados)
+  const vivos = refs.filter(r => r.estado === "primer_pago" || r.estado === "liberado");
+  const sumR = (l, f) => l.reduce((s, r) => s + (Number(f(r)) || 0), 0);
+  const fIngreso = sumR(vivos, r => r.pagoNuevo), fDesc = sumR(vivos, r => (Number(r.premio) || 0) - (Number(r.pagoNuevo) || 0));
+  const fEntregado = sumR(vivos.filter(r => r.estado === "liberado"), r => r.premio), fPorEntregar = sumR(vivos.filter(r => r.estado === "primer_pago"), r => r.premio);
+  const fRetPag = sumR(rets.filter(r => r.estado === "pagado"), r => r.monto), fRetPend = sumR(pend, r => r.monto);
+  const porRef = {};
+  refs.filter(r => r.estado !== "anulado").forEach(r => {
+    const k = String(r.nitRef || r.codigo || ""); if (!k) return;
+    const o = porRef[k] = porRef[k] || { nit: r.nitRef, nombre: r.nombreRef, codigo: r.codigo, n: 0, pag: 0, lib: 0, pend: 0, premios: 0, porCobrar: 0 };
+    o.n++; if (r.estado !== "registrado") o.pag++;
+    if (r.estado === "liberado") { o.lib++; o.premios += Number(r.premio) || 0; }
+    if (r.estado === "primer_pago") { o.pend++; o.porCobrar += Number(r.premio) || 0; }
+  });
+  const saldoDe = nit => { const b = (R.billeteras || []).find(x => String(x.nit) === String(nit)); return b ? b.saldoRef : 0; };
+  const refsTop = Object.values(porRef).sort((a, b) => b.n - a.n || b.premios - a.premios);
+  const finHTML = `<h4 style="margin:14px 0 6px">Finanzas de referidos</h4>
+    <div class="kpis"><div class="kpi"><div class="n">${refsTop.length}</div><div class="l">Clientes que refirieron</div></div>
+      <div class="kpi"><div class="n">${money(fIngreso)}</div><div class="l">Cobrado a referidos (1er pago)</div></div>
+      <div class="kpi"><div class="n">${money(fDesc)}</div><div class="l">Descuento otorgado</div></div>
+      <div class="kpi"><div class="n">${money(fEntregado)}</div><div class="l">Premios cargados a billeteras</div></div>
+      <div class="kpi"><div class="n" style="${fPorEntregar ? "color:var(--warn)" : ""}">${money(fPorEntregar)}</div><div class="l">Premios por cargar (falta su 2.º mes)</div></div>
+      <div class="kpi"><div class="n">${money(fRetPag)}</div><div class="l">Retiros pagados en efectivo${fRetPend ? ` · ${money(fRetPend)} por pagar` : ""}</div></div></div>
+    <p class="note" style="margin:6px 0 0">Saldo de referidos en billeteras (lo que debemos a los clientes): <b>${money(suma("saldoRef"))}</b>. Costo total del programa = descuento otorgado + premios cargados: <b>${money(fDesc + fEntregado)}</b>.</p>
+    <h4 style="margin:14px 0 6px">Clientes que refirieron</h4>
+    <div style="overflow:auto"><table style="font-size:13px"><thead><tr><th>Cliente</th><th>Código</th><th style="text-align:right">Referidos</th><th style="text-align:right">Ya pagaron</th><th style="text-align:right">Premios entregados</th><th style="text-align:right">Premios por cargar</th><th style="text-align:right">Saldo actual</th></tr></thead><tbody>
+      ${refsTop.map(o => `<tr><td><b>${escape(o.nombre || "")}</b>${fichaOjo(o.nit)}<div class="note" style="margin:0">NIT ${escape(String(o.nit || ""))}</div></td><td class="mono">${escape(o.codigo || "")}</td><td style="text-align:right">${o.n}</td><td style="text-align:right">${o.pag}</td>
+        <td style="text-align:right">${o.lib ? `${money(o.premios)} <span class="note">(${o.lib})</span>` : "—"}</td><td style="text-align:right">${o.pend ? `${money(o.porCobrar)} <span class="note">(${o.pend})</span>` : "—"}</td><td style="text-align:right">${money(saldoDe(o.nit))}</td></tr>`).join("") || `<tr><td colspan="7" class="note">Todavía nadie refirió.</td></tr>`}</tbody></table></div>`;
   return caja("Referidos y billeteras", `<p class="note" style="margin:0 0 10px">Código de cada cliente: <b>CONTAX-</b> + su Código de ID. El cliente <b>nuevo</b> paga el ${R.pctRef || 50}% de su primera declaración; quien lo refirió recibe en su billetera el precio de ese plan cuando el nuevo ya tiene <b>2 meses pagados</b>. Cashback: ${pc.estandar || 5}% (Estándar) y ${pc.premium || 10}% (Premium) de cada declaración pagada y verificada en la pasarela; solo para balances, no vence, se congela con la baja y se pierde a los 6 meses de baja. <button class="mini" id="pa_refrel">↻ Actualizar</button></p>
     <div class="kpis"><div class="kpi"><div class="n">${refs.filter(r => r.estado !== "anulado").length}</div><div class="l">Referidos</div></div>
       <div class="kpi"><div class="n">${refs.filter(r => r.estado === "primer_pago").length}</div><div class="l">Premio pendiente</div></div>
@@ -6621,6 +6721,7 @@ function paRefHTML(admin) {
       <div class="kpi"><div class="n">${money(suma("saldoRef"))}</div><div class="l">Saldo de referidos</div></div>
       <div class="kpi"><div class="n">${money(suma("saldoCash"))}</div><div class="l">Cashback acumulado</div></div>
       <div class="kpi"><div class="n" style="${pend.length ? "color:var(--danger)" : ""}">${pend.length}</div><div class="l">Retiros por pagar</div></div></div>
+    ${finHTML}
     ${pend.length ? `<h4 style="margin:14px 0 6px">Retiros en efectivo por pagar</h4><div style="overflow:auto"><table style="font-size:13px"><thead><tr><th>Fecha</th><th>Cliente</th><th>NIT</th><th>Celular</th><th style="text-align:right">Monto</th><th>Pagar a</th><th></th></tr></thead><tbody>
       ${pend.map(r => `<tr><td class="mono">${fch(r.fechaISO)}</td><td><b>${escape(r.nombre || "")}</b>${fichaOjo(r.nit)}</td><td class="mono">${escape(r.nit || "")}</td><td class="mono">${wa(r.celular) ? `<a href="${escape(wa(r.celular))}" target="_blank" rel="noopener">${escape(r.celular)}</a>` : ""}</td><td style="text-align:right"><b>${money(r.monto)}</b></td><td>${escape(r.cuenta || "")}</td>
         <td>${admin ? `<button class="mini pa-ret" data-id="${escape(r._id)}" data-ac="pagado">✓ Ya lo pagué</button> <button class="mini pa-ret" data-id="${escape(r._id)}" data-ac="rechazado">Rechazar</button>` : `<span class="note">Lo marca un Admin</span>`}</td></tr>`).join("")}</tbody></table></div>` : ""}
@@ -6640,8 +6741,9 @@ function paRefHTML(admin) {
         <td>${admin ? `<button class="mini pa-bajus" data-nit="${escape(b.nit)}" data-nom="${escape(b.nombre || "")}">Ajustar</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="note">Ninguna billetera tiene saldo todavía.</td></tr>`}</tbody></table></div>`);
 }
 function paRefEnlazar(V) {
-  if (el("pa_refrel")) el("pa_refrel").onclick = () => { PA_UI.ref = null; PA_UI.refErr = ""; paintPasarela(); };
-  const hecho = () => { PA_UI.ref = null; paintPasarela(); };
+  const q = id => V.querySelector("#" + id);   // por si la lista está dibujada en las dos pestañas
+  if (q("pa_refrel")) q("pa_refrel").onclick = () => { PA_UI.ref = null; PA_UI.refErr = ""; paRefRepintar(); };
+  const hecho = () => { PA_UI.ref = null; paRefRepintar(); };
   V.querySelectorAll(".pa-ret").forEach(b => b.onclick = async () => {
     const pagar = b.dataset.ac === "pagado";
     const motivo = pagar ? "" : prompt("¿Por qué se rechaza? (el saldo vuelve a su billetera)");
@@ -6655,9 +6757,9 @@ function paRefEnlazar(V) {
     b.disabled = true;
     try { await paRefApi({ action: "admin_ref_asignar", nit: b.dataset.nit, anular: true }); hecho(); } catch (e) { alert(e.message); b.disabled = false; }
   });
-  if (el("pa_rasig")) el("pa_rasig").onclick = async () => {
-    const m = el("pa_rmsg"); m.className = "msg"; m.textContent = "Asignando…";
-    try { await paRefApi({ action: "admin_ref_asignar", nit: el("pa_rnit").value, codigo: el("pa_rcod").value }); hecho(); }
+  if (q("pa_rasig")) q("pa_rasig").onclick = async () => {
+    const m = q("pa_rmsg"); m.className = "msg"; m.textContent = "Asignando…";
+    try { await paRefApi({ action: "admin_ref_asignar", nit: q("pa_rnit").value, codigo: q("pa_rcod").value }); hecho(); }
     catch (e) { m.className = "msg err"; m.textContent = e.message; }
   };
   V.querySelectorAll(".pa-bajus").forEach(b => b.onclick = async () => {
