@@ -964,9 +964,8 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
     var ult = h[h.length - 1], hoyK = perKey(pf), sig = keyMas(ult, 1), lista = [];
     if (sig > keyMas(hoyK, 1)) return { ult: ult, lista: [], pagado: true };
     if (sig === keyMas(hoyK, 1)) return { ult: ult, lista: [sig], adel: true };
-    for (var k = sig; k <= hoyK && lista.length < 40; k = keyMas(k, 1)) lista.push(k);
-    var muchos = lista.length > ((S.cfg && S.cfg.multiMax) || 12);
-    return { ult: ult, lista: muchos ? [hoyK] : lista, muchos: muchos, atraso: lista.length };
+    // Atrasado: los meses sin suscripción no se cobran (puede que no haya trabajado); solo paga el mes en curso
+    return { ult: ult, lista: [hoyK], atraso: sig < hoyK };
   }
   function initFact() { S.fp = calcFact(); S.factMeses = S.fp ? S.fp.lista.slice() : null; }
   function factPeriodo(d) {
@@ -988,7 +987,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
     if (p.muchos) return '<div class="aviso warn"><b>Tu última suscripción de facturación con nosotros fue ' + esc(keyTxt(p.ult)) + ".</b><br>Si necesitas facturas de los meses anteriores, escríbenos por WhatsApp." +
       '<a class="btn2" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:8px" href="' + waFact() + '" target="_blank" rel="noopener">Escribir por WhatsApp</a></div>' +
       '<div class="fila"><span>Mes</span><b>' + esc(pf.texto) + "</b></div>";
-    if (p.lista.length === 1) return '<div class="aviso ok">📌 Tu última suscripción de facturación fue <b>' + esc(keyTxt(p.ult)) + "</b>. Te toca <b>" + esc(keyTxt(p.lista[0])) + "</b>.</div>" +
+    if (p.lista.length === 1) return '<div class="aviso ok">📌 Tu última suscripción de facturación fue <b>' + esc(keyTxt(p.ult)) + "</b>. Te toca <b>" + esc(keyTxt(p.lista[0])) + "</b>." + (p.atraso ? " Los meses que no tuviste suscripción no se cobran." : "") + "</div>" +
       '<div class="fila"><span>Mes</span><b>' + esc(keyTxt(p.lista[0])) + "</b></div>";
     var sel = S.factMeses || [], ultK = p.lista[p.lista.length - 1];
     return '<div class="aviso warn"><b>Tu última suscripción de facturación fue ' + esc(keyTxt(p.ult)) + ".</b><br>Tienes <b>" + p.lista.length + " meses pendientes</b>. Puedes pagarlos todos en este pago (una Orden de Recepción por cada mes).</div>" +
