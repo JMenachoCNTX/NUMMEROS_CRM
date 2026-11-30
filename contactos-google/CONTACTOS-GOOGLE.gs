@@ -10,7 +10,7 @@
  *   - Arma cada contacto con el teléfono +591… y el nombre
  *     "ESTADO/RUBRO- NOMBRE"  (ej. "0/ALQUILER- SANDOVAL RUIZ NATHALIA")
  *   - Repartidores Yango (hojas RIDERSActivosMTG y RIDERSActivosMTGCbba):
- *     "<contacto CONTAX o N/C>/Y - Nombre"
+ *     "N/C/Y - Nombre" (si no es cliente CONTAX)
  *   - Busca el contacto por número: si no existe lo crea; si el nombre
  *     cambió lo actualiza. NUNCA borra contactos.
  *   - Corre solo todos los días a las 2 AM.
@@ -144,7 +144,10 @@ function contactosDelPanel_() {
     if (!tel) return;
     var estado = campo_(doc, function (k) { return k.indexOf("estado") >= 0 && k.indexOf("usuario") >= 0; });
     var brinda = campo_(doc, function (k) { return k.indexOf("brinda") >= 0; });
-    out[tel] = { nombre: codigoEstado_(estado) + "/" + rubro_(brinda) + "- " + nombre.trim(), mostrar: "+" + tel };
+    var cod = codigoEstado_(estado), prio = PRIORIDAD_[cod] || 0;
+    // Si dos clientes tienen el mismo celular, gana el de mejor estado (activo antes que inactivo)
+    if (out[tel] && out[tel].prio >= prio) return;
+    out[tel] = { nombre: cod + "/" + rubro_(brinda) + "- " + nombre.trim(), mostrar: "+" + tel, prio: prio };
   });
   return out;
 }
@@ -157,9 +160,8 @@ function agregarRepartidores_(deseados) {
     try { r = ss.getRange(rango).getValues(); } catch (e) { Logger.log("⚠️ No pude leer " + rango + ": " + e.message); return; }
     r.forEach(function (fila) {
       var tel = primerTelefono_(fila[0]), nom = String(fila[1] || "").trim();
-      if (!tel || !nom) return;
-      var cliente = deseados[tel] ? deseados[tel].nombre : "N/C";
-      deseados[tel] = { nombre: cliente + "/Y - " + nom, mostrar: "+" + tel };
+      if (!tel || !nom || deseados[tel]) return; // si ya es cliente CONTAX, queda con su nombre de cliente
+      deseados[tel] = { nombre: "N/C/Y - " + nom, mostrar: "+" + tel };
       n++;
     });
   });
@@ -202,25 +204,33 @@ function codigoEstado_(estado) {
            "SUSCRIPCION FACTURACION": "S/F" }[e] || "0";
 }
 
+var PRIORIDAD_ = { "C": 5, "S/F": 4, "C/I/S": 3, "E/C": 2, "L/N": 1 };
+
 function rubro_(brinda) {
   var b = String(brinda || "").trim();
   var m = { "OTROS": "GRAL.", "TADA": "T", "YANGO": "Y", "PEDIDOSYA": "P", "PEDIDOSYA / TADA / YANGO": "P/T/Y", "PEDIDOSYA / YANGO": "P/Y", "PEDIDOSYA / TADA": "P/T" };
   return m[b.toUpperCase()] || b;
 }
 
-// Deja el número como 591XXXXXXXX (solo dígitos) para poder compararlo
+// Deja el número como 591XXXXXXXX (solo dígitos) para poder compararlo.
+// Celular boliviano válido = 8 dígitos que empiezan con 6 o 7. Otros números → se usan tal cual solo para comparar.
 function normalizar_(v) {
   var d = String(v == null ? "" : v).replace(/\D/g, "");
-  if (d.length === 8) return "591" + d;
-  if (d.length === 11 && d.indexOf("591") === 0) return d;
-  if (d.length === 13 && d.indexOf("00591") === 0) return d.slice(2);
-  return d.length >= 7 ? d : "";
+  if (d.indexOf("00591") === 0) d = d.slice(2);
+  if (d.length === 11 && d.indexOf("591") === 0) d = d.slice(3);
+  if (/^[67]\d{7}$/.test(d)) return "591" + d;
+  return "";
 }
 
-// Si el celular tiene varios números ("7xxxxxxx / 6xxxxxxx"), usa el primero
+// Número del cliente para crear el contacto: acepta solo celulares bolivianos válidos.
+// Si tiene varios ("7xxxxxxx / 6xxxxxxx" o dos pegados de 16 dígitos), usa el primero.
 function primerTelefono_(v) {
   var partes = String(v == null ? "" : v).split(/[\/,;|\n]| y | - /);
-  for (var i = 0; i < partes.length; i++) { var t = normalizar_(partes[i]); if (t) return t; }
+  for (var i = 0; i < partes.length; i++) {
+    var d = partes[i].replace(/\D/g, "");
+    if (d.length === 16) d = d.slice(0, 8);
+    var t = normalizar_(d); if (t) return t;
+  }
   return "";
 }
 
