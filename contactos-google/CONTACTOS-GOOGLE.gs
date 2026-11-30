@@ -117,7 +117,7 @@ function sincronizar_(soloVer) {
         errores++;
         Logger.log("⚠️ " + (tipo === "crear" ? "No se pudo crear " : "No se pudo actualizar ") + d.mostrar + ": " + e.message);
       }
-      Utilities.sleep(1000); // Google permite ~60 cambios por minuto
+      Utilities.sleep(200); // Google permite ~60 cambios por minuto (cada cambio ya tarda ~2 s)
     }
 
     if (cortado) {
