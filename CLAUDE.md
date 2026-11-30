@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v122; puente versión 55). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v123; puente versión 56). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -126,3 +126,10 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 
 ### v122 · Comunicados en subpestañas
 - `CO.tab` / `CO_TABS`: «🖼 Aviso del Portal» (`avPintar`, el aviso emergente de v121), «💰 Cobro del balance», «📅 Recordatorio de declaración» y «📢 Comunicado a todos» (los tres son el mismo formulario de correo masivo `paintComunicados` con `CO.grupo` = la pestaña; ya no hay selector «Grupo»), «🗂 Plantillas guardadas» (`coPlantillasTab`: todas las de `config/comunicados` por tipo, «Usar» abre su pestaña con la plantilla elegida, «Borrar» solo admin) y «🕘 Envíos realizados» (`coHistorial`: `bdlog` con `accion: 'correo_masivo'`, una fila por tanda de 40; incluye las bajas masivas). Al cambiar de pestaña no se pierde lo escrito. El aviso lo ve todo el panel; los correos, plantillas e historial solo admin y supervisor.
+
+### v123 · Pasarela: historial del cliente y varios meses en un pago (puente 56)
+- `pas_buscar` devuelve `cliente.historial` = meses ya recepcionados por categoría (`pasHistorial_`: `{declaracion: ["AAAA-MM"…], facturacion: […]}`; cuenta todo menos rechazados y eliminados, también «en revisión» y DEUDOR). Se guarda 5 min en caché (`hist_<nit>`); `pasConfirmar` la borra.
+- **Declaración** (pagos.html, `calcPend` / `initDeclMeses`): sin historial funciona como antes. Con historial va desde el mes siguiente a su última declaración hasta el mes que toca hoy (`perDefault`): 1 mes → lo deja elegido («Te toca …», sin la advertencia de adelantado); 2 a 12 → lista con casillas (`pendHtml`, `S.multiUI`, `S.meses`), botón «Ya declaré los anteriores · pagar solo …», WhatsApp y «Elegir otro mes»; más de 12 (`PAS_MULTI_MAX`, `cfg.multiMax`) → solo aviso con WhatsApp y la lista normal. Al día → aviso. En la lista normal los meses ya pagados dicen «✔ ya recepcionada».
+- **Varios meses** (`d.meses` en `pas_cotizar` / `pas_verificar`): `pasCotizarBase_` cobra cada mes con su tarifa (Estándar 50 o 60 según `pasDeclEnFecha_`) y devuelve `multi: [{anio, mes, texto, enFecha, monto}]`; rechaza meses ya recepcionados o futuros. Sin código de referido, billetera ni cumpleaños (`pasAplicarExtras_`, `pasCumple`). `pasConfirmar` crea **una recepción por mes** (cada una con su N° de recepción y recibo, su período e importe; mismo `compNroOperacion`) unidas por `pagoGrupo` `{id: "P<1.er N°>", orden, meses, total, periodos}`, y envía una Orden por mes.
+- **QR sin importe:** Panel → Pasarela → QR por importe → «QR sin importe» (`config/qr_libre`). `pas_cotizar` lo usa cuando el total no tiene QR propio (`qrLibre: true`) y la pasarela pide escribir el monto exacto. La IA sigue exigiendo el monto exacto.
+- Término de la declaración actualizado (`PAS_TERMINOS_VERSION` 2026-11-30). Facturación todavía no usa el historial (siguiente paso).

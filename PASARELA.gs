@@ -91,7 +91,7 @@ function pasBalAplica_(info, cli) {
 
 // ---------------- Términos y condiciones por servicio (resumen del Manual CONTAX) ----------------
 // Se muestran antes del QR (el cliente debe aceptarlos) y se envían con el correo de la Orden de Recepción.
-var PAS_TERMINOS_VERSION = "2026-10-29";
+var PAS_TERMINOS_VERSION = "2026-11-30";
 // Términos de balances que solo aplican a los balances por cupos (no al plan sin contador)
 var PAS_TER_SOLO_CUPOS = /cupo|reservad|¡Nuevos!|premios al azar|balance habilitado|Portal de Clientes|Incluye lo detallado/i;
 // Entrega para no clientes: el Portal de Clientes CONTAX es exclusivo para clientes
@@ -105,7 +105,7 @@ var PAS_ADVERTENCIA_EEFF = [
 ];
 var PAS_TERMINOS = {
   declaracion: [
-    "Cada pago cubre una sola declaración (un mes). Los meses atrasados se pagan uno por uno, con la tarifa de su plan.",
+    "Cada declaración cubre un mes. Si tienes varios meses pendientes puedes pagarlos juntos en un solo pago: cada mes se cobra con la tarifa de su plan y recibe su propia Orden de Recepción.",
     "Precio normal: pagando hasta el último día del mes que se declara (también puedes pagarlo por adelantado). Si pagas después de ese mes, se cobra la tarifa de recepción tardía.",
     "No hay hora ni fecha fija de entrega: presentamos tu declaración antes de su vencimiento, que depende del último dígito de tu NIT (del día 13 al 22).",
     "Las facturas manuales deben dejarse a tiempo en nuestro buzón (Av. Alemana, 7mo anillo). Las electrónicas las tomamos del portal de Impuestos Nacionales.",
@@ -164,7 +164,7 @@ function pasarelaHandle_(d) {
   if (a === "pas_config") return pasConfigPublica();
   if (a === "pas_buscar") return pasBuscar(d.nit);
   if (a === "pas_externo") return pasRegistrarExterno(d);
-  if (a === "pas_cotizar") { var r = pasCotizar(d); if (r.ok) r.qr = pasQR_(r.monto); return r; }
+  if (a === "pas_cotizar") { var r = pasCotizar(d); if (r.ok) { r.qr = pasQR_(r.monto); if (!r.qr && r.monto > 0 && r.tipo !== "eeff") { r.qr = pasQRLibre_(); r.qrLibre = !!r.qr; } } return r; }
   if ((a === "pas_reservar" || a === "pas_verificar") && d.servicio === "eeff") {
     var lz = Date.parse(pasCfg().lanzamiento || "");
     if (!isNaN(lz) && Date.now() < lz) return { ok: false, error: "La venta de balances todavía no abrió. Podrás pagar cuando termine la cuenta regresiva." };
@@ -265,6 +265,7 @@ function pasConfigPublica() {
     eeff: pasCupoActual_(c),
     ufv: pasUfv_(), multasEeff: { f500: 50, f605: 100 },
     periodoFact: { anio: hoy.anio, mes: hoy.mes, texto: PAS_MESES[hoy.mes - 1] + " " + hoy.anio },
+    multiMax: PAS_MULTI_MAX,
     terminos: PAS_TERMINOS, terminosVersion: PAS_TERMINOS_VERSION, advertenciaEeff: PAS_ADVERTENCIA_EEFF,
     beneficios: Object.assign({}, PAS_DEF.beneficios, c.beneficios || {}), lanzamiento: c.lanzamiento || "", sinContador: pasSinCont_(c),
     cumple: { activo: pasCumpleActivo_(c), mes: hoy.mes, mesTexto: PAS_MESES[hoy.mes - 1], mesAntTexto: PAS_MESES[(hoy.mes + 10) % 12], minPagos: PAS_CUMPLE_MIN_PAGOS },
@@ -280,6 +281,8 @@ function pasBuscar(nitRaw) {
   var cli = pasClienteCache_(nit);
   if (cli && !pasPermitido_(cli)) return { ok: false, error: "No podemos procesar tu pago en línea. Escríbenos por WhatsApp para ayudarte." };
   if (!cli) { var scB = pasSinCont_(pasCfg()); return { ok: false, noCliente: true, sinContador: scB.vigente, error: "No encontramos ese NIT. Revisa el número o escríbenos por WhatsApp para registrarte." }; }
+  var recsB = null; try { recsB = portalRecepciones_(nit); } catch (e) { console.error(e); }
+  var histB = null; if (recsB) { try { histB = pasHistorial_(nit, recsB); pasCachePut_("hist_" + nit, histB, 300); } catch (e) { console.error(e); } }
   return {
     ok: true,
     cliente: {
@@ -287,7 +290,8 @@ function pasBuscar(nitRaw) {
       celular: pasOcultar_(cli.celular, "cel"), correo: pasOcultar_(cli.correo, "mail"),
       brinda: cli.brinda, tieneCorreo: !!cli.correo, repartidor: pasEsRepartidor_(cli), aperturaNit: pasFechaISO_(cli.fechaNit), inactivo: pasInactivo_(cli),
       diaVence: 13 + Number(nit.slice(-1)),
-      antig: (function () { try { return pasAntiguedad_(nit); } catch (e) { return null; } })(),
+      antig: (function () { try { return pasAntiguedad_(nit, recsB || undefined); } catch (e) { return null; } })(),
+      historial: histB,
       billetera: (function () { try { return refResumen_(nit, cli, false); } catch (e) { console.error(e); return null; } })(),
       refPendiente: (function () { try { var r = fsGet_("referidos/" + nit); return r && r.estado === "registrado" ? { codigo: r.codigo, nombreRef: r.nombreRef } : null; } catch (e) { return null; } })()
     }
@@ -556,17 +560,40 @@ function pasCotizarBase_(d) {
     var plan = d.plan || (d.opcion === "sin" ? "basico" : "estandar");
     var tf = d.tipoFact || (d.opcion !== "sin" ? d.opcion : "");
     var monto, det, planTxt, enFecha = pasDeclEnFecha_(anio, mes, hoy);
-    if (plan === "basico") { monto = Number(c.precios.sinMov); det = "DDJJ - Sin Movimiento"; planTxt = "Plan Básico"; }
+    if (plan === "basico") { det = "DDJJ - Sin Movimiento"; planTxt = "Plan Básico"; }
     else {
       if (!tiposFact[tf]) return { ok: false, error: "Elige qué facturas tuviste." };
       if (plan === "estandar" && !repartidor) plan = "premium"; // las unipersonales que no son repartidores pagan Premium
-      if (plan === "estandar") { monto = enFecha ? Number(c.precios.enFecha) : Number(c.precios.fueraFecha); planTxt = "Plan Estándar"; }
-      else if (plan === "premium") { monto = Number(c.precios.premium); planTxt = "Plan Premium"; }
+      if (plan === "estandar") planTxt = "Plan Estándar";
+      else if (plan === "premium") planTxt = "Plan Premium";
       else return { ok: false, error: "Elige un plan." };
       det = "DDJJ - " + tiposFact[tf];
     }
+    // Precio de un mes: el Estándar cuesta distinto si se paga hasta el último día del mes que se declara o después
+    var precioMes = function (en) { return plan === "basico" ? Number(c.precios.sinMov) : plan === "premium" ? Number(c.precios.premium) : (en ? Number(c.precios.enFecha) : Number(c.precios.fueraFecha)); };
+    monto = precioMes(enFecha);
+    var resPlan = planTxt + (plan === "basico" ? " (sin movimiento)" : " · " + det.replace("DDJJ - ", ""));
+    // Varios meses en un solo pago (meses pendientes): una recepción por cada mes al confirmar
+    var mesesIn = Array.isArray(d.meses) ? d.meses.map(String).filter(function (k) { return /^\d{4}-\d{2}$/.test(k); }) : [];
+    mesesIn = mesesIn.filter(function (k, i) { return mesesIn.indexOf(k) === i; }).sort();
+    if (mesesIn.length >= 2) {
+      if (mesesIn.length > PAS_MULTI_MAX) return { ok: false, error: "Puedes pagar hasta " + PAS_MULTI_MAX + " meses juntos. Escríbenos por WhatsApp y vemos tu caso." };
+      var nitM = String(d.nit || "").replace(/\D/g, ""), yaM = nitM ? (pasHistorialCache_(nitM).declaracion || []) : [], lista = [];
+      for (var iM = 0; iM < mesesIn.length; iM++) {
+        var aM = Number(mesesIn[iM].slice(0, 4)), mM = Number(mesesIn[iM].slice(5, 7)), idx = aM * 12 + mM, hoyIdx = hoy.anio * 12 + hoy.mes;
+        if (mM < 1 || mM > 12 || idx > hoyIdx) return { ok: false, error: "Uno de los meses todavía no se puede declarar." };
+        if (idx < hoyIdx - 24) return { ok: false, error: "Ese mes es muy antiguo para pagarlo aquí. Escríbenos por WhatsApp." };
+        var tM = PAS_MESES[mM - 1] + " " + aM;
+        if (yaM.indexOf(mesesIn[iM]) >= 0) return { ok: false, error: "Ya tenemos recepcionada tu declaración de " + tM + ". Desmárcala de la lista." };
+        var enM = pasDeclEnFecha_(aM, mM, hoy);
+        lista.push({ anio: aM, mes: mM, texto: tM, enFecha: enM, monto: precioMes(enM) });
+      }
+      var totM = lista.reduce(function (s, p) { return s + p.monto; }, 0), ult = lista[lista.length - 1], rango = pasMesesTexto_(lista);
+      return { ok: true, monto: totM, enFecha: lista.every(function (p) { return p.enFecha; }), plan: plan, repartidor: repartidor, servicio: "DECLARACIÓN MENSUAL", detalle: det, tipo: "declaracion", multi: lista,
+               periodo: { tipo: "mes", mes: ult.mes, anio: String(ult.anio), texto: rango }, resumen: "Declaraciones de " + rango + " (" + lista.length + " meses) · " + resPlan };
+    }
     return { ok: true, monto: monto, enFecha: enFecha, plan: plan, repartidor: repartidor, servicio: "DECLARACIÓN MENSUAL", detalle: det, tipo: "declaracion",
-             periodo: { tipo: "mes", mes: mes, anio: String(anio), texto: texto }, resumen: "Declaración " + texto + " · " + planTxt + (plan === "basico" ? " (sin movimiento)" : " · " + det.replace("DDJJ - ", "")) };
+             periodo: { tipo: "mes", mes: mes, anio: String(anio), texto: texto }, resumen: "Declaración " + texto + " · " + resPlan };
   }
   if (s === "eeff") {
     var cliE = d.nit ? pasClienteCache_(String(d.nit).replace(/\D/g, "")) : null;
@@ -597,6 +624,31 @@ function pasCotizarBase_(d) {
   }
   return { ok: false, error: "Elige un servicio." };
 }
+// ---------------- Historial: meses ya recepcionados ----------------
+// Meses cubiertos ("AAAA-MM") por categoría. Cuenta todo menos rechazados y eliminados: los pagos en revisión
+// y los DEUDOR también, para no volver a cobrar ni sugerir ese mes.
+function pasHistorial_(nit, recs) {
+  var out = { declaracion: [], facturacion: [] }, vis = {};
+  (recs || portalRecepciones_(nit)).forEach(function (r) {
+    var cat = portalCat_(r); if (!out[cat]) return;
+    var k = portalPeriodoKey_(r); if (!/^\d{4}-\d{2}$/.test(k) || vis[cat + k]) return;
+    vis[cat + k] = 1; out[cat].push(k);
+  });
+  out.declaracion.sort(); out.facturacion.sort();
+  return out;
+}
+function pasHistorialCache_(nit) {
+  var h = pasCache_("hist_" + nit); if (h) return h;
+  h = pasHistorial_(nit); pasCachePut_("hist_" + nit, h, 300); return h;
+}
+var PAS_MULTI_MAX = 12;   // máximo de meses que se pueden pagar juntos en la pasarela
+function pasMesesTexto_(l) {   // [{anio, mes, texto}] → "Agosto, Septiembre y Octubre 2026"
+  var mismoAnio = l.every(function (p) { return p.anio === l[0].anio; });
+  var t = l.map(function (p) { return mismoAnio ? PAS_MESES[p.mes - 1] : p.texto; });
+  return (t.length > 1 ? t.slice(0, -1).join(", ") + " y " + t[t.length - 1] : t[0]) + (mismoAnio ? " " + l[0].anio : "");
+}
+// QR sin importe (el cliente escribe el monto): para totales que no tienen su propio QR, como varios meses juntos
+function pasQRLibre_() { var d = fsGet_("config/qr_libre"); return d && d.img ? d.img : ""; }
 function pasQR_(monto) {
   var m = Math.round(Number(monto));
   var d = fsGet_("config/qr_m" + m);
@@ -828,7 +880,23 @@ function pasConfirmar(token) {
     if (premios.length) { rec.premios = premios; rec.premiosEntregado = false; }
     if (cot.ref) { rec.referidoCodigo = cot.ref.codigo; rec.referidoPor = cot.ref.nombreRef; rec.referidoPrecioNormal = cot.montoNormal; rec.comentarios += " · " + REF_PCT + " % de descuento con el código " + cot.ref.codigo + " (" + cot.ref.nombreRef + ")"; }
     if (cot.saldo) { rec.saldoUsado = cot.saldo.total; rec.saldoUsadoRef = cot.saldo.ref; rec.saldoUsadoCash = cot.saldo.cash; rec.comentarios += " · Bs " + cot.saldo.total + " pagados con la billetera CONTAX"; }
-    fsCreate_("recepciones", rec);
+    // Varios meses en un solo comprobante: una recepción por mes (cada una con su N°, su importe y su período),
+    // unidas por pagoGrupo. Así cada mes aparece al filtrar la recepción de ese período.
+    var todas = [rec];
+    if (cot.multi && cot.multi.length > 1) {
+      var base = JSON.stringify(rec), nM = cot.multi.length, grupo = "P" + nroRec;
+      todas = cot.multi.map(function (p, i) {
+        var r = JSON.parse(base);
+        if (i > 0) { r.nroRecepcion = fsContador_("nextRecep", 7048); r.nroComprobante = fsContador_("nextRecibo", 7784); r.reciboNro = String(r.nroComprobante); }
+        r.mesRecepcion = p.texto; r.periodoMes = p.mes; r.periodoAnio = String(p.anio); r.anio = String(p.anio); r.importe = p.monto;
+        r.pagoGrupo = { id: grupo, orden: i + 1, meses: nM, total: cot.monto, periodos: cot.periodo.texto };
+        r.comentarios += " · Pago de " + nM + " meses (" + cot.periodo.texto + ") en un solo comprobante de Bs " + pasFmt_(cot.monto) + " · " + (i + 1) + " de " + nM;
+        if (i > 0) delete r.premios;
+        return r;
+      });
+    }
+    todas.forEach(function (r) { fsCreate_("recepciones", r); });
+    pasCacheDel_("hist_" + v.nit);
     var ex = { cashback: 0 };
     if (!cli.externo) { try { ex = pasExtrasConfirmados_(v, cli, cot, nroRec); } catch (e) { console.error(e); } }
     if (cot.tipo === "eeff") {
@@ -838,21 +906,21 @@ function pasConfirmar(token) {
     if (v.aprobado && !cot.sinContador) { try { pasReactivar_(cli, cot); } catch (e) { console.error(e); } try { pasSuscActualizar_(cli, cot); } catch (e) { console.error(e); } }
     if (cli.externo || cot.sinContador) { try { fsUpsert_("noclientes/" + v.nit, { estado: v.aprobado ? "pagado" : "pago_en_revision", nroRecepcion: nroRec, importe: cot.monto, pagoISO: new Date().toISOString(), _upd: Date.now() }); } catch (e) { console.error(e); } }
     var enviado = false;
-    if (v.aprobado && cli.correo) {
+    if (v.aprobado && cli.correo) todas.forEach(function (rx) {
       try {
         enviarRecibo({
           action: "recibo", to: cli.correo, nombre: cli.nombre, nit: v.nit, idCliente: cli.codigoId, celular: cli.celular, correo: cli.correo,
           tipoContribuyente: cli.tipo, rubro: cli.brinda, actividad: cli.actP, aperturaNit: cli.fechaNit, matricula: cli.estMat,
-          nroRecepcion: nroRec, nroRecibo: nroCom, dia: rec.dia, fecha: hoy.fecha, hora: hoy.hora, mes: cot.periodo.texto,
-          tipoServicio: cot.servicio, detalleServicio: cot.detalle, importe: cot.monto, formaPago: cu ? "SIN COBRO (MES DE CUMPLEAÑOS)" : (cot.saldo ? (cot.monto > 0 ? "QR + BILLETERA CONTAX (Bs " + cot.saldo.total + ")" : "BILLETERA CONTAX") : "QR"), atencion: "PASARELA", comentarios: "",
+          nroRecepcion: rx.nroRecepcion, nroRecibo: rx.nroComprobante, dia: rec.dia, fecha: hoy.fecha, hora: hoy.hora, mes: rx.mesRecepcion,
+          tipoServicio: cot.servicio, detalleServicio: cot.detalle, importe: rx.importe, formaPago: cu ? "SIN COBRO (MES DE CUMPLEAÑOS)" : (cot.saldo ? (cot.monto > 0 ? "QR + BILLETERA CONTAX (Bs " + cot.saldo.total + ")" : "BILLETERA CONTAX") : "QR"), atencion: "PASARELA", comentarios: rx.pagoGrupo ? "Pago de " + rx.pagoGrupo.meses + " meses (" + rx.pagoGrupo.periodos + ") en un solo comprobante de Bs " + pasFmt_(rx.pagoGrupo.total) + " · " + rx.pagoGrupo.orden + " de " + rx.pagoGrupo.meses : "",
           terminos: (cot.sinContador ? PAS_TERMINOS.sinContador.concat(PAS_TERMINOS.eeff.filter(function (t) { return !PAS_TER_SOLO_CUPOS.test(t); })) : (PAS_TERMINOS[cot.tipo] || [])).concat(cot.tipo === "eeff" ? PAS_ADVERTENCIA_EEFF : []),
-          premios: premios, terminosTitulo: "Términos y condiciones aceptados (" + cot.servicio + ")",
+          premios: rx === todas[0] ? premios : [], terminosTitulo: "Términos y condiciones aceptados (" + cot.servicio + ")",
           empresa: (pasCfgApp().company || "CONTAX - Contabilidad e Impuestos")
         });
         enviado = true;
       } catch (e) {}
-    }
-    var out = { ok: true, cumple: !!cu, premios: premios, estado: estadoPas, nroRecepcion: nroRec, resumen: cot.resumen, monto: cot.monto, correoEnviado: enviado, correo: pasOcultar_(cli.correo, "mail"),
+    });
+    var out = { ok: true, cumple: !!cu, premios: premios, estado: estadoPas, nroRecepcion: nroRec, nros: todas.map(function (r) { return r.nroRecepcion; }), meses: todas.length, resumen: cot.resumen, monto: cot.monto, correoEnviado: enviado, correo: pasOcultar_(cli.correo, "mail"),
                 codigo: cli.externo ? "" : refCodigo_(cli), cashback: ex.cashback || 0, conReferido: !!cot.ref, refPorNombre: cot.ref ? cot.ref.nombreRef : "", saldoUsado: cot.saldo ? cot.saldo.total : 0 };
     pasCachePut_("hecho_" + token, out, 1800);
     return out;
@@ -930,6 +998,7 @@ function billeteraMover_(nit, nombre, cambios, tipo, detalle) {
 // Aplica el código de referido y el saldo de la billetera a una cotización (decl, balances y facturación)
 function pasAplicarExtras_(cot, d) {
   if (!cot || !cot.ok) return cot;
+  if (cot.multi) return cot;   // varios meses juntos: sin código de referido ni billetera
   var nit = String(d.nit || "").replace(/\D/g, "");
   if (!nit) return cot;
   if (cot.tipo === "declaracion") {
@@ -1150,6 +1219,7 @@ function pasCumple(d) {
   if (d.servicio !== "decl") return no("El beneficio de cumpleaños es para la declaración mensual.");
   var cot = pasCotizar(d);
   if (!cot.ok) return cot;
+  if (cot.multi) return no("El mes de cumpleaños sin cobro es para pagar un solo mes. Puedes pagar normalmente con el QR.");
   if (cot.plan !== "estandar" && cot.plan !== "premium") return no("El mes de cumpleaños sin cobro es del Plan Estándar y del Plan Premium.");
   if (d.aceptaTerminos !== true) return { ok: false, error: "Debes leer y aceptar los términos y condiciones del servicio." };
   var ant = pasAntiguedad_(nit);

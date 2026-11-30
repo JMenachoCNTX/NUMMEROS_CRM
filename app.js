@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "122";
+const APP_VERSION = "123";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -6369,7 +6369,7 @@ async function renderPasarela() {
   // Cada QR vive en su propio documento (config/qr_m50, config/qr_m60…) para no pasar el límite de 1 MB por documento
   PA_UI.qr = {};
   try { const q = await getDoc(doc(db, "config", "pasarelaQR")); if (q.exists()) Object.assign(PA_UI.qr, q.data()); } catch (e) {}
-  try { const sn = await getDocs(collection(db, "config")); sn.docs.forEach(d => { if (/^qr_m\d+$/.test(d.id) && d.data().img) PA_UI.qr[d.id.slice(3)] = d.data().img; }); } catch (e) {}
+  try { const sn = await getDocs(collection(db, "config")); sn.docs.forEach(d => { if (/^qr_m\d+$/.test(d.id) && d.data().img) PA_UI.qr[d.id.slice(3)] = d.data().img; if (d.id === "qr_libre" && d.data().img) PA_UI.qr.libre = d.data().img; }); } catch (e) {}
   try { await recSync(); } catch (e) {}
   // El conteo por fase que usa la pasarela se corrige con lo que hay en las recepciones (solo admin)
   try { await eeffSincronizarConteo(PA_UI.cfg.eeffGestion); } catch (e) {}
@@ -6846,6 +6846,10 @@ function paintPasarela() {
         <div style="font-family:Akshar,sans-serif;font-size:26px;font-weight:700">Bs ${x.m}</div><div class="note" style="margin:0;min-height:32px">${escape(x.uso)}</div>
         ${img ? `<img src="${img}" alt="QR Bs ${x.m}" style="width:150px;height:150px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff">` : `<div style="width:150px;height:150px;border:2px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--warn);font-weight:700;font-size:13px">Falta QR</div>`}
         ${admin ? `<label class="mini" style="cursor:pointer">${img ? "Cambiar QR" : "Subir QR"}<input type="file" accept="image/*" data-qr="${x.m}" style="display:none"></label>` : ""}</div>`; }).join("")}
+      ${(() => { const img = (PA_UI.qr || {}).libre; return `<div class="formcard" style="max-width:none;margin:0;display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center;border-color:var(--accent)">
+        <div style="font-family:Akshar,sans-serif;font-size:22px;font-weight:700">QR sin importe</div><div class="note" style="margin:0;min-height:32px">El cliente escribe el monto. Se usa cuando paga varios meses juntos (o un total sin QR propio).</div>
+        ${img ? `<img src="${img}" alt="QR sin importe" style="width:150px;height:150px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff">` : `<div style="width:150px;height:150px;border:2px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--warn);font-weight:700;font-size:13px">Falta QR</div>`}
+        ${admin ? `<label class="mini" style="cursor:pointer">${img ? "Cambiar QR" : "Subir QR"}<input type="file" accept="image/*" data-qr="libre" style="display:none"></label>` : ""}</div>`; })()}
       </div><div class="msg" id="pa_qrmsg"></div>`;
   }
   const faltanQR = paMontos().filter(x => !(PA_UI.qr || {})["m" + x.m]).length;
@@ -6930,8 +6934,9 @@ function paintPasarela() {
     const m = el("pa_qrmsg"); m.className = "msg"; m.textContent = "Subiendo QR…";
     try {
       const data = await paQRImagen(f);
-      await setDoc(doc(db, "config", "qr_m" + inp.dataset.qr), { img: data, monto: Number(inp.dataset.qr), updatedAt: serverTimestamp() });
-      PA_UI.qr["m" + inp.dataset.qr] = data; paintPasarela();
+      const libre = inp.dataset.qr === "libre";
+      await setDoc(doc(db, "config", libre ? "qr_libre" : "qr_m" + inp.dataset.qr), { img: data, monto: libre ? null : Number(inp.dataset.qr), updatedAt: serverTimestamp() });
+      PA_UI.qr[libre ? "libre" : "m" + inp.dataset.qr] = data; paintPasarela();
     } catch (e) { m.className = "msg err"; m.textContent = "No se pudo guardar el QR: " + (e.code || e.message); }
   });
 }
