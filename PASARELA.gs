@@ -623,9 +623,32 @@ function pasCotizarBase_(d) {
     return pasCotEeff_(e.gestion, e.actual.precio, e.actual.n, e.actual.nombre);
   }
   if (s === "fact") {
-    var t = PAS_MESES[hoy.mes - 1] + " " + hoy.anio;
-    return { ok: true, monto: Number(c.precios.fact), servicio: "FACTURACIÓN", detalle: "SUSCRIPCIÓN FACTURACIÓN", tipo: "facturacion",
-             periodo: { tipo: "mes", mes: hoy.mes, anio: String(hoy.anio), texto: t }, resumen: "Suscripción de facturación · " + t, qrIncluido: true };
+    // Meses a pagar: d.meses (varios), d.anio/d.mes (uno) o, si no viene nada, el mes en curso (como antes).
+    // Se puede pagar desde 24 meses atrás hasta el mes en curso; el mes siguiente solo si ya tiene pagado el mes en curso.
+    var pF = Number(c.precios.fact), hoyIdxF = hoy.anio * 12 + hoy.mes, hoyKF = hoy.anio + "-" + ("0" + hoy.mes).slice(-2);
+    var nitF = String(d.nit || "").replace(/\D/g, ""), explicito = false, kF = [];
+    if (Array.isArray(d.meses) && d.meses.length) { kF = d.meses.map(String).filter(function (k) { return /^\d{4}-\d{2}$/.test(k); }); explicito = true; }
+    else if (Number(d.anio) && Number(d.mes)) { kF = [Number(d.anio) + "-" + ("0" + Number(d.mes)).slice(-2)]; explicito = true; }
+    else kF = [hoyKF];
+    kF = kF.filter(function (k, i) { return kF.indexOf(k) === i; }).sort();
+    if (!kF.length) return { ok: false, error: "Marca al menos un mes." };
+    if (kF.length > PAS_MULTI_MAX) return { ok: false, error: "Puedes pagar hasta " + PAS_MULTI_MAX + " meses juntos. Escríbenos por WhatsApp y vemos tu caso." };
+    var yaF = explicito && nitF ? (pasHistorialCache_(nitF).facturacion || []) : [], listaF = [];
+    for (var iF = 0; iF < kF.length; iF++) {
+      var aF = Number(kF[iF].slice(0, 4)), mF = Number(kF[iF].slice(5, 7)), idxF = aF * 12 + mF, tF = PAS_MESES[mF - 1] + " " + aF;
+      if (mF < 1 || mF > 12) return { ok: false, error: "Elige un mes válido." };
+      if (idxF > hoyIdxF && !(idxF === hoyIdxF + 1 && yaF.indexOf(hoyKF) >= 0)) return { ok: false, error: "La suscripción de " + tF + " todavía no se puede pagar." };
+      if (idxF < hoyIdxF - 24) return { ok: false, error: "Ese mes es muy antiguo para pagarlo aquí. Escríbenos por WhatsApp." };
+      if (yaF.indexOf(kF[iF]) >= 0) return { ok: false, error: "Ya tenemos pagada tu suscripción de facturación de " + tF + "." + (kF.length > 1 ? " Desmárcala de la lista." : "") };
+      listaF.push({ anio: aF, mes: mF, texto: tF, enFecha: true, monto: pF });
+    }
+    var ultF = listaF[listaF.length - 1];
+    if (listaF.length === 1)
+      return { ok: true, monto: pF, servicio: "FACTURACIÓN", detalle: "SUSCRIPCIÓN FACTURACIÓN", tipo: "facturacion",
+               periodo: { tipo: "mes", mes: ultF.mes, anio: String(ultF.anio), texto: ultF.texto }, resumen: "Suscripción de facturación · " + ultF.texto, qrIncluido: true };
+    var rangoF = pasMesesTexto_(listaF);
+    return { ok: true, monto: pF * listaF.length, servicio: "FACTURACIÓN", detalle: "SUSCRIPCIÓN FACTURACIÓN", tipo: "facturacion", multi: listaF,
+             periodo: { tipo: "mes", mes: ultF.mes, anio: String(ultF.anio), texto: rangoF }, resumen: "Suscripción de facturación · " + rangoF + " (" + listaF.length + " meses)", qrIncluido: true };
   }
   return { ok: false, error: "Elige un servicio." };
 }

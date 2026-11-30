@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v124; puente versión 57). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v125; puente versión 58). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -137,3 +137,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 ### v124 · Pasarela: pagar por adelantado el mes siguiente si está al día (puente 57)
 - Si el cliente ya tiene recepcionado el mes en curso (`calcPend` → `alDia` con `adel`), la pasarela le sugiere el mes siguiente por adelantado (aviso, opción «📌 por adelantado» primero en la lista, ya elegida; `perSigObj`, `perLista`). Solo un mes hacia adelante.
 - `pasCotizarBase_` acepta el mes siguiente al actual solo si `pasHistorialCache_` tiene el mes en curso; si no, «Ese mes todavía no se puede declarar». Varios meses juntos siguen sin permitir meses futuros.
+
+### v125 · Pasarela: facturación con historial y varios meses (puente 58)
+- `pas_cotizar` de `fact` acepta `meses` (varios), `anio`/`mes` (uno) o nada (= mes en curso, como antes). Rango: 24 meses atrás hasta el mes en curso; el mes siguiente solo si ya pagó el mes en curso. Con mes explícito rechaza los ya pagados (`historial.facturacion`). Varios meses → `multi` (Bs 20 c/u) y `pasConfirmar` crea una recepción por mes, igual que en declaraciones.
+- pagos.html (`calcFact`, `initFact`, `factHtml`, `factPeriodo`, `periodoDe`): sin historial igual que antes; al día → ofrece el mes siguiente por adelantado; ya pagado hasta el mes siguiente → aviso y sin botón de pago; 1 mes pendiente → «Te toca …»; 2 a 12 → casillas, «Pagar solo …» y WhatsApp; más de 12 → aviso con WhatsApp y solo el mes en curso.

@@ -570,13 +570,13 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
   function recotizarPago() {
     cargando("Calculando…");
     var d = { action: S.serv === "eeff" ? "pas_reservar" : "pas_cotizar", nit: S.nit, servicio: S.serv, plan: S.plan, tipoFact: S.tipoFact, fase: S.serv === "eeff" ? (S.eeffFase || "") : "" };
-    if (S.serv === "decl") declPeriodo(d);
+    periodoDe(d);
     api(d).then(function (r) { if (!r.ok) { ir("pago", r.error); return; } S.cot = r; if (r.reserva) S.resFin = Date.now() + r.reserva.quedanSeg * 1000; ir("pago"); });
   }
   function pagarConSaldo() {
     main.innerHTML = '<div class="pila" style="padding-top:24px">' + animHtml("envio") + "</div>"; window.scrollTo(0, 0);
     var d = { action: "pas_saldo", nit: S.nit, servicio: S.serv, plan: S.plan, tipoFact: S.tipoFact, fase: S.serv === "eeff" ? (S.eeffFase || "") : "", aceptaTerminos: S.acepta === true, aceptaUtilidad: S.aceptaUtil === true };
-    if (S.serv === "decl") declPeriodo(d);
+    periodoDe(d);
     Promise.all([api(d), espera(2500)]).then(function (x) { var r = x[0]; if (!r.ok) { ir("pago", r.error); return; } S.fin = r; ir("fin"); });
   }
   // Pantalla final: imágenes para compartir en el estado de WhatsApp (premio ganado + código de referido)
@@ -613,7 +613,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
   function verificarComprobante() {
     main.innerHTML = '<div class="pila" style="padding-top:24px">' + animHtml("banco") + "</div>"; window.scrollTo(0, 0);
     var d = { action: "pas_verificar", nit: S.nit, servicio: S.serv, plan: S.plan, tipoFact: S.tipoFact, fase: S.serv === "eeff" ? (S.eeffFase || "") : "", imagen: S.img, aceptaTerminos: S.acepta === true, aceptaUtilidad: S.aceptaUtil === true };
-    if (S.serv === "decl") declPeriodo(d);
+    periodoDe(d);
     Promise.all([api(d), espera(3000)]).then(function (x) {
       var r = x[0];
       if (!r.ok) { ir("pago", r.error); return; }
@@ -788,9 +788,9 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
           '<button class="link" data-ir="eeff3">Volver</button></div>';
       }
     } else if (S.paso === "opcion" && S.serv === "fact") {
-      h = '<div class="pila"><h2>Suscripción de facturación</h2><div class="card"><div class="fila"><span>Mes</span><b>' + esc(S.cfg.periodoFact.texto) + '</b></div><div class="fila"><span>Incluye</span><b>Emisión de tus facturas durante todo el mes</b></div>' + (((S.cfg.beneficios || {}).fact || []).length ? '<ul class="ben" style="margin:8px 0 4px">' + S.cfg.beneficios.fact.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") + '' +
+      h = '<div class="pila"><h2>Suscripción de facturación</h2><div class="card">' + factHtml() + '<div class="fila"><span>Incluye</span><b>Emisión de tus facturas durante todo el mes</b></div>' + (((S.cfg.beneficios || {}).fact || []).length ? '<ul class="ben" style="margin:8px 0 4px">' + S.cfg.beneficios.fact.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") + '' +
         '<div class="fila" style="border-top:1px solid var(--borde);margin-top:6px;padding-top:12px"><span>Total</span><b class="precio" style="font-size:26px">' + (S.cot && S.cot.ok ? bs(S.cot.monto) : "…") + "</b></div></div>" + info("¿Qué incluye?", INFO.fact, true) + errHtml() +
-        terminosHtml() + '<button class="btn" id="bPagar"' + (S.cot && S.cot.ok && S.acepta ? "" : " disabled") + ">Pagar " + (S.cot && S.cot.ok ? bs(S.cot.monto) : "") + '</button><button class="link" id="bVolver">Volver</button></div>';
+        (S.fp && S.fp.pagado ? "" : terminosHtml() + '<button class="btn" id="bPagar"' + (S.cot && S.cot.ok && S.acepta ? "" : " disabled") + ">Pagar " + (S.cot && S.cot.ok ? bs(S.cot.monto) : "") + "</button>") + '<button class="link" id="bVolver">Volver</button></div>';
     } else if (S.paso === "pago") {
       var q = S.cot;
       var resHtml = "";
@@ -954,6 +954,49 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
       (sel.length === 1 && sel[0] === ultK ? "" : '<button class="btn2" id="bSoloUlt">Ya declaré los anteriores · pagar solo ' + esc(keyTxt(ultK)) + "</button>") +
       '<a class="btn2" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="' + waPend() + '" target="_blank" rel="noopener">Prefiero que me atiendan por WhatsApp</a>' +
       '<button class="link" id="bUnMes">Elegir otro mes de la lista</button>';
+  }
+  // ---------- Facturación con historial ----------
+  // Sin historial: el mes en curso (como antes). Con historial: desde el mes siguiente al último pagado
+  // hasta el mes en curso; si ya tiene pagado el mes en curso, se le ofrece el siguiente por adelantado.
+  function calcFact() {
+    var h = (S.cli && S.cli.historial && S.cli.historial.facturacion) || [], pf = S.cfg.periodoFact;
+    if (!h.length || !pf) return null;
+    var ult = h[h.length - 1], hoyK = perKey(pf), sig = keyMas(ult, 1), lista = [];
+    if (sig > keyMas(hoyK, 1)) return { ult: ult, lista: [], pagado: true };
+    if (sig === keyMas(hoyK, 1)) return { ult: ult, lista: [sig], adel: true };
+    for (var k = sig; k <= hoyK && lista.length < 40; k = keyMas(k, 1)) lista.push(k);
+    var muchos = lista.length > ((S.cfg && S.cfg.multiMax) || 12);
+    return { ult: ult, lista: muchos ? [hoyK] : lista, muchos: muchos, atraso: lista.length };
+  }
+  function initFact() { S.fp = calcFact(); S.factMeses = S.fp ? S.fp.lista.slice() : null; }
+  function factPeriodo(d) {
+    var m = S.factMeses; if (!m || !m.length) return d;
+    if (m.length > 1) d.meses = m.slice(); else { d.anio = Number(m[0].slice(0, 4)); d.mes = Number(m[0].slice(5, 7)); }
+    return d;
+  }
+  function periodoDe(d) { if (S.serv === "decl") declPeriodo(d); else if (S.serv === "fact") factPeriodo(d); return d; }
+  function waFact() {
+    var p = S.fp || {}, n = S.cli && S.cli.nombre ? S.cli.nombre : "";
+    return wa("Hola CONTAX, soy " + n + " (NIT " + S.nit + "). Mi última suscripción de facturación con ustedes fue " + (p.ult ? keyTxt(p.ult) : "hace tiempo") + " y quiero ponerme al día. Necesito atención personalizada.");
+  }
+  function factHtml() {
+    var p = S.fp, pf = S.cfg.periodoFact, precio = Number(S.cfg.precios && S.cfg.precios.fact) || 20;
+    if (!p) return '<div class="fila"><span>Mes</span><b>' + esc(pf.texto) + "</b></div>";
+    if (p.pagado) return '<div class="aviso ok">✔ Ya tienes pagada tu suscripción de facturación hasta <b>' + esc(keyTxt(p.ult)) + "</b>. No necesitas pagar nada por ahora.</div>";
+    if (p.adel) return '<div class="aviso ok">✔ Ya tenemos pagada tu suscripción de <b>' + esc(keyTxt(p.ult)) + "</b>. Estás al día.<br>📌 Si quieres, ya puedes pagar <b>" + esc(keyTxt(p.lista[0])) + "</b> por adelantado.</div>" +
+      '<div class="fila"><span>Mes</span><b>' + esc(keyTxt(p.lista[0])) + "</b></div>";
+    if (p.muchos) return '<div class="aviso warn"><b>Tu última suscripción de facturación con nosotros fue ' + esc(keyTxt(p.ult)) + ".</b><br>Si necesitas facturas de los meses anteriores, escríbenos por WhatsApp." +
+      '<a class="btn2" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:8px" href="' + waFact() + '" target="_blank" rel="noopener">Escribir por WhatsApp</a></div>' +
+      '<div class="fila"><span>Mes</span><b>' + esc(pf.texto) + "</b></div>";
+    if (p.lista.length === 1) return '<div class="aviso ok">📌 Tu última suscripción de facturación fue <b>' + esc(keyTxt(p.ult)) + "</b>. Te toca <b>" + esc(keyTxt(p.lista[0])) + "</b>.</div>" +
+      '<div class="fila"><span>Mes</span><b>' + esc(keyTxt(p.lista[0])) + "</b></div>";
+    var sel = S.factMeses || [], ultK = p.lista[p.lista.length - 1];
+    return '<div class="aviso warn"><b>Tu última suscripción de facturación fue ' + esc(keyTxt(p.ult)) + ".</b><br>Tienes <b>" + p.lista.length + " meses pendientes</b>. Puedes pagarlos todos en este pago (una Orden de Recepción por cada mes).</div>" +
+      '<span class="l" style="margin:8px 0 2px;display:block">Meses a pagar</span>' +
+      p.lista.map(function (k) { var on = sel.indexOf(k) >= 0; return '<label style="display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--borde);cursor:pointer"><input type="checkbox" data-fk="' + k + '"' + (on ? " checked" : "") + ' style="width:20px;height:20px;margin:0;accent-color:var(--acento)"><span style="flex:1">' + esc(keyTxt(k)) + "</span><b>" + (on ? bs(precio) : '<span class="suave" style="font-weight:400">no lo pago</span>') + "</b></label>"; }).join("") +
+      '<p class="chico suave" style="margin-top:8px">¿No necesitaste facturas en algún mes? <b>Desmárcalo</b> y solo pagas los que faltan.</p>' +
+      (sel.length === 1 && sel[0] === ultK ? "" : '<button class="btn2" id="bFactSolo">Pagar solo ' + esc(keyTxt(ultK)) + "</button>") +
+      '<a class="btn2" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:6px" href="' + waFact() + '" target="_blank" rel="noopener">Prefiero que me atiendan por WhatsApp</a>';
   }
   function declPeriodo(d) {
     if (S.multiUI && S.meses && S.meses.length > 1) { d.meses = S.meses.slice(); return d; }
@@ -1133,6 +1176,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
     S.cot = null; pintar();
     var d = { action: "pas_cotizar", nit: S.nit, servicio: S.serv, plan: S.plan, tipoFact: S.tipoFact, fase: S.serv === "eeff" ? (S.eeffFase || "") : "" };
     if (S.serv === "decl") { if (!S.plan || (S.plan !== "basico" && !S.tipoFact)) { pintar(); return; } if (S.multiUI && !(S.meses || []).length) { S.cot = null; S.error = "Marca al menos un mes."; pintar(); return; } declPeriodo(d); }
+    if (S.serv === "fact") { if (S.fp && S.fp.pagado) { pintar(); return; } if (S.factMeses && !S.factMeses.length) { S.cot = null; S.error = "Marca al menos un mes."; pintar(); return; } factPeriodo(d); }
     api(d).then(function (r) { S.cot = r; S.error = r.ok ? "" : r.error; pintar(); });
   }
   function comprimir(file) {
@@ -1225,8 +1269,8 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
       if (b.dataset.s === "eeff" && S.cli && S.cli.inactivo && !S.cli.externo && scVigente()) {
         S.serv = "eeff"; S.acepta = false; S.aceptaUtil = false; S.scNoEnc = ""; S.scInact = true; S.ext = Object.assign({}, S.ext || {}, { nit: S.nit, nombre: S.ext && S.ext.nombre || S.cli.nombre || "" }); ir("sc1"); return;
       }
-      S.serv = b.dataset.s; S.eeffFase = 0; S.opcion = ""; S.plan = ""; S.tipoFact = ""; S.cot = null; S.acepta = false; S.aceptaUtil = false; S.per = perDefault(); if (S.serv === "decl") initDeclMeses(); S.img = ""; ir("opcion");
-      if (S.serv !== "decl") cotizar();
+      S.serv = b.dataset.s; S.eeffFase = 0; S.opcion = ""; S.plan = ""; S.tipoFact = ""; S.cot = null; S.acepta = false; S.aceptaUtil = false; S.per = perDefault(); if (S.serv === "decl") initDeclMeses(); if (S.serv === "fact") initFact(); S.img = ""; ir("opcion");
+      if (S.serv !== "decl" && !(S.serv === "fact" && S.fp && S.fp.pagado)) cotizar();
     }; });
     document.querySelectorAll("[data-plan]").forEach(function (b) { b.onclick = function () { if (S.plan !== b.dataset.plan) { S.acepta = false; S.tipoFact = ""; } S.plan = b.dataset.plan; ir("detalle"); cotizar(); }; });
     document.querySelectorAll("[data-tf]").forEach(function (b) { b.onclick = function () { S.tipoFact = b.dataset.tf; cotizar(); }; });
@@ -1237,6 +1281,11 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
       S.error = ""; var y = window.scrollY; if (S.plan) cotizar(); else pintar(); window.scrollTo(0, y);
     }; });
     if ($("bSoloUlt")) $("bSoloUlt").onclick = function () { var k = S.pend.lista[S.pend.lista.length - 1]; S.meses = [k]; var p1 = perPorKey(k); if (p1) S.per = p1; S.error = ""; if (S.plan) cotizar(); else pintar(); };
+    document.querySelectorAll("[data-fk]").forEach(function (c) { c.onchange = function () {
+      S.factMeses = [].slice.call(document.querySelectorAll("[data-fk]")).filter(function (x) { return x.checked; }).map(function (x) { return x.dataset.fk; });
+      S.error = ""; var y = window.scrollY; cotizar(); window.scrollTo(0, y);
+    }; });
+    if ($("bFactSolo")) $("bFactSolo").onclick = function () { S.factMeses = [S.fp.lista[S.fp.lista.length - 1]]; S.error = ""; cotizar(); };
     if ($("bUnMes")) $("bUnMes").onclick = function () { S.multiUI = false; S.meses = null; S.error = ""; if (S.plan) cotizar(); else pintar(); };
     if ($("bVerPend")) $("bVerPend").onclick = function () { S.multiUI = true; S.meses = S.pend.lista.slice(); var p2 = perPorKey(S.meses[S.meses.length - 1]); if (p2) S.per = p2; S.error = ""; if (S.plan) cotizar(); else pintar(); };
     if ($("bPerAnt")) $("bPerAnt").onclick = function () { S.per = S.cfg.periodosDecl[1]; cotizar(); window.scrollTo(0, 0); };
