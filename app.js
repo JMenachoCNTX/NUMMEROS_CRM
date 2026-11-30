@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "127";
+const APP_VERSION = "128";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -2991,6 +2991,19 @@ function recRefPintar() {
     b.innerHTML = `<div class="note" style="margin:0;color:var(--ok)">✓ Referido de <b>${escape(REC_REF.nombreRef || "")}</b> (${escape(REC_REF.codigo)}). Paga el ${REC_REF.pct || 50}% de su primera declaración${n ? `: <b>${money(pagar)}</b> (precio normal ${money(n)})` : ""}. Cuando tenga 2 meses pagados, ${escape(REC_REF.nombreRef || "quien lo refirió")} recibe ${n ? money(n) : "el precio normal"} en su billetera.</div>`;
   } else b.innerHTML = recRefNota ? `<div class="note" style="margin:0;color:var(--danger)">${escape(recRefNota)}</div>` : "";
 }
+// Los avisos del puente le hablan al cliente (son los de la pasarela): en el Panel se dicen para el equipo, con el motivo
+function recRefMotivo(err, nit) {
+  const e = String(err || "");
+  if (/Ya usaste/i.test(e)) {
+    const d = ((PA_UI.ref && PA_UI.ref.referidos) || []).find(x => String(x.nitNuevo || x._id) === String(nit));
+    return "Este cliente ya usó un código de referido en su primer pago" + (d ? ` (${d.codigo || ""}${d.nombreRef ? ", de " + d.nombreRef : ""}${d.fechaPrimerPago ? ", el " + String(d.fechaPrimerPago).slice(0, 10).split("-").reverse().join("/") : ""})` : "") + ". El descuento es solo una vez. Míralo en Recepción → Referidos.";
+  }
+  if (/solo para tu primer pago/i.test(e)) return "Este cliente ya tiene pagos registrados con nosotros: el código de referido es solo para el primer pago de un cliente nuevo.";
+  if (/propio código/i.test(e)) return "Ese código es del mismo cliente: no puede usar su propio código.";
+  if (/No encontramos ese código/i.test(e)) return "No existe ningún cliente con ese código (o está de baja). Pídele que lo revise con quien se lo pasó.";
+  if (/no es válido/i.test(e)) return "Ese código no es válido. Debe ser como CONTAX-245.";
+  return e || "Ese código no vale para este cliente.";
+}
 // Pregunta al puente si el código (o el que quedó registrado para ese NIT) vale. forzar = la persona tocó «Revisar».
 async function recRefRevisar(forzar) {
   const nit = (el("r_nit") ? el("r_nit").value : "").replace(/\D/g, ""), cod = el("r_refcod") ? el("r_refcod").value.trim() : "";
@@ -3005,7 +3018,7 @@ async function recRefRevisar(forzar) {
     const r = await paRefApi({ action: "admin_ref_validar", nit, codigo: cod });
     if (clave !== recRefClave) return;   // cambiaron el cliente o el código mientras se revisaba
     REC_REF = r.ref ? Object.assign({ pct: r.pct || 50, normal: 0 }, r.ref) : null;
-    recRefNota = r.ref ? "" : (cod ? (r.error || "Ese código no vale para este cliente.") : "");
+    recRefNota = r.ref ? "" : (cod ? recRefMotivo(r.error, nit) : "");
     if (REC_REF && el("r_refcod") && !cod) el("r_refcod").value = REC_REF.codigo;
   } catch (e) { REC_REF = null; recRefNota = cod ? "No se pudo revisar el código: " + e.message : ""; }
   recRefPintar();

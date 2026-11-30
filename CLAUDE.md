@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v127; puente versión 59). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v128; puente versión 59). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -147,3 +147,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Recepción → Registrar:** campo «Código de referido (cliente nuevo · solo declaración)». Al elegir el cliente (o tocar «Revisar») el Panel pregunta al puente `admin_ref_validar` (`refAplicable_`: código válido, no propio, cliente sin meses pagados; sin código usa el que quedó registrado). Si vale (`REC_REF`), el total automático es el 50% del precio normal (`recAutoTotal`) y la recepción guarda `referidoCodigo`, `referidoPor`, `referidoPrecioNormal`.
 - Después de guardar una declaración (no DEUDOR), `recRefDespues` llama a `admin_ref_recep`: con código deja `referidos/<nit>` en `primer_pago` (premio = precio normal, `origen: panel`) y avisa por correo a quien refirió; sin código revisa si era el 2.º mes de un referido (`refRevisar_`) y carga el premio en la billetera al instante (aviso emergente). Sin código se hace en segundo plano para no demorar el registro.
 - **Recepción → Referidos:** la misma lista de Pasarela → Premios (`paRefHTML`, `paRefEnlazar` ahora busca los campos dentro de su pestaña; `paRefRepintar`) con **Finanzas de referidos**: cobrado a referidos, descuento otorgado, premios cargados y por cargar, retiros pagados, saldo que se debe en billeteras, costo total, y la tabla «Clientes que refirieron».
+- **v128:** en Recepción los avisos del código se muestran para el equipo (`recRefMotivo`): «Este cliente ya usó un código… (código, de quién, fecha)», «ya tiene pagos registrados», «es su propio código», «no existe ningún cliente con ese código». El puente sigue devolviendo los textos de la pasarela.
