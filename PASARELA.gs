@@ -2267,21 +2267,13 @@ function docpHandle_(yo, d) {
     var movidos = d.ci ? docpUnirCi_(d.ci, clave, nombre) : 0;
     return { ok: true, documentos: docpListar_(clave, false), movidos: movidos, tipos: DOCP_TIPOS };
   }
-  if (d.action === "admin_docp_subir") {
-    var data = String(d.dataUrl || ""), m = data.match(/^data:([^;]+);base64,/);
-    if (!m) return { ok: false, error: "Elige un archivo." };
-    if (data.length > 14000000) return { ok: false, error: "El archivo es muy pesado (máximo 10 MB)." };
-    if (!/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(m[1])) return { ok: false, error: "Sube una foto (JPG o PNG) o un PDF." };
-    var tipo = DOCP_TIPOS[d.tipo] ? d.tipo : "otro";
-    var sub = docpSub_(clave, nombre, true);
-    var reemplazados = 0;
-    if (tipo !== "otro") { var it = sub.getFiles(); while (it.hasNext()) { var v = it.next(); if (!v.isTrashed() && docpInfo_(v).tipo === tipo) { v.setTrashed(true); reemplazados++; } } }
-    var ext = /pdf/.test(m[1]) ? ".pdf" : /png/.test(m[1]) ? ".png" : ".jpg";
-    var nom = (DOCP_TIPOS[tipo] + (tipo === "otro" && d.detalle ? " - " + String(d.detalle).slice(0, 40) : "") + " - " + (nombre || clave)).replace(/[\\\/:*?"<>|]/g, "_") + ext;
-    var f = sub.createFile(Utilities.newBlob(Utilities.base64Decode(data.replace(/^data:[^;]+;base64,/, "")), m[1], nom));
-    f.setDescription(JSON.stringify({ tipo: tipo, por: yo.nombre, porUid: yo.uid, fechaISO: new Date().toISOString() }));
-    try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "documento_personal", nombre: nombre || clave, detalle: (reemplazados ? "Reemplazó " : "Subió ") + DOCP_TIPOS[tipo], porUid: yo.uid, porNombre: yo.nombre }); } catch (e) {}
-    return { ok: true, documentos: docpListar_(clave, false) };
+  if (d.action === "admin_docp_subir") return docpGuardar_(yo, clave, nombre, d);
+  // QR para el celular: código temporal (2 horas) que deja subir documentos de ESTA persona sin iniciar sesión
+  if (d.action === "admin_docp_qr") {
+    var tk = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, "");
+    pasCachePut_("dpc_" + tk, { clave: clave, nombre: nombre, por: yo.nombre, porUid: yo.uid, t: Date.now(), n: 0 }, DOCP_QR_SEG);
+    try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "documento_personal_qr", nombre: nombre || clave, detalle: "Abrió el QR para subir documentos con el celular", porUid: yo.uid, porNombre: yo.nombre }); } catch (e) {}
+    return { ok: true, token: tk, venceSeg: DOCP_QR_SEG };
   }
   if (d.action === "admin_docp_archivo" || d.action === "admin_docp_borrar") {
     var sub2 = docpSub_(clave, "", false), f2 = null;
@@ -2297,6 +2289,43 @@ function docpHandle_(yo, d) {
     }
     var b = f2.getBlob();
     return { ok: true, nombre: f2.getName(), dataUrl: "data:" + b.getContentType() + ";base64," + Utilities.base64Encode(b.getBytes()) };
+  }
+  return { ok: false, error: "accion_desconocida" };
+}
+function docpGuardar_(yo, clave, nombre, d) {
+  var data = String(d.dataUrl || ""), m = data.match(/^data:([^;]+);base64,/);
+  if (!m) return { ok: false, error: "Elige un archivo." };
+  if (data.length > 14000000) return { ok: false, error: "El archivo es muy pesado (máximo 10 MB)." };
+  if (!/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(m[1])) return { ok: false, error: "Sube una foto (JPG o PNG) o un PDF." };
+  var tipo = DOCP_TIPOS[d.tipo] ? d.tipo : "otro";
+  var sub = docpSub_(clave, nombre, true);
+  var reemplazados = 0;
+  if (tipo !== "otro") { var it = sub.getFiles(); while (it.hasNext()) { var v = it.next(); if (!v.isTrashed() && docpInfo_(v).tipo === tipo) { v.setTrashed(true); reemplazados++; } } }
+  var ext = /pdf/.test(m[1]) ? ".pdf" : /png/.test(m[1]) ? ".png" : ".jpg";
+  var nom = (DOCP_TIPOS[tipo] + (tipo === "otro" && d.detalle ? " - " + String(d.detalle).slice(0, 40) : "") + " - " + (nombre || clave)).replace(/[\\\/:*?"<>|]/g, "_") + ext;
+  var f = sub.createFile(Utilities.newBlob(Utilities.base64Decode(data.replace(/^data:[^;]+;base64,/, "")), m[1], nom));
+  f.setDescription(JSON.stringify({ tipo: tipo, por: yo.nombre, porUid: yo.uid, fechaISO: new Date().toISOString() }));
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "documento_personal", nombre: nombre || clave, detalle: (reemplazados ? "Reemplazó " : "Subió ") + DOCP_TIPOS[tipo], porUid: yo.uid, porNombre: yo.nombre }); } catch (e) {}
+  return { ok: true, documentos: docpListar_(clave, false) };
+}
+
+// ----- Subir desde el celular con el QR del Panel (sin iniciar sesión; el código vence en 2 horas) -----
+var DOCP_QR_SEG = 7200, DOCP_QR_MAX = 40;
+function docpCelHandle_(d) {
+  var tk = String(d.t || "").replace(/[^a-f0-9]/gi, "");
+  var ses = tk.length >= 40 ? pasCache_("dpc_" + tk) : null;
+  if (!ses) return { ok: false, vencido: true, error: "Este QR ya venció o no es válido. Pide en el Panel que te muestren uno nuevo." };
+  var yo = { uid: ses.porUid, nombre: (ses.por || "Equipo") + " (celular)" };
+  if (d.action === "docpcel_info") return { ok: true, nombre: ses.nombre, clave: ses.clave, por: ses.por, documentos: docpListar_(ses.clave, false).map(function (x) { return { tipo: x.tipo, tipoTxt: x.tipoTxt, fecha: x.fecha, nombre: x.nombre }; }), tipos: DOCP_TIPOS };
+  if (d.action === "docpcel_subir") {
+    if ((ses.n || 0) >= DOCP_QR_MAX) return { ok: false, error: "Llegaste al máximo de " + DOCP_QR_MAX + " archivos con este QR. Pide uno nuevo en el Panel." };
+    var lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      var r = docpGuardar_(yo, ses.clave, ses.nombre, d);
+      if (r.ok) { var s2 = pasCache_("dpc_" + tk) || ses; s2.n = (s2.n || 0) + 1; var resta = Math.max(60, DOCP_QR_SEG - Math.round((Date.now() - (s2.t || Date.now())) / 1000)); pasCachePut_("dpc_" + tk, s2, resta); }
+      if (r.ok) r.documentos = (r.documentos || []).map(function (x) { return { tipo: x.tipo, tipoTxt: x.tipoTxt, fecha: x.fecha, nombre: x.nombre }; });
+      return r;
+    } finally { lock.releaseLock(); }
   }
   return { ok: false, error: "accion_desconocida" };
 }

@@ -45,6 +45,7 @@ function doPost(e) {
     if (d.action === "recibo") { enviarRecibo(d); out.ok = true; }
     else if (/^(pas_|portal_|sis_)/.test(String(d.action || ""))) out = pasarelaHandle(d);   // Pasarela de pagos y Portal del Cliente (PASARELA.gs)
     else if (String(d.action || "").indexOf("admin_") === 0) out = adminHandle(d);    // Usuarios del panel (solo Admin)
+    else if (String(d.action || "").indexOf("docpcel_") === 0) out = docpCelHandle_(d); // Documentos personales desde el celular (QR del Panel)
     else out.error = "accion_desconocida";
   } catch (err) { out.error = String(err); }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
