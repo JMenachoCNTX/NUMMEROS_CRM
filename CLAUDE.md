@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v137; puente versión 61). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v138; puente versión 62). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -175,4 +175,10 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - Estado automático (`ridEstado`): Completado = NIT + matrícula + ROE; En trámite = algún dato; si no, Pendiente de iniciar. Avisos «⚠ Revisar» (`ridAvisos`): falta C.I., NIT listo sin número, NIT que no empieza con el C.I., C.I./NIT/celular repetido con otro rider, fechas mal escritas, en el futuro o a más de 2 meses entre recepción y apertura. No corrige nada solo.
 - Un rider NO está en `bdclientes` (no sale en la pasarela, Comunicados ni Control del mes) hasta «➜ Pasar a cliente» (`ridPasarCliente`): busca en la BD por NIT o C.I. (`ridEnBD`; solo el celular = aviso). Si existe, «🔗 Unir a su ficha» solo completa los campos vacíos; si no, crea el cliente ACTIVO con Código correlativo copiando nombre, C.I., NIT, celular, correo (= usuario), contraseña, fecha de apertura, Brinda servicios a YANGO, actividad SERVICIOS DE DELIVERY y, con matrícula, Empresa Unipersonal (`_altaDesde: "riders"`, `_riderId`, `bdlog` «alta»).
 - Datos pasados del Sheets el 01/12/2026 con «📥 Importar Excel del Sheets» (solo admin, `ridDeFilas` + `ridImportarArchivo`; no duplica por C.I., NIT o nombre): 74 riders, 30 unidos a su ficha de cliente por NIT o C.I.
+
+### v138 · Documentos personales (puente 62, publicado el 01/12/2026; copia de la versión 61 en `respaldo-puente-61-2026-12-01.gs`)
+- Botón «📎 Documentos personales» en la Ficha del cliente, en la ficha rápida 👁 y «📎 Docs» en cada fila de Riders nuevos (`docpAbrir({nit, ci, nombre})` al final de app.js). Espacios: C.I. anverso, C.I. reverso, C.I. en PDF, foto con su C.I., certificado NIT, matrícula de comercio, ROE y otros (varios). «📷 Tomar foto» abre la cámara en el celular; las fotos se achican a 1800 px JPEG; PDF hasta 10 MB. Reemplazar manda el anterior a la papelera de Drive; borrar solo admin.
+- Se guardan en **Google Drive** (no en Firebase, por el límite de 1 GB): «NUMMEROS · Portal de clientes» / «<clave> · <nombre>» / «Documentos personales». clave = NIT, o `CI-<número>` si el rider aún no tiene NIT; al abrir con NIT y C.I. (o al «Pasar a cliente») lo del C.I. pasa solo a la carpeta del NIT (`docpUnirCi_`). El tipo, quién y cuándo van en la descripción del archivo (JSON).
+- Puente: `docpHandle_` (acciones `admin_docp_listar`, `admin_docp_subir`, `admin_docp_archivo`, `admin_docp_borrar`; roles admin, supervisor, editor y cajero; `admVerificar_` ahora devuelve `role`). Cada subida/borrado queda en `bdlog` (`documento_personal`, sin datos del documento).
+- Portal del Cliente: `portal_datos` trae `docPersonales` y la pestaña Documentos muestra «Mis documentos personales» (Ver/descargar con `portal_archivo`, que ahora también acepta esa carpeta).
 

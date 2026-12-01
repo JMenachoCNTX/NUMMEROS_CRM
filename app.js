@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "137";
+const APP_VERSION = "138";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -6015,11 +6015,12 @@ function fichaRapida(nit) {
     // Últimas recepciones (si ya están cargadas)
     const recs = (LT_DATA || []).filter(r => fiNit(r.nit) === nit).sort((a, b) => String(b.fechaISO || "").localeCompare(String(a.fechaISO || ""))).slice(0, 8);
     if (recs.length) h += `<h4 style="margin:14px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)">Últimas recepciones</h4>` + recs.map(r => `<div style="padding:4px 0;border-bottom:1px solid var(--line);font-size:12.5px"><b>${escape(r.servicio || "")}</b> · ${escape(r.mesRecepcion || "")} · ${money(r.importe)}<div class="note" style="margin:0">N° ${escape(String(r.nroRecepcion || ""))} · ${escape(r.fecha || "")}</div></div>`).join("");
-    h += `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px"><button class="btn" id="fr_full">Abrir ficha completa</button><button class="mini" id="fr_pas">🔗 Copiar enlace de la pasarela</button></div>`;
+    h += `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px"><button class="btn" id="fr_full">Abrir ficha completa</button>${docpPuede() ? `<button class="mini" id="fr_docp">📎 Documentos personales</button>` : ""}<button class="mini" id="fr_pas">🔗 Copiar enlace de la pasarela</button></div>`;
     box.innerHTML = h;
     box.querySelector("#fr_x").onclick = cerrar;
     box.querySelectorAll(".fr-cp").forEach(b => b.onclick = () => { try { navigator.clipboard.writeText(b.dataset.v); b.textContent = "✓"; setTimeout(() => { b.textContent = "📋"; }, 1200); } catch (e) {} });
     box.querySelector("#fr_pas").onclick = e => { try { navigator.clipboard.writeText(pasarelaUrl(nit)); e.target.textContent = "✓ Copiado"; } catch (er) {} };
+    if (box.querySelector("#fr_docp")) box.querySelector("#fr_docp").onclick = () => docpAbrir({ nit, ci: c ? bdV(c, "ci") : "", nombre: c ? (bdV(c, "nombre") || bdV(c, "razon")) : "" });
     box.querySelector("#fr_full").onclick = () => { cerrar(); const b = document.querySelector('nav.tabs button[data-v="ficha"]'); switchView("ficha", b); fiCargar(nit); };
     recSync().then(todos => { const a = box.querySelector("#fr_ant"); if (a) a.innerHTML = antigHTML(antigCalc((todos || []).filter(r => fiNit(r.nit) === nit))); })
       .catch(() => { const a = box.querySelector("#fr_ant"); if (a) a.innerHTML = ""; });
@@ -6155,7 +6156,7 @@ function fiDocsPintar(c) {
   const lista = info && info.documentos ? info.documentos : null;
   box.innerHTML = `<div class="formcard" style="max-width:none;margin:0">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0 auto 0 0">Portal del Cliente y documentos</h3>
-      <button class="mini" id="fi_pver" style="background:var(--green);color:#fff;border-color:var(--green)">Ver su portal</button><button class="mini" id="fi_pcopy">Copiar enlace del portal</button><button class="mini" id="fi_pwa">Copiar mensaje para WhatsApp</button></div>
+      ${docpPuede() ? `<button class="mini" id="fi_docp">📎 Documentos personales</button>` : ""}<button class="mini" id="fi_pver" style="background:var(--green);color:#fff;border-color:var(--green)">Ver su portal</button><button class="mini" id="fi_pcopy">Copiar enlace del portal</button><button class="mini" id="fi_pwa">Copiar mensaje para WhatsApp</button></div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px"><b style="margin-right:auto">Pasarela de pagos con su NIT</b><button class="mini" id="fi_pas">🔗 Copiar enlace de la pasarela</button><button class="mini" id="fi_paswa">Copiar mensaje para WhatsApp</button></div>
     <p class="note" style="margin:0 0 10px">Con este enlace entra directo con su NIT (sin escribirlo): <span class="mono">${escape(pasarelaUrl(nit))}</span></p>
     <p class="note" style="margin:0 0 10px">El cliente entra en <b>${escape(PORTAL_URL)}</b> con su <b>correo</b> como usuario y su <b>NIT</b> como contraseña.${/@/.test(correoP) ? "" : ` <b style="color:var(--red,#B42318)">No tiene correo en la Base de Datos: cárgalo en su ficha para que pueda entrar.</b>`}</p>
@@ -6166,6 +6167,7 @@ function fiDocsPintar(c) {
   </div>`;
   const cp = (t, b) => { try { navigator.clipboard.writeText(t); b.textContent = "Copiado"; setTimeout(() => fiDocsPintar(c), 1500); } catch (e) {} };
   if (el("fi_pcopy")) el("fi_pcopy").onclick = e => cp(PORTAL_URL, e.target);
+  if (el("fi_docp")) el("fi_docp").onclick = () => docpAbrir({ nit, ci: c ? bdV(c, "ci") : "", nombre });
   // Entrar al portal de este cliente sin su clave (sesión de 2 horas, queda registrado quién la abrió)
   if (el("fi_pver")) el("fi_pver").onclick = async e => {
     const b = e.target, w = window.open("", "_blank"); b.disabled = true; b.textContent = "Abriendo…";
@@ -8875,7 +8877,7 @@ function paintRiders() {
       <td>${ridPaso(r.roe, r.fechaRoe, "ROE")}</td>
       <td>${ridEstadoPill(e)}</td>
       <td>${cobro || '<span style="color:var(--muted)">—</span>'}</td>
-      <td style="white-space:nowrap;text-align:right">${canEdit ? `<button class="mini" data-red="${escape(r.id)}">✎ Editar</button>${r.clienteDocId ? "" : ` <button class="mini" data-rcli="${escape(r.id)}" style="background:#235347;color:#fff;border-color:#235347">${bd && bd.tipo === "fuerte" ? "🔗 Unir a su ficha" : "➜ Pasar a cliente"}</button>`}` : ""}</td>
+      <td style="white-space:nowrap;text-align:right">${docpPuede() ? `<button class="mini" data-rdoc="${escape(r.id)}" title="C.I., foto con C.I., NIT, matrícula, ROE">📎 Docs</button> ` : ""}${canEdit ? `<button class="mini" data-red="${escape(r.id)}">✎ Editar</button>${r.clienteDocId ? "" : ` <button class="mini" data-rcli="${escape(r.id)}" style="background:#235347;color:#fff;border-color:#235347">${bd && bd.tipo === "fuerte" ? "🔗 Unir a su ficha" : "➜ Pasar a cliente"}</button>`}` : ""}</td>
     </tr>`;
   }).join("");
   v.innerHTML = `<h1>Riders nuevos</h1>
@@ -8915,6 +8917,7 @@ function paintRiders() {
   if (el("rid_nuevo")) el("rid_nuevo").onclick = () => ridModal(null);
   v.querySelectorAll("[data-red]").forEach(b => b.onclick = () => ridModal(L.find(x => x.id === b.dataset.red)));
   v.querySelectorAll("[data-rcli]").forEach(b => b.onclick = () => ridPasarCliente(L.find(x => x.id === b.dataset.rcli)));
+  v.querySelectorAll("[data-rdoc]").forEach(b => b.onclick = () => { const r = L.find(x => x.id === b.dataset.rdoc); if (r) docpAbrir({ nit: r.nit, ci: r.ci, nombre: r.nombre }); });
   el("rid_xls").onclick = ridExportar;
   if (el("rid_imp")) { el("rid_imp").onclick = () => el("rid_impf").click(); el("rid_impf").onchange = () => { const f = el("rid_impf").files[0]; if (f) ridImportarArchivo(f); el("rid_impf").value = ""; }; }
 }
@@ -9046,6 +9049,8 @@ async function ridPasarCliente(r) {
     if (!BD.find(x => x._docid === docid)) BD.unshift(Object.assign({ _docid: docid }, fila));
     await setDoc(doc(db, RID_COLL, r.id), { clienteDocId: docid, clienteCodigo: codigo, pasadoISO: fila._altaISO, pasadoPor: quien, _upd: Date.now() }, { merge: true });
     bdLog({ accion: "alta", nombre: r.nombre, estadoNuevo: "ACTIVO", detalle: "Creado desde Riders nuevos (N.º " + (r.n || "") + ")" });
+    // Documentos personales guardados con su C.I.: pasan a la carpeta de su NIT (en segundo plano)
+    if (fiNit(r.nit).length >= 5 && r.ci) docpApi({ action: "admin_docp_listar", clave: fiNit(r.nit), ci: r.ci, nombre: r.nombre }).catch(() => {});
     Object.assign(r, { clienteDocId: docid, clienteCodigo: codigo });
     paintRiders(); const m2 = el("rid_msg"); if (m2) { m2.className = "msg ok"; m2.textContent = "✓ " + r.nombre + " ya es cliente con el Código de ID " + codigo + ". Completa en su ficha el tipo de contribuyente, la actividad y el costo mensual."; }
   } catch (e) { if (mm) { mm.className = "msg err"; mm.textContent = "No se pudo: " + (e.code || e.message || e); } }
@@ -9116,4 +9121,94 @@ async function ridImportarArchivo(file) {
     await ridCargar(true); paintRiders();
     const m2 = el("rid_msg"); m2.className = "msg ok"; m2.textContent = "✓ Se pasaron " + ok + " riders del Sheets. " + unidos + " ya eran clientes y quedaron unidos a su ficha. Revisa los marcados «⚠ Revisar».";
   } catch (e) { mm.className = "msg err"; mm.textContent = "No se pudo importar: " + (e.code || e.message || e); }
+}
+
+// ======================================================================
+// v138 · Documentos personales (C.I. anverso/reverso o PDF, foto con su C.I., NIT, matrícula, ROE, otros)
+// Se guardan en el Drive de CONTAX por el puente (acciones admin_docp_*, puente 62), no en Firebase.
+// clave = NIT, o "CI-<número>" si todavía no tiene NIT. El cliente los ve en su Portal → Documentos.
+// ======================================================================
+const DOCP_SLOTS = [
+  ["ci_anverso", "C.I. anverso", "Foto del frente del carnet"], ["ci_reverso", "C.I. reverso", "Foto de atrás del carnet"],
+  ["ci_pdf", "C.I. en PDF", "Si tienes las dos caras en un solo PDF"], ["ci_selfie", "Foto con su C.I.", "La persona sosteniendo su carnet"],
+  ["nit", "Certificado NIT", ""], ["matricula", "Matrícula de Comercio", ""], ["roe", "ROE", ""], ["otro", "Otro documento", "Se pueden subir varios"]
+];
+function docpPuede() { return !!(ME && ["admin", "supervisor", "editor", "cajero"].indexOf(ME.role) >= 0); }
+async function docpApi(datos) {
+  const url = await recibosUrlGet(); if (!url) throw new Error("Falta la URL del puente en Configuración.");
+  const idToken = await auth.currentUser.getIdToken();
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ idToken }, datos)) }).then(x => x.json());
+  if (!r.ok) throw new Error(/accion_desconocida/.test(r.error || "") ? "El puente todavía no tiene la versión 62 (documentos personales). Hay que publicarlo en Apps Script." : (r.error || "No se pudo completar."));
+  return r;
+}
+function docpDataUrlBlob(du) { const m = du.match(/^data:([^;]+);base64,(.*)$/); const b = atob(m[2]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], { type: m[1] }); }
+function docpLeerPdf(f) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); }); }
+// p = { nit, ci, nombre }  (clientes: NIT de la BD; riders: su NIT o su C.I.)
+function docpAbrir(p) {
+  if (!docpPuede()) { alert("Tu rol no puede ver los documentos personales."); return; }
+  const nit = fiNit(p.nit), ci = String(p.ci || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
+  const clave = nit.length >= 5 ? nit : (ci.length >= 5 ? "CI-" + ci : "");
+  if (!clave) { alert("Primero carga el NIT o el C.I. de la persona."); return; }
+  const nombre = String(p.nombre || "").trim();
+  const bg = document.createElement("div");
+  bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:130;display:flex;align-items:center;justify-content:center;padding:16px";
+  bg.innerHTML = `<div class="formcard" style="max-width:820px;width:100%;max-height:94vh;overflow:auto;margin:0">
+    <div style="display:flex;gap:8px;align-items:center"><h3 style="margin:0 auto 0 0">📎 Documentos personales</h3><button class="mini" id="dp_x">✕ Cerrar</button></div>
+    <p class="note" style="margin:4px 0 10px"><b>${escape(nombre || "—")}</b> · ${nit.length >= 5 ? "NIT " + escape(nit) : "C.I. " + escape(ci) + " (todavía sin NIT)"}. Se guardan en el Drive de CONTAX${nit.length >= 5 ? " y el cliente los ve y descarga en su Portal (pestaña Documentos)" : "; cuando tenga NIT pasan solos a su carpeta"}. Fotos JPG/PNG o PDF, máximo 10 MB.</p>
+    <div id="dp_box"><p class="note"><span class="cx-spin"></span> Cargando documentos…</p></div><div class="msg" id="dp_msg"></div></div>`;
+  document.body.appendChild(bg);
+  let docs = null, ocupado = false;
+  const close = () => { if (ocupado && !confirm("Todavía se está subiendo un archivo. ¿Cerrar de todas formas?")) return; bg.remove(); };
+  bg.onclick = ev => { if (ev.target === bg) close(); };
+  bg.querySelector("#dp_x").onclick = close;
+  const msg = (t, err) => { const m = bg.querySelector("#dp_msg"); m.className = "msg " + (err ? "err" : "ok"); m.textContent = t; };
+  const pintar = () => {
+    const box = bg.querySelector("#dp_box");
+    const fila = d => `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:12px"><span>${/pdf/.test(d.mime) ? "📄" : "🖼"} <b>${escape(d.nombre)}</b></span><span style="color:var(--muted)">${escape(new Date(d.fecha).toLocaleDateString("es-BO"))}${d.por ? " · " + escape(d.por) : ""} · ${d.kb} KB</span>
+      <span style="margin-left:auto;display:flex;gap:4px"><button class="mini" data-dpver="${escape(d.id)}">Ver</button><button class="mini" data-dpbajar="${escape(d.id)}">Descargar</button>${ME.role === "admin" ? `<button class="mini" data-dpdel="${escape(d.id)}" style="color:var(--danger)">Borrar</button>` : ""}</span></div>`;
+    box.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px">${DOCP_SLOTS.map(([t, lbl, ayuda]) => {
+      const mios = docs.filter(d => d.tipo === t), hay = mios.length > 0;
+      return `<div style="border:1px solid ${hay ? "#8EB69B" : "var(--line)"};border-radius:10px;padding:10px;background:${hay ? "rgba(142,182,155,.10)" : "transparent"}">
+        <div style="display:flex;gap:6px;align-items:center"><b>${hay ? "✓ " : ""}${escape(lbl)}</b></div>
+        ${ayuda ? `<div class="note" style="font-size:11px">${escape(ayuda)}</div>` : ""}
+        ${mios.map(fila).join("")}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+          ${t === "ci_pdf" ? "" : `<label class="mini" style="cursor:pointer">📷 Tomar foto<input type="file" accept="image/*" capture="environment" data-dpsub="${t}" style="display:none"></label>`}
+          <label class="mini" style="cursor:pointer">${hay && t !== "otro" ? "↺ Reemplazar" : "⬆ Subir archivo"}<input type="file" accept="${t === "ci_pdf" ? "application/pdf" : "image/jpeg,image/png,application/pdf"}" data-dpsub="${t}" style="display:none"></label>
+        </div></div>`;
+    }).join("")}</div>`;
+    box.querySelectorAll("[data-dpsub]").forEach(inp => inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; inp.value = ""; if (!f || ocupado) return;
+      const t = inp.dataset.dpsub, lbl = (DOCP_SLOTS.find(x => x[0] === t) || [])[1];
+      if (t !== "otro" && docs.some(d => d.tipo === t) && !confirm("Ya hay un «" + lbl + "». ¿Reemplazarlo por el nuevo? (el anterior va a la papelera de Drive)")) return;
+      let detalle = ""; if (t === "otro") { detalle = (prompt("¿Qué documento es? (ej. Licencia de conducir)") || "").trim(); }
+      ocupado = true; msg("Subiendo " + lbl + "…");
+      try {
+        let du;
+        if (/^image\//.test(f.type) || /\.(jpe?g|png|heic|webp)$/i.test(f.name)) du = await cxCompressImage(f, 1800, 0.82);
+        else if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) { if (f.size > 10 * 1024 * 1024) throw new Error("El PDF pesa más de 10 MB."); du = await docpLeerPdf(f); if (!/^data:application\/pdf/.test(du)) du = du.replace(/^data:[^;]*;/, "data:application/pdf;"); }
+        else throw new Error("Sube una foto (JPG o PNG) o un PDF.");
+        const r = await docpApi({ action: "admin_docp_subir", clave, nombre, tipo: t, detalle, dataUrl: du });
+        docs = r.documentos; pintar(); msg("✓ " + lbl + " guardado.");
+      } catch (e) { msg(e.message || String(e), true); }
+      ocupado = false;
+    });
+    const traer = async (id, b) => { const o = b.textContent; b.disabled = true; b.textContent = "Abriendo…"; try { return await docpApi({ action: "admin_docp_archivo", clave, id }); } finally { b.disabled = false; b.textContent = o; } };
+    box.querySelectorAll("[data-dpver]").forEach(b => b.onclick = async () => {
+      const w = window.open("", "_blank");
+      try { const r = await traer(b.dataset.dpver, b); const u = URL.createObjectURL(docpDataUrlBlob(r.dataUrl)); if (w) w.location = u; else window.open(u, "_blank"); }
+      catch (e) { if (w) w.close(); msg(e.message, true); }
+    });
+    box.querySelectorAll("[data-dpbajar]").forEach(b => b.onclick = async () => {
+      try { const r = await traer(b.dataset.dpbajar, b); const a = document.createElement("a"); a.href = URL.createObjectURL(docpDataUrlBlob(r.dataUrl)); a.download = r.nombre; document.body.appendChild(a); a.click(); a.remove(); }
+      catch (e) { msg(e.message, true); }
+    });
+    box.querySelectorAll("[data-dpdel]").forEach(b => b.onclick = async () => {
+      const d = docs.find(x => x.id === b.dataset.dpdel); if (!d || !confirm("¿Borrar «" + d.nombre + "»?\n\nVa a la papelera de Drive de CONTAX (se puede recuperar durante 30 días).")) return;
+      try { const r = await docpApi({ action: "admin_docp_borrar", clave, nombre, id: d.id }); docs = r.documentos; pintar(); msg("Borrado."); } catch (e) { msg(e.message, true); }
+    });
+  };
+  docpApi({ action: "admin_docp_listar", clave, nombre, ci: nit.length >= 5 ? ci : "" })
+    .then(r => { docs = r.documentos || []; pintar(); if (r.movidos) msg("✓ Se pasaron " + r.movidos + " documentos que estaban guardados con su C.I. a la carpeta de su NIT."); })
+    .catch(e => { bg.querySelector("#dp_box").innerHTML = `<p class="msg err">${escape(e.message || String(e))}</p>`; });
 }
