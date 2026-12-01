@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v134; puente versión 60). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v135; puente versión 60). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -166,3 +166,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - `przEventos(logs, recs)` arma los hechos desde `bdlog` y desde cada recepción: registro (`registradoPor*`), pago de la pasarela aprobado/rechazado (`pasarela.resueltoPor/At`), declaración (`dj_editadoPor/At`), balance (`ee_editadoPor/At`), período corregido (`periodoPor/At`) y eliminada (`eliminadoPor/At`). «Mío» = mismo `uid` o mismo nombre que `ME`.
 - En vivo solo lo de hoy: `bdlog` de hoy (300) y `recepciones` con `_upd` de hoy (`PRZ.recHoy`, también actualiza la copia local). «Últimos 7 / 30 días» lee `bdlog` del rango (600 / 1500) y las recepciones salen de la copia local (`recSync`, sin lecturas extra). Buscador y 👁 ficha rápida en cada fila.
 - Número rojo por botón = hechos de hoy desde la última vez que se abrió ese botón (`localStorage` `prz_visto_<tipo>`). Aviso emergente al entrar un pago por la pasarela.
+- **v135:** en Pasarela no se repite el «Cambio suscriptor» que el puente anota en `bdlog` con cada pago (ya sale como «Pagó …»).

@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "134";
+const APP_VERSION = "135";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -8647,6 +8647,7 @@ function przEventos(logs, recs) {
   const quien = (uid, nom) => uid === "pasarela" ? "pasarela" : uid === "portal" ? "portal" : przEsYo(uid, nom) ? "mios" : "equipo";
   (logs || []).forEach(l => {
     const ms = Date.parse(l.fechaISO || ""); if (!ms) return;
+    if (l.porUid === "pasarela" && l.accion === "cambio_suscriptor") return; // ya sale como «Pagó …»: no repetir
     ev.push({ tipo: quien(l.porUid, l.porNombre), ms, quien: l.porNombre || "—", uid: l.porUid || "", texto: [przAcc(l.accion), l.nombre].filter(Boolean).join(" · "),
       detalle: [l.estadoAnterior && l.estadoNuevo ? l.estadoAnterior + " → " + l.estadoNuevo : "", l.detalle].filter(Boolean).join(" · "), nit: "" });
   });
