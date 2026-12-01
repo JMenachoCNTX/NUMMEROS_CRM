@@ -27,7 +27,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 ## Dónde se guardan los datos
 - **Firebase `crm-contax`** (Auth + Firestore): `users`, `userPins`, `config` (incluye `config/app` con claves de IA y del Sistema Contable),
   `clientes`, `bdclientes`, `bdlog`, `recepciones`, `tarifas`, `eventos`, `egresos`, `noclientes`, `quickReplies`, `waChats`,
-  `contacts`, `reminders`, `activity`, `escaneos` (facturas escaneadas con el celular, v112), `ctrlLlaves` (solo la usa el script), `djArchivos` (archivos de cada declaración para el cliente: RCV, Excel de compras, F200, F400 y QR; id `{recId}_{tipo}`, contenido en trozos en `djArchivos/{id}/p/{n}`, máx. 2,5 MB; **solo se guardan 3 meses** para no llenar el 1 GB gratis; cuando haya plan Blaze se pasarán a Firebase Storage).
+  `contacts`, `reminders`, `activity`, `ridersNuevos` (v137), `escaneos` (facturas escaneadas con el celular, v112), `ctrlLlaves` (solo la usa el script), `djArchivos` (archivos de cada declaración para el cliente: RCV, Excel de compras, F200, F400 y QR; id `{recId}_{tipo}`, contenido en trozos en `djArchivos/{id}/p/{n}`, máx. 2,5 MB; **solo se guardan 3 meses** para no llenar el 1 GB gratis; cuando haya plan Blaze se pasarán a Firebase Storage).
 - **Google Drive** (cuenta del script): carpetas "NUMMEROS Pasarela - Comprobantes", "NUMMEROS · Balance Independiente" y "NUMMEROS · Portal de clientes".
 - **Gmail** de CONTAX para enviar recibos. Algunas funciones viejas usan Google Sheets (BDCONTAX) por puente.
 - El script escribe también cuentas en los proyectos `control--nummeros` y `portal-nummeros`.
@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v136; puente versión 61). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v137; puente versión 61). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -169,3 +169,10 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **v135:** en Pasarela no se repite el «Cambio suscriptor» que el puente anota en `bdlog` con cada pago (ya sale como «Pagó …»).
 - **v136 · Puente 61 (publicado el 01/12/2026; copia de la versión 60 en `respaldo-puente-60-2026-12-01.gs`):** los retiros dejan rastro en `bdlog`: `retiro_solicitado` (`porUid: "portal"`, sale en «Portal del Cliente»), `retiro_pagado` / `retiro_rechazado` y `billetera_ajuste` (con el uid y nombre de quien lo hizo: «Equipo» / «Mis cambios»). El Panel no necesitó cambios de lógica.
 - En Apps Script el proyecto «PUENTE RECIBOS NUMMEROS» tiene **un solo archivo de código** (`PUENTE-RECIBOS.gs`) = `PUENTE-RECIBOS.gs` + 2 saltos de línea + `PASARELA.gs` de este repo (el archivo «Sin título.gs» está vacío). Se publica en Implementar → Gestionar implementaciones → ✎ → Versión nueva.
+
+### v137 · Riders nuevos (reemplaza al Google Sheets «Registro_Riders_CONTAX_MTG»)
+- Pestaña LISTAS → «Riders nuevos» (`renderRiders`, funciones `rid*` al final de app.js; la ve quien ve Trámites, salvo que Usuarios → Permisos diga otra cosa). Colección `ridersNuevos/{id}` de crm-contax: `n`, `nombre`, `ci`, `celular`, `plataforma`, `fechaRecepcion`, `nitListo`, `nit`, `correo`, `password`, `fechaNit`, `ciudadania`, `fechaPago`, `matListo`, `fechaMat`, `roe`, `fechaRoe`, `monto`, `pagado`, `obs`, `estado`, `clienteDocId`/`clienteCodigo`. Fechas en dd/mm/aaaa. Regla: leer `portalView`, crear/editar `portalEdit`, borrar admin (publicada el 01/12/2026 con la CLI; copia previa en `respaldo-reglas-2026-12-01.txt`).
+- Estado automático (`ridEstado`): Completado = NIT + matrícula + ROE; En trámite = algún dato; si no, Pendiente de iniciar. Avisos «⚠ Revisar» (`ridAvisos`): falta C.I., NIT listo sin número, NIT que no empieza con el C.I., C.I./NIT/celular repetido con otro rider, fechas mal escritas, en el futuro o a más de 2 meses entre recepción y apertura. No corrige nada solo.
+- Un rider NO está en `bdclientes` (no sale en la pasarela, Comunicados ni Control del mes) hasta «➜ Pasar a cliente» (`ridPasarCliente`): busca en la BD por NIT o C.I. (`ridEnBD`; solo el celular = aviso). Si existe, «🔗 Unir a su ficha» solo completa los campos vacíos; si no, crea el cliente ACTIVO con Código correlativo copiando nombre, C.I., NIT, celular, correo (= usuario), contraseña, fecha de apertura, Brinda servicios a YANGO, actividad SERVICIOS DE DELIVERY y, con matrícula, Empresa Unipersonal (`_altaDesde: "riders"`, `_riderId`, `bdlog` «alta»).
+- Datos pasados del Sheets el 01/12/2026 con «📥 Importar Excel del Sheets» (solo admin, `ridDeFilas` + `ridImportarArchivo`; no duplica por C.I., NIT o nombre): 74 riders, 30 unidos a su ficha de cliente por NIT o C.I.
+

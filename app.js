@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "136";
+const APP_VERSION = "137";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -132,7 +132,7 @@ el("agentLogout").onclick = () =>signOut(auth);
 const NAV_SECTIONS = [
   { key: "portal",   label: "PORTAL",          views: ["inicio", "dashboard", "basedatos", "comunicados", "ficha", "tarifas", "calendario", "sistemas"] },
   { key: "finanzas", label: "FINANZAS",        views: ["recepcion", "pasarela", "arqueo", "egresos", "repfinanzas"] },
-  { key: "listas",   label: "LISTAS",          views: ["control", "declaraciones", "tramites", "eeff", "facturacion"] },
+  { key: "listas",   label: "LISTAS",          views: ["control", "declaraciones", "tramites", "riders", "eeff", "facturacion"] },
   { key: "crm",      label: "CRM",             views: ["bandeja", "respuestas"] },
   { key: "reportes", label: "REPORTES",        views: ["presence", "historial", "reports"] },
   { key: "admin",    label: "ADMINISTRACIÓN",  views: ["asistente", "config", "users", "importar"] }
@@ -140,7 +140,7 @@ const NAV_SECTIONS = [
 const VIEW_LABELS = {
   inicio: "Inicio", dashboard: "Dashboard", basedatos: "Clientes", comunicados: "Comunicados", ficha: "Ficha del cliente", tarifas: "Tarifas y Suscripciones", calendario: "Calendario", sistemas: "Sistemas",
   recepcion: "Recepción", pasarela: "Pasarela de pagos", arqueo: "Arqueo", egresos: "Egresos", repfinanzas: "Reportes financieros",
-  control: "Control del mes", declaraciones: "Declaraciones", tramites: "Trámites", eeff: "Estados Fin. (EEFF)", facturacion: "Facturación",
+  control: "Control del mes", declaraciones: "Declaraciones", tramites: "Trámites", riders: "Riders nuevos", eeff: "Estados Fin. (EEFF)", facturacion: "Facturación",
   bandeja: "Bandeja", respuestas: "Respuestas",
   presence: "Presencia", historial: "Historial", reports: "Reportes",
   asistente: "Asistente IA", config: "Configuración", users: "Usuarios", importar: "Importar"
@@ -162,7 +162,7 @@ function roleViewsFor(role) {
   if (custom && Array.isArray(custom)) return custom;
   return DEFAULT_ROLE_VIEWS[role] || [];
 }
-function canSeeView(v) { if (!ME) return false; if (v === "comunicados") return isAdmin(); if (ME.role === "admin" || v === "sistemas") return true; return roleViewsFor(ME.role).indexOf(v) >= 0; }
+function canSeeView(v) { if (!ME) return false; if (v === "comunicados") return isAdmin(); if (v === "riders" && !(ROLE_VIEWS && ROLE_VIEWS[ME.role] && ROLE_VIEWS[ME.role].indexOf("riders") >= 0)) return canSeeView("tramites"); if (ME.role === "admin" || v === "sistemas") return true; return roleViewsFor(ME.role).indexOf(v) >= 0; }
 function isAdmin() { return !!(ME && (ME.role === "admin" || ME.role === "supervisor")); }
 // Corregir el período o eliminar recepciones: admin/supervisor, o quien el admin habilitó en Usuarios (v119)
 let RECEP_PERM = {};
@@ -330,6 +330,7 @@ function switchView(v, btn) {
   if (v === "control") renderControl();
   if (v === "declaraciones") renderDDJJ();
   if (v === "tramites") renderLista("tramite", "v-tramites", "Trámites");
+  if (v === "riders") renderRiders();
   if (v === "eeff") renderListaEEFF();
   if (v === "facturacion") renderFacturacion();
   if (v === "comunicados") renderComunicados();
@@ -8758,4 +8759,361 @@ function przIniciar() {
 function przPagina(v) {
   PRZ.vista = v; PRZ.titulo = (el("pgTitle") && el("pgTitle").textContent) || v;
   if (!PRZ.activo) przIniciar(); else { przLatir(); przPintar(); }
+}
+
+// ======================================================================
+// v137 · Riders nuevos (trámite de NIT, Ciudadanía Digital, matrícula SEPREC y ROE)
+// Reemplaza al Google Sheets "Registro_Riders_CONTAX_MTG". Colección `ridersNuevos` de crm-contax.
+// Un rider NO es cliente hasta que se pulsa «Pasar a cliente»: ahí se crea (o se une) su ficha en
+// `bdclientes` copiando los datos, sin volver a escribirlos. `clienteDocId` une el rider con su ficha.
+// ======================================================================
+const RID_COLL = "ridersNuevos";
+const RID = { list: null, q: "", est: "", cli: "", rev: false, cargando: null };
+const RID_PASOS = [["nitListo", "NIT"], ["ciudadania", "Ciud. digital"], ["matListo", "Matrícula"], ["roe", "ROE"]];
+function ridDig(v) { return String(v == null ? "" : v).replace(/\D/g, ""); }
+function ridCel(v) { const d = ridDig(v); return d.length >= 8 ? d.slice(-8) : d; }
+function ridNorm(s) { return String(s || "").toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim(); }
+// Fechas: se guardan como dd/mm/aaaa (igual que el Sheets y la BD)
+function ridISO(dmy) { const m = String(dmy || "").trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0") : ""; }
+function ridDMY(iso) { const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + "/" + m[2] + "/" + m[1] : ""; }
+function ridHoy() { return ridDMY(todayISO()); }
+function ridSi(v) { if (v === true) return true; return /^(si|sí|s|x|true|1|ok)$/i.test(String(v == null ? "" : v).trim()); }
+function ridEstado(r) {
+  if (r.nitListo && r.matListo && r.roe) return "Completado";
+  if (r.fechaRecepcion || r.nitListo || r.nit || r.ciudadania || r.fechaPago || r.matListo || r.roe) return "En trámite";
+  return "Pendiente de iniciar";
+}
+function ridSaldo(r) { const m = Number(r.monto) || 0, p = Number(r.pagado) || 0; return m ? Math.max(0, m - p) : 0; }
+// Avisos «Revisar»: datos repetidos o raros. No se corrige nada solo: el equipo decide.
+function ridAvisos(r, todos) {
+  const a = [], ci = ridDig(r.ci), nit = ridDig(r.nit), cel = ridCel(r.celular);
+  if (!ci && !cel) a.push("Registro casi vacío: sin C.I. ni celular");
+  else if (!ci) a.push("Falta el C.I.");
+  if (r.nitListo && !nit) a.push("Dice «NIT listo» pero no tiene el número de NIT");
+  if (nit && ci && nit.indexOf(ci) !== 0) a.push("El NIT no empieza con el C.I. (¿datos cruzados con otro rider?)");
+  if (r.correo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(r.correo).trim())) a.push("Correo con formato raro");
+  const hoy = todayISO();
+  [["fechaRecepcion", "recepción"], ["fechaNit", "apertura del NIT"], ["fechaPago", "pago de la matrícula"], ["fechaMat", "emisión de la matrícula"], ["fechaRoe", "habilitación del ROE"]].forEach(([k, t]) => {
+    const iso = ridISO(r[k]); if (r[k] && !iso) a.push("Fecha de " + t + " mal escrita: " + r[k]); else if (iso && iso > hoy) a.push("Fecha de " + t + " en el futuro: " + r[k]);
+  });
+  const fr = ridISO(r.fechaRecepcion), fn = ridISO(r.fechaNit);
+  if (fr && fn && Math.abs(new Date(fr) - new Date(fn)) > 60 * 86400000) a.push("La recepción (" + r.fechaRecepcion + ") y la apertura del NIT (" + r.fechaNit + ") están a más de 2 meses");
+  (todos || []).forEach(o => {
+    if (o.id === r.id) return;
+    const rep = [];
+    if (ci && ridDig(o.ci) === ci) rep.push("C.I.");
+    if (nit && ridDig(o.nit) === nit) rep.push("NIT");
+    if (cel && ridCel(o.celular) === cel) rep.push("celular");
+    if (ci && ridDig(o.ci) !== ci && ridDig(o.nit).indexOf(ci) === 0) rep.push("C.I. (su NIT empieza con este C.I.)");
+    if (rep.length) a.push("Mismo " + rep.join(", ") + " que N.º " + (o.n || "?") + " " + (o.nombre || ""));
+  });
+  return a;
+}
+// Busca al rider en la Base de Datos de clientes: fuerte = mismo NIT o C.I.; débil = solo el celular
+function ridEnBD(r) {
+  const ci = ridDig(r.ci), nit = ridDig(r.nit), cel = ridCel(r.celular);
+  if (r.clienteDocId) { const c = BD.find(x => x._docid === r.clienteDocId); if (c) return { c, tipo: "unido" }; }
+  let c = BD.find(x => (nit && fiNit(bdV(x, "nit")) === nit) || (ci && ridDig(bdV(x, "ci")) === ci) || (ci && fiNit(bdV(x, "nit")).indexOf(ci) === 0 && fiNit(bdV(x, "nit")).length - ci.length <= 3));
+  if (c) return { c, tipo: "fuerte" };
+  c = cel ? BD.find(x => ridCel(bdV(x, "celular")) === cel) : null;
+  return c ? { c, tipo: "celular" } : null;
+}
+async function ridCargar(forzar) {
+  if (RID.list && !forzar) return RID.list;
+  const sn = await getDocs(collection(db, RID_COLL));
+  RID.list = sn.docs.map(d => Object.assign({ id: d.id }, d.data())).sort((a, b) => (Number(a.n) || 0) - (Number(b.n) || 0));
+  return RID.list;
+}
+function ridBDFresca() { return new Promise(res => { try { bdLoadFirebase(() => res(), false); } catch (e) { res(); } }); }
+async function renderRiders() {
+  const v = el("v-riders"); if (!v) return;
+  v.innerHTML = `<h1>Riders nuevos</h1><p class="lead"><span class="cx-spin"></span> Cargando…</p>`;
+  try { await Promise.all([ridCargar(true), ridBDFresca()]); }
+  catch (e) {
+    const code = String((e && (e.code || e.message)) || e);
+    v.innerHTML = `<h1>Riders nuevos</h1><div class="formcard" style="max-width:none;border-color:var(--warn)"><b style="color:var(--warn)">No se pudo leer la lista (${escape(code)}).</b>${/permission/i.test(code) ? ` <span class="note">Falta publicar las reglas de Firestore con la colección «ridersNuevos».</span>` : ""}</div>`;
+    return;
+  }
+  paintRiders();
+}
+function ridPaso(ok, fecha, txt) {
+  return `<span title="${escape(txt)}${fecha ? " · " + escape(fecha) : ""}" style="display:inline-block;white-space:nowrap;font-size:12px;padding:2px 7px;border-radius:20px;border:1px solid ${ok ? "#8EB69B" : "var(--line)"};background:${ok ? "rgba(142,182,155,.22)" : "transparent"};color:${ok ? "var(--txt)" : "var(--muted)"}">${ok ? "✓" : "—"}${fecha ? " " + escape(fecha.slice(0, 5)) : ""}</span>`;
+}
+function ridEstadoPill(e) {
+  const c = e === "Completado" ? "#235347" : e === "En trámite" ? "#b7791f" : "#8a8f98";
+  return `<span style="display:inline-block;white-space:nowrap;font-size:12px;font-weight:600;padding:2px 8px;border-radius:20px;color:#fff;background:${c}">${escape(e)}</span>`;
+}
+function paintRiders() {
+  const v = el("v-riders"); if (!v) return;
+  const canEdit = canEditClientes(), L = RID.list || [];
+  const filas = L.map(r => { const e = ridEstado(r), av = ridAvisos(r, L), bd = ridEnBD(r); return { r, e, av, bd, saldo: ridSaldo(r) }; });
+  const k = { total: filas.length, pend: 0, tram: 0, comp: 0, cli: 0, rev: 0, debe: 0 };
+  filas.forEach(f => { if (f.e === "Completado") k.comp++; else if (f.e === "En trámite") k.tram++; else k.pend++; if (f.r.clienteDocId) k.cli++; if (f.av.length) k.rev++; if (f.saldo > 0) k.debe++; });
+  const q = ridNorm(RID.q);
+  const vis = filas.filter(f => {
+    if (RID.est && f.e !== RID.est) return false;
+    if (RID.cli === "si" && !f.r.clienteDocId) return false;
+    if (RID.cli === "no" && f.r.clienteDocId) return false;
+    if (RID.cli === "debe" && !(f.saldo > 0)) return false;
+    if (RID.rev && !f.av.length) return false;
+    if (q) { const t = ridNorm([f.r.n, f.r.nombre, f.r.ci, f.r.celular, f.r.nit, f.r.correo, f.r.obs].join(" ")); if (q.split(" ").some(p => t.indexOf(p) < 0)) return false; }
+    return true;
+  });
+  const kpi = (n, l, attr, val, color) => `<div class="kpi" style="cursor:pointer" data-rk="${attr}" data-rv="${val}" title="Ver en la lista"><div class="n"${color ? ` style="color:${color}"` : ""}>${n}</div><div class="l">${l}</div></div>`;
+  const rows = vis.map(({ r, e, av, bd, saldo }) => {
+    const cliTxt = r.clienteDocId
+      ? `<div style="margin-top:3px;font-size:12px;color:#235347"><b>✓ Cliente</b>${r.clienteCodigo ? " · Código " + escape(r.clienteCodigo) : ""}${r.nit ? fichaOjo(r.nit) : ""}</div>`
+      : (bd ? `<div style="margin-top:3px;font-size:12px;color:var(--warn)">${bd.tipo === "celular" ? "¿Es" : "Ya está en la BD:"} ${escape(bdV(bd.c, "nombre") || bdV(bd.c, "razon"))}${bd.tipo === "celular" ? "? (mismo celular)" : ""} · ${escape(bdV(bd.c, "estado") || "")}</div>` : "");
+    const cobro = (Number(r.monto) ? `<div class="mono">Bs ${Number(r.pagado) || 0} / ${Number(r.monto)}</div>${saldo > 0 ? `<div style="color:var(--danger);font-size:12px">Debe Bs ${saldo}</div>` : `<div style="color:#235347;font-size:12px">Pagado</div>`}` : "") + (r.obs ? `<div style="font-size:12px;color:var(--muted)">${escape(r.obs)}</div>` : "");
+    return `<tr>
+      <td class="mono">${escape(String(r.n || ""))}</td>
+      <td><b>${escape(r.nombre || "—")}</b><div style="color:var(--muted);font-size:12px">${r.ci ? "C.I. " + escape(r.ci) : "sin C.I."}${r.celular ? " · 📱 " + escape(r.celular) : ""}</div>${cliTxt}${av.length ? `<div style="margin-top:3px;font-size:12px;color:var(--danger)" title="${escape(av.join("\n"))}">⚠ Revisar: ${escape(av[0])}${av.length > 1 ? " (+" + (av.length - 1) + ")" : ""}</div>` : ""}</td>
+      <td class="mono">${escape(r.fechaRecepcion || "—")}</td>
+      <td>${ridPaso(r.nitListo, r.fechaNit, "NIT")}${r.nit ? `<div class="mono" style="font-size:12px;margin-top:2px">${escape(r.nit)}</div>` : ""}</td>
+      <td>${ridPaso(r.ciudadania, "", "Ciudadanía Digital")}</td>
+      <td>${ridPaso(r.matListo, r.fechaMat, "Matrícula")}${r.fechaPago ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">pago ${escape(r.fechaPago)}</div>` : ""}</td>
+      <td>${ridPaso(r.roe, r.fechaRoe, "ROE")}</td>
+      <td>${ridEstadoPill(e)}</td>
+      <td>${cobro || '<span style="color:var(--muted)">—</span>'}</td>
+      <td style="white-space:nowrap;text-align:right">${canEdit ? `<button class="mini" data-red="${escape(r.id)}">✎ Editar</button>${r.clienteDocId ? "" : ` <button class="mini" data-rcli="${escape(r.id)}" style="background:#235347;color:#fff;border-color:#235347">${bd && bd.tipo === "fuerte" ? "🔗 Unir a su ficha" : "➜ Pasar a cliente"}</button>`}` : ""}</td>
+    </tr>`;
+  }).join("");
+  v.innerHTML = `<h1>Riders nuevos</h1>
+    <p class="lead">Trámite de los riders nuevos (NIT, Ciudadanía Digital, matrícula SEPREC y ROE). Reemplaza al Google Sheets. Cuando uno se vuelve cliente, «Pasar a cliente» crea su ficha en la Base de Datos con estos mismos datos.</p>
+    <div class="kpis">
+      ${kpi(k.total, "Riders", "", "")}
+      ${kpi(k.pend, "Pendiente de iniciar", "est", "Pendiente de iniciar")}
+      ${kpi(k.tram, "En trámite", "est", "En trámite", "#b7791f")}
+      ${kpi(k.comp, "Completados", "est", "Completado", "#235347")}
+      ${kpi(k.cli, "Ya son clientes", "cli", "si")}
+      ${kpi(k.debe, "Deben", "cli", "debe", "var(--danger)")}
+      ${kpi(k.rev, "Por revisar", "rev", "1", "var(--danger)")}
+    </div>
+    <div class="toolbar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <input id="rid_q" placeholder="Buscar nombre, C.I., celular, NIT, correo…" value="${escape(RID.q)}" style="flex:1;min-width:220px">
+      <select id="rid_est"><option value="">Todos los estados</option>${["Pendiente de iniciar", "En trámite", "Completado"].map(s => `<option ${RID.est === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+      <select id="rid_cli"><option value="">Clientes y no clientes</option><option value="si" ${RID.cli === "si" ? "selected" : ""}>Ya son clientes</option><option value="no" ${RID.cli === "no" ? "selected" : ""}>Todavía no son clientes</option><option value="debe" ${RID.cli === "debe" ? "selected" : ""}>Deben dinero</option></select>
+      <label style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="rid_rev" style="width:auto" ${RID.rev ? "checked" : ""}> Solo por revisar</label>
+      ${canEdit ? `<button class="btn" id="rid_nuevo">+ Nuevo rider</button>` : ""}
+      <button class="btn sec" id="rid_xls" style="border:1px solid var(--line)">⬇ Excel</button>
+      ${isAdmin() ? `<button class="btn sec" id="rid_imp" style="border:1px solid var(--line)" title="Pasar los datos del Google Sheets (descárgalo como Excel)">📥 Importar Excel del Sheets</button><input type="file" id="rid_impf" accept=".xlsx,.xls,.csv" style="display:none">` : ""}
+    </div>
+    <div class="msg" id="rid_msg"></div>
+    <div style="overflow:auto"><table><thead><tr><th>N.º</th><th>Rider</th><th>Recepción</th><th>NIT</th><th>Ciud. digital</th><th>Matrícula</th><th>ROE</th><th>Estado</th><th>Cobro / Obs.</th><th></th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="10" style="color:var(--muted)">${L.length ? "Ninguno coincide con los filtros." : "Todavía no hay riders. Usa «+ Nuevo rider»" + (isAdmin() ? " o «📥 Importar Excel del Sheets»" : "") + "."}</td></tr>`}</tbody></table></div>`;
+  const re = () => paintRiders();
+  let tq = null;
+  el("rid_q").oninput = () => { clearTimeout(tq); tq = setTimeout(() => { RID.q = el("rid_q").value; re(); const i = el("rid_q"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); };
+  el("rid_est").onchange = () => { RID.est = el("rid_est").value; re(); };
+  el("rid_cli").onchange = () => { RID.cli = el("rid_cli").value; re(); };
+  el("rid_rev").onchange = () => { RID.rev = el("rid_rev").checked; re(); };
+  v.querySelectorAll("[data-rk]").forEach(b => b.onclick = () => {
+    RID.est = ""; RID.cli = ""; RID.rev = false;
+    if (b.dataset.rk === "est") RID.est = b.dataset.rv; if (b.dataset.rk === "cli") RID.cli = b.dataset.rv; if (b.dataset.rk === "rev") RID.rev = true;
+    re();
+  });
+  if (el("rid_nuevo")) el("rid_nuevo").onclick = () => ridModal(null);
+  v.querySelectorAll("[data-red]").forEach(b => b.onclick = () => ridModal(L.find(x => x.id === b.dataset.red)));
+  v.querySelectorAll("[data-rcli]").forEach(b => b.onclick = () => ridPasarCliente(L.find(x => x.id === b.dataset.rcli)));
+  el("rid_xls").onclick = ridExportar;
+  if (el("rid_imp")) { el("rid_imp").onclick = () => el("rid_impf").click(); el("rid_impf").onchange = () => { const f = el("rid_impf").files[0]; if (f) ridImportarArchivo(f); el("rid_impf").value = ""; }; }
+}
+function ridModal(r) {
+  const canEdit = canEditClientes(), nuevo = !r;
+  if (nuevo) r = { n: (RID.list || []).reduce((m, x) => Math.max(m, Number(x.n) || 0), 0) + 1, plataforma: "MILTHAGOR", fechaRecepcion: ridHoy() };
+  const dis = canEdit ? "" : "disabled";
+  const t = (id, lbl, val, extra) => `<div class="field"><label>${lbl}</label><input id="rm_${id}" value="${escape(val == null ? "" : val)}" ${dis} ${extra || ""}></div>`;
+  const f = (id, lbl) => `<div class="field"><label>${lbl}</label><input id="rm_${id}" type="date" value="${escape(ridISO(r[id]))}" ${dis}>${r[id] && !ridISO(r[id]) ? `<span class="note" style="font-size:11px;color:var(--danger)">Antes decía «${escape(r[id])}»</span>` : ""}</div>`;
+  const c = (id, lbl, fid) => `<label style="display:flex;gap:8px;align-items:center;font-weight:600;margin:6px 0"><input type="checkbox" id="rm_${id}" style="width:auto" ${r[id] ? "checked" : ""} ${dis} ${fid ? `data-fecha="rm_${fid}"` : ""}> ${lbl}</label>`;
+  const av = nuevo ? [] : ridAvisos(r, RID.list || []);
+  const bg = document.createElement("div");
+  bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:100;display:flex;align-items:center;justify-content:center;padding:20px";
+  bg.innerHTML = `<div class="formcard" style="max-width:760px;width:100%;max-height:92vh;overflow:auto;margin:0">
+    <h3 style="margin:0 0 6px">${nuevo ? "Nuevo rider" : "Rider N.º " + escape(String(r.n || ""))} ${nuevo ? "" : ridEstadoPill(ridEstado(r))}</h3>
+    ${r.clienteDocId ? `<p class="note" style="margin:0 0 8px">✓ Ya es cliente${r.clienteCodigo ? " (Código " + escape(r.clienteCodigo) + ")" : ""}. Los cambios de aquí no cambian su ficha de la Base de Datos.</p>` : ""}
+    ${av.length ? `<div style="border:1px solid var(--danger);border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:13px"><b style="color:var(--danger)">⚠ Revisar</b><ul style="margin:4px 0 0 18px;padding:0">${av.map(x => `<li>${escape(x)}</li>`).join("")}</ul></div>` : ""}
+    <h4 style="margin:8px 0 4px">Datos del rider</h4>
+    <div class="grid3">${t("n", "N.º", r.n, 'type="number"')}${t("nombre", "Nombre completo", r.nombre)}${t("ci", "Cédula de identidad", r.ci)}</div>
+    <div class="grid3">${t("celular", "Teléfono / celular", r.celular)}${t("plataforma", "Plataforma", r.plataforma)}${f("fechaRecepcion", "Fecha de recepción")}</div>
+    <h4 style="margin:12px 0 4px">NIT</h4>
+    ${c("nitListo", "NIT listo", "fechaNit")}
+    <div class="grid3">${t("nit", "N.º de NIT", r.nit)}${f("fechaNit", "Fecha de apertura del NIT")}${t("correo", "Correo", r.correo)}</div>
+    ${canEdit ? `<div class="grid3"><div class="field"><label>Contraseña (Impuestos)</label><input id="rm_password" type="password" value="${escape(r.password || "")}"><span class="reveal note" data-rev="rm_password" style="font-size:11px;cursor:pointer">mostrar</span></div></div>` : ""}
+    ${c("ciudadania", "Ciudadanía Digital lista")}
+    <h4 style="margin:12px 0 4px">Matrícula (SEPREC)</h4>
+    <div class="grid3">${f("fechaPago", "Fecha de pago")}${f("fechaMat", "Fecha de emisión")}</div>
+    ${c("matListo", "Matrícula lista", "fechaMat")}
+    <h4 style="margin:12px 0 4px">ROE</h4>
+    ${c("roe", "ROE habilitado", "fechaRoe")}
+    <div class="grid3">${f("fechaRoe", "Fecha de habilitación del ROE")}</div>
+    <h4 style="margin:12px 0 4px">Cobro y observaciones</h4>
+    <div class="grid3">${t("monto", "Monto acordado (Bs)", r.monto, 'type="number" step="1" placeholder="Ej. 180"')}${t("pagado", "Pagado (Bs)", r.pagado, 'type="number" step="1"')}<div class="field"><label>Saldo</label><input id="rm_saldo" disabled value=""></div></div>
+    <div class="field"><label>Observaciones</label><textarea id="rm_obs" style="min-height:60px" ${dis}>${escape(r.obs || "")}</textarea></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      ${canEdit ? `<button class="btn" id="rm_save">Guardar</button>` : ""}
+      <button class="btn sec" id="rm_x" style="border:1px solid var(--line)">Cerrar</button>
+      ${!nuevo && isAdmin() ? `<button class="btn sec" id="rm_del" style="border:1px solid var(--danger);color:var(--danger);margin-left:auto">Eliminar</button>` : ""}
+    </div><div class="msg" id="rm_msg"></div></div>`;
+  document.body.appendChild(bg);
+  const $ = id => bg.querySelector("#rm_" + id);
+  const sucio = { v: false };
+  bg.querySelectorAll("input,textarea").forEach(i => i.addEventListener("input", () => sucio.v = true));
+  const close = () => { if (sucio.v && canEdit && !confirm("Tienes cambios sin guardar. ¿Cerrar de todas formas?")) return; bg.remove(); };
+  bg.onclick = ev => { if (ev.target === bg) close(); };
+  $("x").onclick = close;
+  bg.querySelectorAll("[data-rev]").forEach(s => s.onclick = () => { const i = bg.querySelector("#" + s.dataset.rev); i.type = i.type === "password" ? "text" : "password"; s.textContent = i.type === "password" ? "mostrar" : "ocultar"; });
+  // Al marcar un paso sin fecha, se pone la de hoy
+  bg.querySelectorAll("[data-fecha]").forEach(ch => ch.onchange = () => { sucio.v = true; const fi = bg.querySelector("#" + ch.dataset.fecha); if (ch.checked && fi && !fi.value) fi.value = todayISO(); });
+  const saldo = () => { const m = Number($("monto").value) || 0, p = Number($("pagado").value) || 0; $("saldo").value = m ? "Bs " + Math.max(0, m - p) : ""; };
+  $("monto").oninput = $("pagado").oninput = () => { sucio.v = true; saldo(); }; saldo();
+  if ($("del")) $("del").onclick = async () => {
+    if (!confirm("¿Eliminar a " + (r.nombre || "este rider") + " de la lista de riders?\n\nNo se puede deshacer. Su ficha de cliente (si tiene) no se borra.")) return;
+    try { await deleteDoc(doc(db, RID_COLL, r.id)); bdLog({ accion: "rider_eliminado", nombre: r.nombre || "", detalle: "Riders nuevos · N.º " + (r.n || "") }); RID.list = RID.list.filter(x => x.id !== r.id); bg.remove(); paintRiders(); }
+    catch (e) { $("msg").className = "msg err"; $("msg").textContent = "No se pudo eliminar: " + (e.code || e.message); }
+  };
+  if ($("save")) $("save").onclick = async () => {
+    const val = id => ($(id) ? String($(id).value || "").trim() : "");
+    const dato = {
+      n: Number(val("n")) || r.n || 0, nombre: val("nombre").toUpperCase(), ci: val("ci"), celular: val("celular"), plataforma: val("plataforma").toUpperCase(),
+      nit: val("nit"), correo: val("correo"), nitListo: $("nitListo").checked, ciudadania: $("ciudadania").checked, matListo: $("matListo").checked, roe: $("roe").checked,
+      monto: val("monto") === "" ? "" : Number(val("monto")), pagado: val("pagado") === "" ? "" : Number(val("pagado")), obs: val("obs")
+    };
+    ["fechaRecepcion", "fechaNit", "fechaPago", "fechaMat", "fechaRoe"].forEach(k => { const iso = val(k); dato[k] = iso ? ridDMY(iso) : (r[k] && !ridISO(r[k]) ? r[k] : ""); });
+    if ($("password")) dato.password = val("password");
+    const m = $("msg");
+    if (dato.nombre.length < 3) { m.className = "msg err"; m.textContent = "Escribe el nombre completo."; return; }
+    // Avisar si ya existe otro rider o un cliente con el mismo C.I., NIT o celular
+    if (nuevo) {
+      const prueba = Object.assign({ id: "__nuevo" }, dato);
+      const rep = ridAvisos(prueba, RID.list || []).filter(x => /^Mismo /.test(x));
+      const bd = ridEnBD(prueba);
+      const txt = rep.concat(bd ? ["Ya existe en la Base de Datos de clientes: " + (bdV(bd.c, "nombre") || bdV(bd.c, "razon")) + " (" + (bdV(bd.c, "estado") || "") + ")"] : []);
+      if (txt.length && !confirm(txt.join("\n") + "\n\n¿Registrar de todas formas?")) return;
+    }
+    dato.estado = ridEstado(dato); dato._upd = Date.now(); dato.editadoPor = (ME && (ME.name || ME.email)) || ""; dato.editadoISO = new Date().toISOString();
+    const id = nuevo ? "r_" + Date.now() : r.id;
+    if (nuevo) { dato.creadoPor = dato.editadoPor; dato.creadoISO = dato.editadoISO; }
+    $("save").disabled = true; m.className = "msg"; m.textContent = "Guardando…";
+    try {
+      await setDoc(doc(db, RID_COLL, id), dato, { merge: true });
+      if (nuevo) bdLog({ accion: "rider_nuevo", nombre: dato.nombre, detalle: "Riders nuevos · N.º " + dato.n });
+      else if (ridEstado(r) !== dato.estado) bdLog({ accion: "rider_estado", nombre: dato.nombre, estadoAnterior: ridEstado(r), estadoNuevo: dato.estado, detalle: "Riders nuevos · N.º " + dato.n });
+      const i = RID.list.findIndex(x => x.id === id); const nueva = Object.assign({}, r, dato, { id });
+      if (i >= 0) RID.list[i] = nueva; else RID.list.push(nueva);
+      RID.list.sort((a, b) => (Number(a.n) || 0) - (Number(b.n) || 0));
+      sucio.v = false; bg.remove(); paintRiders();
+      const mm = el("rid_msg"); if (mm) { mm.className = "msg ok"; mm.textContent = "✓ Guardado: " + dato.nombre; }
+    } catch (e) { $("save").disabled = false; m.className = "msg err"; m.textContent = "No se pudo guardar: " + (e.code || e.message); }
+  };
+}
+// «Pasar a cliente»: crea la ficha en la BD con los datos del rider, o la une si ya existe (mismo NIT o C.I.)
+async function ridPasarCliente(r) {
+  if (!r || !canEditClientes()) return;
+  const mm = el("rid_msg");
+  await ridBDFresca();
+  const enc = ridEnBD(r);
+  const H = k => (bdKey2Header && bdKey2Header[k]) || BD_KEY2LBL[k];
+  const quien = (ME && (ME.name || ME.email)) || "";
+  // Datos que el rider aporta a la ficha, con las mismas costumbres de la BD para los riders:
+  // usuario de Impuestos = correo, brinda servicios a YANGO (MILTHAGOR es su socio), actividad de delivery,
+  // empresa unipersonal (por la matrícula SEPREC). El «Estado de la matrícula» de la BD es su vencimiento: no se adivina.
+  const plat = String(r.plataforma || "").toUpperCase();
+  const aporte = { nombre: r.nombre, ci: r.ci, nit: r.nit, celular: r.celular, correo: r.correo, usuario: r.correo, password: r.password, fechaNit: r.fechaNit,
+    brinda: /MILT?H?AGOR|MTG|YANGO/.test(plat) ? "YANGO" : plat, actP: "SERVICIOS DE DELIVERY", tipo: r.matListo ? "Empresa Unipersonal" : "" };
+  try {
+    if (enc && enc.tipo !== "celular") {
+      const c = enc.c, nom = bdV(c, "nombre") || bdV(c, "razon");
+      const vacios = Object.keys(aporte).filter(k => aporte[k] && !bdV(c, k));
+      if (!confirm("Este rider ya está en la Base de Datos:\n\n" + nom + " · Código " + bdV(c, "codigoId") + " · " + (bdV(c, "estado") || "sin estado") + "\n\nSe unirá a esa ficha (no se crea otro cliente)." + (vacios.length ? "\nSe completarán los datos que le faltan: " + vacios.map(k => BD_KEY2LBL[k]).join(", ") + "." : "") + "\n\n¿Unir?")) return;
+      const fila = {}; vacios.forEach(k => fila[H(k)] = aporte[k]); fila._riderId = r.id;
+      if (!(await bdSave({}, "", fila, c._docid))) throw new Error("No se pudo guardar en la Base de Datos.");
+      await setDoc(doc(db, RID_COLL, r.id), { clienteDocId: c._docid, clienteCodigo: bdV(c, "codigoId"), pasadoISO: new Date().toISOString(), pasadoPor: quien, _upd: Date.now() }, { merge: true });
+      bdLog({ accion: "rider_unido", nombre: nom, detalle: "Riders nuevos · N.º " + (r.n || "") + (vacios.length ? " · completó: " + vacios.map(k => BD_KEY2LBL[k]).join(", ") : "") });
+      Object.assign(r, { clienteDocId: c._docid, clienteCodigo: bdV(c, "codigoId") });
+      paintRiders(); const m2 = el("rid_msg"); if (m2) { m2.className = "msg ok"; m2.textContent = "✓ " + r.nombre + " quedó unido a su ficha (Código " + bdV(c, "codigoId") + ")."; }
+      return;
+    }
+    let aviso = "";
+    if (enc && enc.tipo === "celular") aviso = "\n\nOjo: en la Base de Datos hay otro cliente con el mismo celular: " + (bdV(enc.c, "nombre") || bdV(enc.c, "razon")) + ". Si es la misma persona, cancela y revisa.";
+    if (!confirm("Crear a " + r.nombre + " como cliente ACTIVO en la Base de Datos con sus datos (nombre, C.I., NIT, celular, correo, usuario y contraseña, fecha de apertura del NIT, «Brinda servicios a» y actividad de delivery)?" + aviso)) return;
+    const fila = {};
+    Object.keys(aporte).forEach(k => { if (aporte[k]) fila[H(k)] = aporte[k]; });
+    fila[H("estado")] = "ACTIVO";
+    const codigo = bdNextCodigo(); fila[H("codigoId")] = codigo;
+    fila._altaISO = new Date().toISOString(); fila._altaDesde = "riders"; fila._riderId = r.id; fila._creadoPor = quien;
+    const docid = "nuevo_" + Date.now();
+    if (!(await bdSave({}, "", fila, docid))) throw new Error("No se pudo guardar en la Base de Datos.");
+    if (!BD.find(x => x._docid === docid)) BD.unshift(Object.assign({ _docid: docid }, fila));
+    await setDoc(doc(db, RID_COLL, r.id), { clienteDocId: docid, clienteCodigo: codigo, pasadoISO: fila._altaISO, pasadoPor: quien, _upd: Date.now() }, { merge: true });
+    bdLog({ accion: "alta", nombre: r.nombre, estadoNuevo: "ACTIVO", detalle: "Creado desde Riders nuevos (N.º " + (r.n || "") + ")" });
+    Object.assign(r, { clienteDocId: docid, clienteCodigo: codigo });
+    paintRiders(); const m2 = el("rid_msg"); if (m2) { m2.className = "msg ok"; m2.textContent = "✓ " + r.nombre + " ya es cliente con el Código de ID " + codigo + ". Completa en su ficha el tipo de contribuyente, la actividad y el costo mensual."; }
+  } catch (e) { if (mm) { mm.className = "msg err"; mm.textContent = "No se pudo: " + (e.code || e.message || e); } }
+}
+async function ridExportar() {
+  const X = await arqLoadXLSX();
+  const H = ["N.º", "Nombre completo", "C.I.", "Teléfono", "Plataforma", "Fecha de recepción", "NIT listo", "N.º NIT", "Correo", "Fecha de apertura del NIT", "Ciudadanía Digital", "Fecha de pago matrícula", "Matrícula lista", "Fecha de emisión", "ROE habilitado", "Fecha habilitación ROE", "Estado", "Cliente (Código)", "Monto Bs", "Pagado Bs", "Saldo Bs", "Observaciones"];
+  const si = b => b ? "Sí" : "";
+  const data = [H].concat((RID.list || []).map(r => [r.n, r.nombre, r.ci, r.celular, r.plataforma, r.fechaRecepcion, si(r.nitListo), r.nit, r.correo, r.fechaNit, si(r.ciudadania), r.fechaPago, si(r.matListo), r.fechaMat, si(r.roe), r.fechaRoe, ridEstado(r), r.clienteCodigo || "", r.monto, r.pagado, Number(r.monto) ? ridSaldo(r) : "", r.obs]));
+  const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(data), "Riders nuevos");
+  X.writeFile(wb, "Riders_nuevos_" + todayISO() + ".xlsx");
+}
+// Convierte las filas del Sheets (Excel descargado) en riders. Pura: se puede probar sola.
+function ridDeFilas(aoa) {
+  const nh = s => String(s == null ? "" : s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const hi = aoa.findIndex(f => (f || []).some(c => /nombre completo/.test(nh(c))));
+  if (hi < 0) throw new Error("No encontré la fila de títulos («Nombre completo del rider»).");
+  const hd = aoa[hi].map(nh), col = re => hd.findIndex(h => re.test(h));
+  const C = { n: col(/^n o$|^n$|^no$|^nro$|^n /), nombre: col(/nombre completo/), ci: col(/cedula|^ci$|carnet/), celular: col(/telefono|celular/), plataforma: col(/plataforma/), fechaRecepcion: col(/fecha de recepcion/), nitListo: col(/^nit listo/), nit: col(/nro nit|numero de nit|n nit/), correo: col(/correo/), password: col(/contrasena/), fechaNit: col(/apertura/), ciudadania: col(/ciudadania/), fechaPago: col(/fecha de pago/), matListo: col(/matricula lista/), fechaMat: col(/fecha de emision/), roe: col(/^roe/), fechaRoe: col(/habilitacion del roe/), obs: col(/observ/) };
+  const fecha = v => {
+    if (v instanceof Date && !isNaN(v)) { const d = new Date(v.getTime() + 12 * 3600000); return String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0") + "/" + d.getFullYear(); }
+    const t = String(v == null ? "" : v).trim(); const m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    return m ? m[1].padStart(2, "0") + "/" + m[2].padStart(2, "0") + "/" + m[3] : t;
+  };
+  const txt = v => (v instanceof Date ? fecha(v) : String(v == null ? "" : v)).trim();
+  const out = [];
+  aoa.slice(hi + 1).forEach((f, i) => {
+    f = f || []; const g = k => C[k] >= 0 ? f[C[k]] : "";
+    const nombre = txt(g("nombre")).replace(/\s+/g, " ").toUpperCase();
+    if (!nombre) return;
+    out.push({
+      n: i + 1, nSheet: txt(g("n")), nombre, ci: ridDig(g("ci")) || txt(g("ci")), celular: txt(g("celular")), plataforma: txt(g("plataforma")).toUpperCase(),
+      fechaRecepcion: fecha(g("fechaRecepcion")), nitListo: ridSi(g("nitListo")), nit: ridDig(g("nit")) || txt(g("nit")), correo: txt(g("correo")), password: txt(g("password")),
+      fechaNit: fecha(g("fechaNit")), ciudadania: ridSi(g("ciudadania")), fechaPago: fecha(g("fechaPago")), matListo: ridSi(g("matListo")), fechaMat: fecha(g("fechaMat")),
+      roe: ridSi(g("roe")), fechaRoe: fecha(g("fechaRoe")), obs: txt(g("obs"))
+    });
+  });
+  return out;
+}
+// Importación única desde el Excel descargado del Sheets. No duplica: si el rider ya está (mismo C.I., NIT o nombre) lo salta.
+async function ridImportarArchivo(file) {
+  if (!isAdmin()) return;
+  const mm = el("rid_msg"); mm.className = "msg"; mm.innerHTML = '<span class="cx-spin"></span> Leyendo el Excel…';
+  try {
+    const X = await arqLoadXLSX();
+    const wb = X.read(await file.arrayBuffer(), { type: "array", cellDates: true });
+    const ws = wb.Sheets[wb.SheetNames.find(n => /rider/i.test(n)) || wb.SheetNames[0]];
+    const filas = ridDeFilas(X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" }));
+    await Promise.all([ridCargar(true), ridBDFresca()]);
+    const ya = RID.list || [];
+    const existe = x => ya.find(o => (x.ci && ridDig(o.ci) === ridDig(x.ci)) || (x.nit && ridDig(o.nit) === ridDig(x.nit)) || ridNorm(o.nombre) === ridNorm(x.nombre));
+    const nuevos = filas.filter(x => !existe(x));
+    if (!nuevos.length) { mm.className = "msg ok"; mm.textContent = "No hay riders nuevos para pasar: los " + filas.length + " del Excel ya están en la lista."; return; }
+    let base = ya.reduce((m, x) => Math.max(m, Number(x.n) || 0), 0);
+    const unibles = nuevos.filter(x => { const e = ridEnBD(x); return e && e.tipo === "fuerte"; }).length;
+    if (!confirm("Se pasarán " + nuevos.length + " riders del Excel" + (filas.length - nuevos.length ? " (" + (filas.length - nuevos.length) + " ya estaban y se saltan)" : "") + ".\n" + (unibles ? unibles + " ya están en la Base de Datos de clientes (mismo NIT o C.I.) y quedarán unidos a su ficha (no se crea otro cliente ni se cambia su ficha).\n" : "") + "\n¿Continuar?")) { mm.textContent = ""; return; }
+    const quien = (ME && (ME.name || ME.email)) || "", ahora = new Date().toISOString();
+    let ok = 0, unidos = 0;
+    for (const x of nuevos) {
+      const id = "r_" + (ridDig(x.ci) || ridDig(x.nit) || ridNorm(x.nombre).replace(/[^A-Z0-9]+/g, "_")).slice(0, 60);
+      const d = Object.assign({}, x, { n: ++base, estado: ridEstado(x), origen: "sheets", creadoPor: quien, creadoISO: ahora, editadoPor: quien, editadoISO: ahora, _upd: Date.now() });
+      const e = ridEnBD(x);
+      if (e && e.tipo === "fuerte") { d.clienteDocId = e.c._docid; d.clienteCodigo = bdV(e.c, "codigoId"); d.pasadoISO = ahora; d.pasadoPor = quien + " (importación)"; unidos++; }
+      await setDoc(doc(db, RID_COLL, id), d);
+      ok++; mm.innerHTML = '<span class="cx-spin"></span> Guardando… ' + ok + " de " + nuevos.length;
+    }
+    bdLog({ accion: "riders_importados", nombre: "Riders nuevos", detalle: ok + " riders desde el Google Sheets (" + unidos + " unidos a su ficha de cliente)" });
+    await ridCargar(true); paintRiders();
+    const m2 = el("rid_msg"); m2.className = "msg ok"; m2.textContent = "✓ Se pasaron " + ok + " riders del Sheets. " + unidos + " ya eran clientes y quedaron unidos a su ficha. Revisa los marcados «⚠ Revisar».";
+  } catch (e) { mm.className = "msg err"; mm.textContent = "No se pudo importar: " + (e.code || e.message || e); }
 }

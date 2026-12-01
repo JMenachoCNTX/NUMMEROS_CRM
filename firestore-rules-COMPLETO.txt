@@ -179,6 +179,14 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ----- Riders nuevos: trámite de NIT, matrícula y ROE (Panel v137, reemplaza al Google Sheets) -----
+    // Los ve el portal; registran/editan los roles de edición; borra solo admin.
+    match /ridersNuevos/{id} {
+      allow read: if portalView();
+      allow create, update: if portalEdit();
+      allow delete: if isAdmin();
+    }
+
     // ----- Egresos / gastos de la empresa (pestaña Egresos) -----
     // Los ve el portal; registran/editan los roles de edición; borra solo admin.
     match /egresos/{id} {
