@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "135";
+const APP_VERSION = "136";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -8633,7 +8633,7 @@ function przPintar() {
 // ---- v134: 4 botones de actividad: Pasarela · Portal del Cliente · Equipo · Mis cambios ----
 const PRZ_TABS = [
   { k: "pasarela", titulo: "Pasarela de pagos", ayuda: "pagos que entran por la pasarela", svg: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19M6 15h4"/>' },
-  { k: "portal", titulo: "Portal del Cliente", ayuda: "ingresos y documentos que suben los clientes", svg: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>' },
+  { k: "portal", titulo: "Portal del Cliente", ayuda: "ingresos, documentos y retiros de los clientes", svg: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>' },
   { k: "equipo", titulo: "Equipo", ayuda: "quién está conectado y lo que hicieron los demás", svg: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>' },
   { k: "mios", titulo: "Mis cambios", ayuda: "solo lo que hiciste tú", svg: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>' }
 ];
@@ -8706,7 +8706,7 @@ function przVer(tab) {
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${PRZ_TABS.map(x => `<button class="mini" data-ptab="${x.k}" style="${x.k === t.k ? "background:#235347;color:#fff;border-color:#235347" : ""}">${escape(x.titulo)} <b>${cargando ? "…" : cuantos(x.k)}</b></button>`).join("")}</div>
     <div style="display:flex;gap:6px;margin-bottom:6px"><select id="przRango" class="mini" style="padding:7px"><option value="hoy"${PRZ.rango === "hoy" ? " selected" : ""}>Hoy</option><option value="7"${PRZ.rango === "7" ? " selected" : ""}>Últimos 7 días</option><option value="30"${PRZ.rango === "30" ? " selected" : ""}>Últimos 30 días</option></select>
       <input id="przBuscar" class="mini" style="padding:7px;flex:1;min-width:0" placeholder="Buscar cliente, persona o acción…" value="${escape(PRZ.buscar)}"></div>
-    <p class="note" style="margin:0 0 8px">${escape(t.ayuda.charAt(0).toUpperCase() + t.ayuda.slice(1))}.${t.k === "portal" ? " Los retiros de la billetera se ven en Pasarela → Premios." : ""}</p>
+    <p class="note" style="margin:0 0 8px">${escape(t.ayuda.charAt(0).toUpperCase() + t.ayuda.slice(1))}.${t.k === "portal" ? " Incluye los retiros que piden de su billetera (desde la versión 61 del puente)." : ""}</p>
     ${t.k === "equipo" ? `<h3 style="font-size:14px;margin:6px 0">Conectados ahora</h3>${otros.length ? otros.map(x => fila(przBur(x, true), `<b>${escape(przNom(x))}</b>`, escape((x.titulo || x.pagina || "") + " · " + przHace(przMs(x.visto))))).join("") : `<p style="color:var(--muted);margin:0 0 8px">Solo tú${PRZ.sinPermiso ? " (falta publicar la regla «presencia»)" : ""}.</p>`}<h3 style="font-size:14px;margin:14px 0 4px">Lo que hicieron los demás</h3>` : ""}
     ${cargando ? `<p class="lead"><span class="cx-spin"></span> Trayendo el historial…</p>` : filas || `<p style="color:var(--muted)">No hay nada ${PRZ.rango === "hoy" ? "hoy" : "en estos días"}${b ? " con esa búsqueda" : ""}.</p>`}
     ${lista.length > 400 ? `<p class="note">Se muestran los 400 más recientes. Usa el buscador.</p>` : ""}</div>`;

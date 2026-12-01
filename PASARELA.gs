@@ -1158,6 +1158,8 @@ function portalRetiro_(nit, d) {
     billeteraMover_(nit, cli && cli.nombre, { ref: -monto, ret: monto }, "retiro", "Retiro en efectivo solicitado (en proceso)");
     fsCreate_("retiros", { nit: nit, nombre: cli ? cli.nombre : "", celular: cli ? cli.celular : "", monto: monto, cuenta: String(d.cuenta || "").slice(0, 200), estado: "pendiente", fechaISO: new Date().toISOString(), _upd: Date.now() });
   } finally { lock.releaseLock(); }
+  // Historial del Panel (botón «Portal del Cliente»)
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "retiro_solicitado", nombre: cli ? cli.nombre : nit, detalle: "Pidió retirar Bs " + pasFmt_(monto) + " de su billetera (NIT " + nit + ")", porUid: "portal", porNombre: "Portal del Cliente" }); } catch (e) {}
   return { ok: true, billetera: refResumen_(nit, cli, true) };
 }
 // ---- Panel (Pasarela → Premios): referidos, billeteras, retiros y prospectos ----
@@ -1187,6 +1189,7 @@ function admRetiro_(yo, d) {
     else billeteraMover_(r.nit, r.nombre, { ret: -r.monto, ref: r.monto }, "ajuste", "Retiro rechazado: " + String(d.motivo || "sin motivo") + " (el saldo vuelve a tu billetera)");
     fsUpsert_("retiros/" + d.id, { estado: d.accion === "pagado" ? "pagado" : "rechazado", atendidoPor: yo.nombre, atendidoISO: new Date().toISOString(), motivo: String(d.motivo || ""), _upd: Date.now() });
   } finally { lock.releaseLock(); }
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: d.accion === "pagado" ? "retiro_pagado" : "retiro_rechazado", nombre: r.nombre || r.nit, detalle: "Retiro de Bs " + pasFmt_(r.monto) + (d.accion === "pagado" ? " pagado" : " rechazado: " + String(d.motivo || "sin motivo")), porUid: yo.uid || "", porNombre: yo.nombre || "" }); } catch (e) {}
   if (d.accion === "pagado") refAvisar_(pasClienteCache_(r.nit), "Tu retiro de Bs " + pasFmt_(r.monto) + " fue pagado", "Hola " + r.nombre + ":\n\nYa te pagamos el retiro de Bs " + pasFmt_(r.monto) + " de tu billetera CONTAX.\n\n¡Gracias por recomendarnos!");
   return { ok: true };
 }
@@ -1196,6 +1199,7 @@ function admBilleteraAjuste_(yo, d) {
   var cli = pasClienteCache_(nit), lock = LockService.getScriptLock(); lock.waitLock(20000);
   try { billeteraMover_(nit, cli && cli.nombre, d.tipo === "cash" ? { cash: m } : { ref: m }, "ajuste", "Ajuste de " + yo.nombre + ": " + String(d.motivo || "").slice(0, 120)); }
   finally { lock.releaseLock(); }
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "billetera_ajuste", nombre: (cli && cli.nombre) || nit, detalle: (m > 0 ? "+" : "") + "Bs " + pasFmt_(m) + (d.tipo === "cash" ? " de cashback" : " de referidos") + " · " + String(d.motivo || "").slice(0, 120), porUid: yo.uid || "", porNombre: yo.nombre || "" }); } catch (e) {}
   return { ok: true };
 }
 function admRefAsignar_(yo, d) {
