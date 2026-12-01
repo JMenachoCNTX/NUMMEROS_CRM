@@ -77,38 +77,44 @@ function sincronizar_(soloVer) {
     var nRep = CFG.incluirRepartidores ? agregarRepartidores_(deseados) : 0;
     Logger.log("📋 Del Panel: " + nClientes + " clientes con celular. Repartidores Yango: " + nRep + ".");
 
-    // 2. Contactos que ya están en Google
+    // 2. Contactos que ya están en Google (un número puede estar repetido en varios contactos)
     var existentes = contactosDeGoogle_();
-    Logger.log("📇 En Google Contacts: " + Object.keys(existentes).length + " números.");
+    var nTels = Object.keys(existentes).length, nRepetidos = 0;
+    Object.keys(existentes).forEach(function (t) { if (existentes[t].length > 1) nRepetidos++; });
+    Logger.log("📇 En Google Contacts: " + nTels + " números (" + nRepetidos + " guardados en más de un contacto).");
 
-    // 3. Comparar
-    var crear = [], cambiar = [];
+    // 3. Comparar: se corrigen TODOS los contactos que tienen ese número.
+    // Si un contacto tiene dos números de la lista, manda el primero (clientes antes que repartidores).
+    var crear = [], cambiar = [], yaAsignado = {};
     Object.keys(deseados).forEach(function (tel) {
-      var c = existentes[tel], nombre = deseados[tel].nombre;
-      if (!c) crear.push(tel);
-      else if (c.nombre !== nombre) cambiar.push(tel);
+      var lista = existentes[tel], nombre = deseados[tel].nombre;
+      if (!lista) { crear.push(tel); return; }
+      lista.forEach(function (c) {
+        if (yaAsignado[c.id]) return;
+        yaAsignado[c.id] = true;
+        if (c.nombre !== nombre) cambiar.push({ tel: tel, c: c });
+      });
     });
-    Logger.log("➕ Por crear: " + crear.length + " · ✏️ Por actualizar nombre: " + cambiar.length);
+    Logger.log("➕ Por crear: " + crear.length + " · ✏️ Contactos por actualizar nombre: " + cambiar.length);
 
     if (soloVer) {
       crear.slice(0, 20).forEach(function (t) { Logger.log("  ➕ " + deseados[t].mostrar + " → " + deseados[t].nombre); });
-      cambiar.slice(0, 20).forEach(function (t) { Logger.log("  ✏️ " + deseados[t].mostrar + ": «" + existentes[t].nombre + "» → «" + deseados[t].nombre + "»"); });
+      cambiar.slice(0, 20).forEach(function (x) { Logger.log("  ✏️ " + deseados[x.tel].mostrar + ": «" + x.c.nombre + "» → «" + deseados[x.tel].nombre + "»"); });
       Logger.log("👀 Vista previa: no se cambió nada (se muestran hasta 20 de cada uno).");
       return;
     }
 
     // 4. Aplicar cambios
     var creados = 0, actualizados = 0, errores = 0, cortado = false;
-    var tareas = crear.map(function (t) { return ["crear", t]; }).concat(cambiar.map(function (t) { return ["cambiar", t]; }));
+    var tareas = crear.map(function (t) { return ["crear", t, null]; }).concat(cambiar.map(function (x) { return ["cambiar", x.tel, x.c]; }));
     for (var i = 0; i < tareas.length; i++) {
       if (Date.now() - inicio > CFG.maxMs) { cortado = true; break; }
-      var tipo = tareas[i][0], tel = tareas[i][1], d = deseados[tel];
+      var tipo = tareas[i][0], tel = tareas[i][1], c = tareas[i][2], d = deseados[tel];
       try {
         conReintento_(function () {
           if (tipo === "crear") {
             People.People.createContact({ names: [{ givenName: d.nombre }], phoneNumbers: [{ value: d.mostrar, type: "mobile" }] });
           } else {
-            var c = existentes[tel];
             People.People.updateContact({ etag: c.etag, names: [{ givenName: d.nombre }] }, c.id, { updatePersonFields: "names" });
           }
         });
@@ -127,6 +133,14 @@ function sincronizar_(soloVer) {
     var resumen = "✅ " + creados + " creados, " + actualizados + " actualizados, " + errores + " con error" + (cortado ? " (continúa en 2 min)" : "") + ".";
     Logger.log(resumen);
     PropertiesService.getScriptProperties().setProperty("ultimaSincronizacion", new Date().toISOString() + " · " + resumen);
+  } catch (e) {
+    // Si Google frena por exceso de consultas, se reintenta solo en 15 minutos en vez de quedar parado
+    if (!soloVer && /exhausted|quota|429|rate/i.test(e.message)) {
+      ScriptApp.newTrigger("continuarSincronizacion_").timeBased().after(15 * 60 * 1000).create();
+      Logger.log("⏸ Google pidió esperar (límite de consultas). Sigue solo en 15 minutos.");
+      return;
+    }
+    throw e;
   } finally {
     lock.releaseLock();
   }
@@ -177,7 +191,9 @@ function contactosDeGoogle_() {
       var nom = (p.names && p.names[0] && p.names[0].displayName) || "";
       (p.phoneNumbers || []).forEach(function (ph) {
         var t = normalizar_(ph.value);
-        if (t) mapa[t] = { id: p.resourceName, etag: p.etag, nombre: nom };
+        if (!t) return;
+        var lista = mapa[t] || (mapa[t] = []);
+        if (!lista.some(function (x) { return x.id === p.resourceName; })) lista.push({ id: p.resourceName, etag: p.etag, nombre: nom });
       });
     });
     token = r.nextPageToken;
