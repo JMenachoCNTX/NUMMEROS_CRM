@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "133";
+const APP_VERSION = "134";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -8592,7 +8592,7 @@ function escape(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, m => 
    Burbujas de quién está conectado (como Google Sheets) y campanita con los cambios de hoy en la Base de
    Datos (bdlog). Colección «presencia/{uid}» de crm-contax: cada pestaña avisa «sigo aquí» cada 60 s; se ve
    conectado si avisó hace menos de 2,5 min. Lo que otra persona anota en bdlog sale como aviso abajo. */
-const PRZ = { lista: [], log: [], nuevas: 0, desde: 0, activo: false, sinPermiso: false, vista: "", titulo: "" };
+const PRZ = { lista: [], log: [], recHoy: [], nuevas: 0, desde: 0, activo: false, sinPermiso: false, vista: "", titulo: "", tab: "equipo", rango: "hoy", buscar: "", hist: null, histRango: "" };
 const PRZ_COL = ["#235347", "#8E5B2E", "#3A5A8C", "#7A3E6B", "#2E7D6B", "#8C3A3A", "#5B6B2E", "#4B4B8C"];
 function przColor(t) { let h = 0; for (const c of String(t || "")) h = (h * 31 + c.charCodeAt(0)) % 9973; return PRZ_COL[h % PRZ_COL.length]; }
 function przIni(n) { const p = String(n || "?").trim().split(/\s+/); return ((p[0] || "?").charAt(0) + (p[1] ? p[1].charAt(0) : "")).toUpperCase(); }
@@ -8620,48 +8620,134 @@ function przPintar() {
   const otros = przVivos().filter(x => x.uid !== ME.uid);
   box.innerHTML = otros.slice(0, 5).map(x => przBur(x)).join("") + (otros.length > 5 ? `<span style="margin-left:4px;font-size:12px;color:var(--muted)">+${otros.length - 5}</span>` : "");
   box.style.paddingLeft = otros.length ? "6px" : "0";
-  const b = el("przBell"); if (!b) return;
-  let n = b.querySelector(".prz-n");
-  if (PRZ.nuevas) { if (!n) { n = document.createElement("span"); n.className = "prz-n"; n.style.cssText = "position:absolute;top:-4px;right:-4px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#C0392B;color:#fff;font:700 10px/17px sans-serif;text-align:center"; b.appendChild(n); } n.textContent = PRZ.nuevas > 9 ? "9+" : PRZ.nuevas; }
-  else if (n) n.remove();
+  // Número rojo de cada botón: lo de hoy que llegó después de la última vez que se abrió
+  const ev = przEventos(PRZ.log, PRZ.recHoy);
+  PRZ_TABS.forEach(t => {
+    const b = el("przB_" + t.k); if (!b || t.k === "mios") return;
+    const visto = przVisto(t.k), cant = ev.filter(e => e.tipo === t.k && e.ms > visto).length;
+    let n = b.querySelector(".prz-n");
+    if (cant) { if (!n) { n = document.createElement("span"); n.className = "prz-n"; n.style.cssText = "position:absolute;top:-4px;right:-4px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#C0392B;color:#fff;font:700 10px/17px sans-serif;text-align:center"; b.appendChild(n); } n.textContent = cant > 9 ? "9+" : cant; }
+    else if (n) n.remove();
+  });
 }
-function przVer() {
-  PRZ.nuevas = 0; przPintar();
+// ---- v134: 4 botones de actividad: Pasarela · Portal del Cliente · Equipo · Mis cambios ----
+const PRZ_TABS = [
+  { k: "pasarela", titulo: "Pasarela de pagos", ayuda: "pagos que entran por la pasarela", svg: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19M6 15h4"/>' },
+  { k: "portal", titulo: "Portal del Cliente", ayuda: "ingresos y documentos que suben los clientes", svg: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>' },
+  { k: "equipo", titulo: "Equipo", ayuda: "quién está conectado y lo que hicieron los demás", svg: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>' },
+  { k: "mios", titulo: "Mis cambios", ayuda: "solo lo que hiciste tú", svg: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>' }
+];
+function przVisto(k) { try { return Number(localStorage.getItem("prz_visto_" + k)) || 0; } catch (e) { return 0; } }
+function przMarcarVisto(k) { try { localStorage.setItem("prz_visto_" + k, String(Date.now())); } catch (e) {} }
+function przYo() { return (ME && (ME.name || ME.email)) || ""; }
+function przEsYo(uid, nombre) { return (uid && ME && uid === ME.uid) || (!!nombre && !!przYo() && String(nombre).trim().toLowerCase() === przYo().trim().toLowerCase()); }
+// Convierte bdlog + recepciones en una lista de hechos { tipo, ms, quien, texto, detalle, nit }
+function przEventos(logs, recs) {
+  const ev = [], visto = new Set();
+  const quien = (uid, nom) => uid === "pasarela" ? "pasarela" : uid === "portal" ? "portal" : przEsYo(uid, nom) ? "mios" : "equipo";
+  (logs || []).forEach(l => {
+    const ms = Date.parse(l.fechaISO || ""); if (!ms) return;
+    ev.push({ tipo: quien(l.porUid, l.porNombre), ms, quien: l.porNombre || "—", uid: l.porUid || "", texto: [przAcc(l.accion), l.nombre].filter(Boolean).join(" · "),
+      detalle: [l.estadoAnterior && l.estadoNuevo ? l.estadoAnterior + " → " + l.estadoNuevo : "", l.detalle].filter(Boolean).join(" · "), nit: "" });
+  });
+  const num = v => typeof v === "number" ? v : (v && v.toMillis ? v.toMillis() : Date.parse(v || "") || 0);
+  (recs || []).forEach(r => {
+    if (!r || visto.has(r.id)) return; visto.add(r.id);
+    const cli = r.clienteNombre || "—", serv = [r.servicio, r.mesRecepcion].filter(Boolean).join(" · "), imp = "Bs " + (Number(r.importe) || 0), nit = r.nit || "";
+    const ini = Date.parse(r.fechaISO || "");
+    if (ini) {
+      if (r.atencion === "PASARELA" || r.pasarela) {
+        const est = r.pasarela && r.pasarela.estado;
+        ev.push({ tipo: "pasarela", ms: ini, quien: "Pasarela", uid: "pasarela", texto: "Pagó " + cli, detalle: serv + " · " + imp + (est === "revision" ? " · ⏳ por revisar" : est === "rechazado" ? " · ✖ rechazado" : ""), nit });
+      } else ev.push({ tipo: quien(r.registradoPorUid, r.registradoPorNombre), ms: ini, quien: r.registradoPorNombre || "—", uid: r.registradoPorUid || "", texto: "Recepcionó a " + cli, detalle: serv + " · " + imp + (r.tipoPago ? " · " + r.tipoPago : ""), nit });
+    }
+    const extra = (ms, por, txt, det) => { if (ms && por) ev.push({ tipo: quien("", por), ms, quien: por, uid: "", texto: txt, detalle: det, nit }); };
+    if (r.pasarela && r.pasarela.resueltoAt) extra(num(r.pasarela.resueltoAt), r.pasarela.resueltoPor, (r.pasarela.estado === "aprobado" ? "Aprobó el pago de " : "Rechazó el pago de ") + cli, serv + " · " + imp + (r.pasarela.motivoRechazo ? " · " + r.pasarela.motivoRechazo : ""));
+    extra(num(r.dj_editadoAt), r.dj_editadoPor, "Trabajó la declaración de " + cli, serv);
+    extra(num(r.ee_editadoAt), r.ee_editadoPor, "Trabajó el balance de " + cli, serv);
+    extra(num(r.periodoAt), r.periodoPor, "Corrigió el período de " + cli, (r.periodoAntes || "") + " → " + (r.mesRecepcion || ""));
+    extra(num(r.eliminadoAt), r.eliminadoPor, "Eliminó la recepción de " + cli, serv + " · " + imp);
+  });
+  return ev.sort((a, b) => b.ms - a.ms);
+}
+// Historial de más días: bdlog del rango + recepciones de la copia local (no gasta lecturas de recepciones)
+async function przCargarRango() {
+  const dias = PRZ.rango === "30" ? 30 : 7, d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (dias - 1));
+  const snap = await getDocs(query(collection(db, "bdlog"), where("fechaISO", ">=", d.toISOString()), orderBy("fechaISO", "desc"), limit(dias === 30 ? 1500 : 600)));
+  const recs = (await recSync()).filter(r => { const m = Math.max(Date.parse(r.fechaISO || "") || 0, Number(r._upd) || 0); return m >= d.getTime(); });
+  PRZ.hist = { logs: snap.docs.map(x => x.data()), recs, desde: d.getTime() }; PRZ.histRango = PRZ.rango;
+}
+function przVer(tab) {
+  if (tab) PRZ.tab = tab;
+  let w = el("przDrawer");
+  if (!w) {
+    w = document.createElement("div"); w.id = "przDrawer";
+    w.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:9998;display:flex;justify-content:flex-end";
+    w.onclick = ev => { if (ev.target === w || ev.target.closest("[data-x]")) w.remove(); };
+    document.body.appendChild(w);
+  }
+  przMarcarVisto(PRZ.tab); przPintar();
+  const t = PRZ_TABS.find(x => x.k === PRZ.tab) || PRZ_TABS[2];
+  const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  const cargando = PRZ.rango !== "hoy" && PRZ.histRango !== PRZ.rango;
+  const base = PRZ.rango === "hoy" ? przEventos(PRZ.log, PRZ.recHoy).filter(e => e.ms >= hoy.getTime())
+    : (PRZ.hist && PRZ.histRango === PRZ.rango ? przEventos(PRZ.hist.logs, PRZ.recHoy.concat(PRZ.hist.recs)).filter(e => e.ms >= PRZ.hist.desde) : []);
+  const b = recNormTxt(PRZ.buscar.trim());
+  const lista = base.filter(e => e.tipo === t.k && (!b || recNormTxt([e.quien, e.texto, e.detalle, e.nit].join(" ")).includes(b)));
+  const cuantos = k => base.filter(e => e.tipo === k).length;
+  const cuando = ms => { const d = new Date(ms); return (ms >= hoy.getTime() ? "" : d.toLocaleDateString("es-BO", { day: "2-digit", month: "2-digit" }) + " ") + d.toLocaleTimeString("es-BO", { hour: "2-digit", minute: "2-digit" }); };
+  const fila = (bur, tt, sub) => `<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line)">${bur}<div style="min-width:0"><div>${tt}</div><div style="color:var(--muted);font-size:12px">${sub}</div></div></div>`;
   const otros = przVivos().filter(x => x.uid !== ME.uid);
-  const fila = (bur, t, s) => `<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line)">${bur}<div><div>${t}</div><div style="color:var(--muted);font-size:12px">${s}</div></div></div>`;
-  const w = document.createElement("div");
-  w.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:9998;display:flex;justify-content:flex-end";
-  w.innerHTML = `<div style="width:min(440px,100vw);height:100%;overflow:auto;background:var(--panel);padding:20px;box-shadow:-8px 0 24px rgba(0,0,0,.2)">
-    <div style="display:flex;align-items:center;margin-bottom:12px"><h2 style="margin:0;font-size:19px">Equipo en vivo</h2><button class="btn ghost" data-x style="margin-left:auto">Cerrar</button></div>
-    <h3 style="font-size:15px;margin:8px 0">Conectados ahora</h3>
-    ${otros.length ? otros.map(x => fila(przBur(x, true), `<b>${escape(przNom(x))}</b>`, escape((x.titulo || x.pagina || "") + " · " + przHace(przMs(x.visto))))).join("") : `<p style="color:var(--muted)">Solo tú${PRZ.sinPermiso ? " (falta publicar la regla «presencia»)" : ""}.</p>`}
-    <h3 style="font-size:15px;margin:18px 0 8px">Cambios de hoy en la Base de Datos</h3>
-    ${PRZ.log.length ? PRZ.log.map(l => fila(przBur({ correo: l.porUid, nombre: l.porNombre }, true), `<b>${escape(l.porNombre || "—")}</b> · ${escape(l.nombre || "")}`,
-      escape(new Date(l.fechaISO).toLocaleTimeString("es-BO", { hour: "2-digit", minute: "2-digit" }) + " · " + [przAcc(l.accion), l.estadoAnterior && l.estadoNuevo ? l.estadoAnterior + " → " + l.estadoNuevo : "", l.detalle].filter(Boolean).join(" · ")))).join("")
-      : `<p style="color:var(--muted)">Todavía no hay cambios hoy.</p>`}</div>`;
-  w.onclick = ev => { if (ev.target === w || ev.target.closest("[data-x]")) w.remove(); };
-  document.body.appendChild(w);
+  const filas = lista.slice(0, 400).map(e => fila(przBur({ correo: e.uid || e.quien, nombre: e.quien }, true),
+    (t.k === "mios" ? "" : `<b>${escape(e.quien)}</b> · `) + escape(e.texto) + fichaOjo(e.nit), escape(cuando(e.ms) + (e.detalle ? " · " + e.detalle : "")))).join("");
+  w.innerHTML = `<div style="width:min(480px,100vw);height:100%;overflow:auto;background:var(--panel);padding:18px 20px;box-shadow:-8px 0 24px rgba(0,0,0,.2)">
+    <div style="display:flex;align-items:center;margin-bottom:10px"><h2 style="margin:0;font-size:19px">Actividad</h2><button class="btn ghost" data-x style="margin-left:auto">Cerrar</button></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${PRZ_TABS.map(x => `<button class="mini" data-ptab="${x.k}" style="${x.k === t.k ? "background:#235347;color:#fff;border-color:#235347" : ""}">${escape(x.titulo)} <b>${cargando ? "…" : cuantos(x.k)}</b></button>`).join("")}</div>
+    <div style="display:flex;gap:6px;margin-bottom:6px"><select id="przRango" class="mini" style="padding:7px"><option value="hoy"${PRZ.rango === "hoy" ? " selected" : ""}>Hoy</option><option value="7"${PRZ.rango === "7" ? " selected" : ""}>Últimos 7 días</option><option value="30"${PRZ.rango === "30" ? " selected" : ""}>Últimos 30 días</option></select>
+      <input id="przBuscar" class="mini" style="padding:7px;flex:1;min-width:0" placeholder="Buscar cliente, persona o acción…" value="${escape(PRZ.buscar)}"></div>
+    <p class="note" style="margin:0 0 8px">${escape(t.ayuda.charAt(0).toUpperCase() + t.ayuda.slice(1))}.${t.k === "portal" ? " Los retiros de la billetera se ven en Pasarela → Premios." : ""}</p>
+    ${t.k === "equipo" ? `<h3 style="font-size:14px;margin:6px 0">Conectados ahora</h3>${otros.length ? otros.map(x => fila(przBur(x, true), `<b>${escape(przNom(x))}</b>`, escape((x.titulo || x.pagina || "") + " · " + przHace(przMs(x.visto))))).join("") : `<p style="color:var(--muted);margin:0 0 8px">Solo tú${PRZ.sinPermiso ? " (falta publicar la regla «presencia»)" : ""}.</p>`}<h3 style="font-size:14px;margin:14px 0 4px">Lo que hicieron los demás</h3>` : ""}
+    ${cargando ? `<p class="lead"><span class="cx-spin"></span> Trayendo el historial…</p>` : filas || `<p style="color:var(--muted)">No hay nada ${PRZ.rango === "hoy" ? "hoy" : "en estos días"}${b ? " con esa búsqueda" : ""}.</p>`}
+    ${lista.length > 400 ? `<p class="note">Se muestran los 400 más recientes. Usa el buscador.</p>` : ""}</div>`;
+  w.querySelectorAll("[data-ptab]").forEach(x => x.onclick = () => przVer(x.dataset.ptab));
+  w.querySelector("#przRango").onchange = ev => { PRZ.rango = ev.target.value; przVer(); };
+  const bu = w.querySelector("#przBuscar");
+  bu.oninput = () => { clearTimeout(PRZ._bt); PRZ._bt = setTimeout(() => { PRZ.buscar = bu.value; przVer(); const n = el("przBuscar"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 300); };
+  if (cargando) przCargarRango().then(() => { if (el("przDrawer")) przVer(); }).catch(e => { PRZ.rango = "hoy"; alert("No se pudo traer el historial: " + (e.code || e.message)); if (el("przDrawer")) przVer(); });
 }
 function przIniciar() {
   if (PRZ.activo || !ME) return;
   PRZ.activo = true; PRZ.desde = Date.now();
   const sp = document.querySelector(".topbar .sp");
   if (sp && !el("przBox")) {
-    sp.insertAdjacentHTML("afterend", `<div id="przBox" style="display:flex;align-items:center"></div><button id="przBell" title="Equipo en vivo: quién está conectado y los cambios de hoy" aria-label="Equipo en vivo" style="position:relative;background:none;border:1px solid var(--line);border-radius:10px;width:36px;height:36px;display:grid;place-items:center;cursor:pointer;color:inherit"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></button>`);
-    el("przBell").onclick = przVer;
+    sp.insertAdjacentHTML("afterend", `<div id="przBox" style="display:flex;align-items:center"></div>` + PRZ_TABS.map(t => `<button id="przB_${t.k}" class="prz-btn" data-prz="${t.k}" title="${escape(t.titulo + ": " + t.ayuda)}" aria-label="${escape(t.titulo)}" style="position:relative;background:none;border:1px solid var(--line);border-radius:10px;width:36px;height:36px;display:grid;place-items:center;cursor:pointer;color:inherit;margin-left:6px"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${t.svg}</svg></button>`).join(""));
+    document.querySelectorAll(".prz-btn").forEach(b => b.onclick = () => przVer(b.dataset.prz));
   }
   onSnapshot(collection(db, "presencia"), q => { PRZ.lista = q.docs.map(d => ({ uid: d.id, ...d.data() })); przPintar(); },
     e => { if (/permission/i.test(e && (e.code || e.message))) PRZ.sinPermiso = true; });
   const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
-  onSnapshot(query(collection(db, "bdlog"), where("fechaISO", ">=", hoy.toISOString()), orderBy("fechaISO", "desc"), limit(40)), q => {
+  onSnapshot(query(collection(db, "bdlog"), where("fechaISO", ">=", hoy.toISOString()), orderBy("fechaISO", "desc"), limit(300)), q => {
     PRZ.log = q.docs.map(d => d.data());
     q.docChanges().forEach(c => {
       const l = c.doc.data();
       if (c.type !== "added" || c.doc.metadata.hasPendingWrites || l.porUid === ME.uid || new Date(l.fechaISO).getTime() < PRZ.desde - 5000) return;
-      PRZ.nuevas++; przToast("🔔 " + (l.porNombre || "Alguien") + ": " + [przAcc(l.accion), l.nombre, l.estadoNuevo].filter(Boolean).join(" · ").slice(0, 140));
+      przToast("🔔 " + (l.porNombre || "Alguien") + ": " + [przAcc(l.accion), l.nombre, l.estadoNuevo].filter(Boolean).join(" · ").slice(0, 140));
     });
     przPintar();
   }, e => console.warn("bdlog en vivo:", e));
+  // Recepciones creadas o cambiadas hoy (pasarela, registros del equipo, declaraciones…): solo lo de hoy
+  let recPrimera = true;
+  onSnapshot(query(collection(db, "recepciones"), where("_upd", ">=", hoy.getTime())), q => {
+    PRZ.recHoy = q.docs.map(d => rcLimpio(d.id, d.data()));
+    if (!recPrimera) q.docChanges().forEach(c => {
+      if (c.type !== "added" || c.doc.metadata.hasPendingWrites) return;
+      const r = c.doc.data();
+      if (r.atencion === "PASARELA") przToast("💳 Pago por la pasarela: " + (r.clienteNombre || "") + " · " + (r.servicio || "") + " · Bs " + (r.importe || 0));
+    });
+    recPrimera = false;
+    PRZ.recHoy.forEach(r => { if (!r.eliminado) rcPoner(r.id, r); });
+    przPintar();
+  }, e => console.warn("recepciones en vivo:", e));
   przLatir();
   setInterval(() => { if (!document.hidden) przLatir(); }, 60000);
   setInterval(przPintar, 30000);

@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v133; puente versión 60). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v134; puente versión 60). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -160,3 +160,9 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Mes a declarar / facturar sugerido** como en la pasarela (`recSugerirPeriodo`, al elegir cliente o servicio): el mes siguiente a su última recepción de esa categoría (`recPeriodoKey`, sin eliminadas ni rechazadas). Facturación atrasada → mes en curso (v126). Avisa si queda por adelantado o si tiene varios meses pendientes. Cliente nuevo: queda el mes por defecto, con aviso. Caja «💡 Sugerencia del sistema… Revísalo antes de guardar» (`#r_persug`); si lo cambian a mano no se vuelve a pisar (`recPerManual`).
 - **Forma de pago «CUMPLEAÑOS»** (`REC_PAGO_CUMPLE`, se agrega a la lista si la configuración no la tiene): pone el total en 0 y guarda `cumple: true`, `cumpleAnio` (año del período), `cumpleManual: true`, así la pasarela no lo deja usar otra vez ese año. Pregunta si el NIT ya lo usó ese año o si el total no es 0.
 - El botón del comprobante dice **«🔍 Verificar»** (antes «Leer con IA»).
+
+### v134 · Cuatro botones de actividad (arriba a la derecha)
+- Reemplazan a la campanita única de v117 (`PRZ_TABS`): **Pasarela de pagos** (recepciones con `atencion: "PASARELA"` o `pasarela`, y `bdlog` con `porUid: "pasarela"`), **Portal del Cliente** (`bdlog` con `porUid: "portal"`: ingresos y documentos; los retiros no dejan `bdlog`, siguen en Pasarela → Premios), **Equipo** (conectados + lo que hicieron los demás) y **Mis cambios** (solo lo del usuario).
+- `przEventos(logs, recs)` arma los hechos desde `bdlog` y desde cada recepción: registro (`registradoPor*`), pago de la pasarela aprobado/rechazado (`pasarela.resueltoPor/At`), declaración (`dj_editadoPor/At`), balance (`ee_editadoPor/At`), período corregido (`periodoPor/At`) y eliminada (`eliminadoPor/At`). «Mío» = mismo `uid` o mismo nombre que `ME`.
+- En vivo solo lo de hoy: `bdlog` de hoy (300) y `recepciones` con `_upd` de hoy (`PRZ.recHoy`, también actualiza la copia local). «Últimos 7 / 30 días» lee `bdlog` del rango (600 / 1500) y las recepciones salen de la copia local (`recSync`, sin lecturas extra). Buscador y 👁 ficha rápida en cada fila.
+- Número rojo por botón = hechos de hoy desde la última vez que se abrió ese botón (`localStorage` `prz_visto_<tipo>`). Aviso emergente al entrar un pago por la pasarela.
