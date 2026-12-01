@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "132";
+const APP_VERSION = "133";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -2927,7 +2927,7 @@ function recPeriodoWidget(cat) {
   return `<div class="field"><label>${cat === "declaracion" ? "Mes a declarar" : "Mes a facturar"}</label>
     <div style="display:flex;gap:6px"><select id="r_permes" style="flex:1">${recMesOptions(defMes)}</select><select id="r_peranio" style="width:90px">${recAnioOptions(defAnio)}</select></div>
     <input type="hidden" id="r_pertipo" value="mes">
-    <div class="note" style="margin-top:3px">${ayuda}</div></div>`;
+    <div class="note" style="margin-top:3px">${ayuda}</div><div id="r_persug" style="margin-top:4px;font-size:12px"></div></div>`;
 }
 // Lee el período elegido → { texto, tipo, mes, anio }
 function recLeerPeriodo() {
@@ -3217,7 +3217,7 @@ function paintRecepcion() {
               <p class="note" style="margin:0 0 8px">Sube la foto, la captura (JPG/PNG) o el <b>PDF</b> del comprobante, o <b>pégala</b> (Ctrl+V). La IA lo lee sola y llena Total, forma de pago (QR o transferencia), fecha, Banco, N° de operación y Depositante. Lo que quede en <b style="color:var(--danger)">rojo</b> lo llenas tú. Si fue en efectivo, sáltate este paso.</p>
               <input id="r_compfile" type="file" accept="image/*,application/pdf">
               <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
-                <button type="button" class="btn sec" id="r_compread" style="border:1px solid var(--line)" disabled>🤖 Leer con IA</button>
+                <button type="button" class="btn sec" id="r_compread" style="border:1px solid var(--line)" disabled>🔍 Verificar</button>
                 <span class="msg" id="r_compmsg"></span>
               </div>
               <div id="r_compprev" style="margin-top:8px"></div>
@@ -3263,9 +3263,9 @@ function paintRecepcion() {
             <div class="fs">Pago</div>
             <div style="${g2}">
               <div class="field"><label>Total (Bs)</label><input id="r_total" type="number" step="0.01" placeholder="0.00"></div>
-              <div class="field"><label>Forma de pago</label><select id="r_pago">${L.pagos.filter(s => !/^\s*QR\s*$/i.test(s)).map(s => `<option>${escape(s)}</option>`).join("")}</select></div>
+              <div class="field"><label>Forma de pago</label><select id="r_pago">${L.pagos.filter(s => !/^\s*QR\s*$/i.test(s)).concat(L.pagos.some(s => /CUMPLEA/i.test(s)) ? [] : [REC_PAGO_CUMPLE]).map(s => `<option>${escape(s)}</option>`).join("")}</select></div>
               <div class="field"><label>Fecha de pago real</label><input id="r_fpago" type="date" value="${hoyIso}"></div>
-              <div class="field"><label>Atención</label><select id="r_at"><option value="">—</option>${L.atencion.map(s => `<option>${escape(s)}</option>`).join("")}</select></div>
+              <div class="field"><label>Atención</label><select id="r_at"><option value="">—</option>${L.atencion.map(s => `<option>${escape(s)}</option>`).join("")}</select><div class="note" id="r_atnota" style="margin-top:3px;font-size:11px"></div></div>
             </div>
             <div class="fs" style="margin-top:10px">Automático</div>
             <div style="${g2}">
@@ -3335,6 +3335,7 @@ function paintRecepcion() {
           if (REC_FASE) recFasePintar(true);
           recAutoTotal();
           recRefRevisar(false);
+          recPerManual = false; recSugerirPeriodo();
         }
       };
       // Servicio → detalle dependiente + período según categoría
@@ -3350,7 +3351,12 @@ function paintRecepcion() {
           const pa = el("r_peranio"); if (pa) pa.addEventListener("change", () => recFasePintar(true));
         } else { REC_FASE = null; const t = el("r_total"); if (t && t.dataset.auto === "1") { t.value = ""; t.dataset.auto = ""; } }
         if (pw) pw.querySelectorAll("select").forEach(x => x.addEventListener("change", recAutoTotal));
+        if (pw) pw.querySelectorAll("select").forEach(x => x.addEventListener("change", recPerAMano));
+        recSugerirPeriodo();
       };
+      recAtencionYo();
+      if (el("r_at")) el("r_at").addEventListener("change", () => { const n = el("r_atnota"); if (n) n.textContent = ""; });
+      if (el("r_pago")) el("r_pago").addEventListener("change", recPagoCumple);
       recPreciosCargar().catch(() => {});
       if (el("r_det")) el("r_det").addEventListener("change", recAutoTotal);
       if (el("r_det")) el("r_det").addEventListener("change", () => recRefRevisar(false));
@@ -3557,6 +3563,59 @@ function recPreguntarActivar(cli) {
   });
 }
 // Pinta el estado del cliente seleccionado en el formulario, con botón para reactivar
+// ---- v133: Atención con el usuario del panel, mes sugerido según la última recepción y pago CUMPLEAÑOS ----
+const REC_PAGO_CUMPLE = "CUMPLEAÑOS";
+let recPerManual = false;
+// Atención: se elige sola la opción del usuario que está en el panel (se puede cambiar)
+function recAtencionYo() {
+  const sel = el("r_at"), nota = el("r_atnota"); if (!sel || sel.value) return;
+  const yo = recNormTxt(String((ME && (ME.name || ME.email)) || "").split(/[\s@]/)[0]).replace(/[^A-Z]/g, "");
+  if (!yo) return;
+  const op = [...sel.options].find(o => { const v = recNormTxt(o.value).replace(/[^A-Z]/g, ""); return v && (v === yo || v.startsWith(yo) || yo.startsWith(v)); });
+  if (op) { sel.value = op.value; if (nota) nota.textContent = "Se puso tu usuario. Cámbialo si atendió otra persona."; }
+}
+// Mes a declarar / facturar sugerido como en la pasarela: el siguiente a su última recepción de ese servicio
+function recPerAMano() { recPerManual = true; const b = el("r_persug"); if (b && b.dataset.sug) b.innerHTML = `<span style="color:var(--muted)">✎ Cambiaste el mes a mano (el sistema sugería ${escape(b.dataset.sug)}).</span>`; }
+async function recSugerirPeriodo() {
+  const box = el("r_persug"), ms = el("r_permes"), an = el("r_peranio"), tp = el("r_pertipo");
+  if (!box || !ms || !an || !tp || tp.value !== "mes") return;
+  box.innerHTML = ""; box.dataset.sug = "";
+  const cat = recCategoria(el("r_serv") ? el("r_serv").value : "", "");
+  if ((cat !== "declaracion" && cat !== "facturacion") || !recCli) return;
+  const cli = recCli, nit = fiNit(bdV(recCli, "nit")), nomCat = cat === "declaracion" ? "declaración" : "facturación";
+  const caja = (html, color) => `<div style="border:1px dashed ${color};border-radius:8px;padding:6px 9px;background:var(--panel2)">${html}</div>`;
+  if (!nit) { box.innerHTML = caja("💡 El cliente no tiene NIT en la BD: no se puede buscar su última " + nomCat + ". Revisa el mes antes de guardar.", "var(--line)"); return; }
+  box.innerHTML = `<span style="color:var(--muted)">Buscando su última ${nomCat}…</span>`;
+  let todos = [];
+  try { todos = await recSync(); } catch (e) { box.innerHTML = ""; return; }
+  if (recCli !== cli || recCategoria(el("r_serv").value, "") !== cat || !el("r_permes")) return;
+  const ks = (todos || []).filter(r => fiNit(r.nit) === nit && recCatDe(r) === cat && !r.eliminado && !(r.pasarela && r.pasarela.estado === "rechazado"))
+    .map(recPeriodoKey).filter(k => /^\d{4}-\d{2}$/.test(k)).sort();
+  if (!ks.length) { box.innerHTML = caja("💡 <b>Cliente nuevo</b>: no tiene " + nomCat + " registrada. Se dejó el mes por defecto; revísalo antes de guardar.", "var(--line)"); return; }
+  const hoy = new Date(), hoyIdx = hoy.getFullYear() * 12 + hoy.getMonth();
+  const ult = ks[ks.length - 1], ultIdx = Number(ult.slice(0, 4)) * 12 + Number(ult.slice(5)) - 1;
+  const txt = i => REC_MESES_CAP[i % 12] + " " + Math.floor(i / 12);
+  let sug = ultIdx + 1, extra = "";
+  if (cat === "facturacion" && sug < hoyIdx) { sug = hoyIdx; extra = " Estaba atrasado: como en la pasarela, se cobra solo el mes en curso."; }
+  const toca = cat === "declaracion" ? hoyIdx - 1 : hoyIdx;
+  if (sug > toca) extra = " ⚠ Ya está al día: este mes sería <b>por adelantado</b>.";
+  else if (sug < toca) extra = " ⚠ Tiene <b>" + (toca - sug + 1) + " meses</b> pendientes (de " + txt(sug) + " a " + txt(toca) + "). Si paga varios, registra una recepción por mes.";
+  if (!recPerManual) {
+    ms.value = String(sug % 12);
+    if (![...an.options].some(o => o.value === String(Math.floor(sug / 12)))) an.add(new Option(String(Math.floor(sug / 12)), String(Math.floor(sug / 12))));
+    an.value = String(Math.floor(sug / 12));
+    recAutoTotal();
+  }
+  box.dataset.sug = txt(sug);
+  box.innerHTML = caja("💡 <b>Sugerencia del sistema:</b> " + txt(sug) + ", según la última " + nomCat + " registrada (" + txt(ultIdx) + ")." + extra + " Revísalo antes de guardar.", "var(--accent)") +
+    (recPerManual ? `<div style="color:var(--muted);margin-top:3px">✎ Dejé el mes que elegiste a mano.</div>` : "");
+}
+// Forma de pago CUMPLEAÑOS (mes de cumpleaños sin cobro, como en la pasarela): total 0
+function recPagoCumple() {
+  const sel = el("r_pago"), t = el("r_total"); if (!sel || !t) return;
+  if (sel.value === REC_PAGO_CUMPLE) { t.value = 0; t.dataset.auto = ""; t.dataset.cumple = "1"; }
+  else if (t.dataset.cumple === "1") { t.dataset.cumple = ""; t.value = ""; t.dataset.auto = ""; recAutoTotal(); }
+}
 function recPintarEstado() {
   const box = el("r_estado_box"); if (!box) return;
   if (!recCli) { box.innerHTML = ""; return; }
@@ -3615,6 +3674,14 @@ async function registrarRecepcion1() {
     if (resp === "cancelar") return;
     activarAlRegistrar = resp === "activar";
   }
+  // Mes de cumpleaños sin cobro: una vez al año por NIT (igual que en la pasarela)
+  const esCumple = el("r_pago").value === REC_PAGO_CUMPLE;
+  const cumpleAnio = esCumple ? (Number(recLeerPeriodo().anio) || new Date().getFullYear()) : 0;
+  if (esCumple) {
+    if (total > 0 && !confirm("La forma de pago es CUMPLEAÑOS (sin cobro) pero el total es Bs " + total + ".\n\n¿Registrarlo así?")) return;
+    const ya = (await recSync().catch(() => [])).find(x => !x.eliminado && Number(x.cumpleAnio) === cumpleAnio && nitN && fiNit(x.nit) === nitN);
+    if (ya && !confirm(`Este cliente ya usó el mes de cumpleaños sin cobro en ${cumpleAnio} (recepción N° ${ya.nroRecepcion || ""}, ${ya.mesRecepcion || ""}).\n\n¿Registrarlo igual?`)) return;
+  }
   const btn = el("r_save"); btn.disabled = true; btn.textContent = "Registrando…";
   try {
     const nroRec = await recNextNum("nextRecep", 7048);
@@ -3648,6 +3715,7 @@ async function registrarRecepcion1() {
       rec.referidoCodigo = REC_REF.codigo; rec.referidoPor = REC_REF.nombreRef || ""; rec.referidoPrecioNormal = REC_REF.normal;
       rec.comentarios = (rec.comentarios ? rec.comentarios + " · " : "") + (REC_REF.pct || 50) + " % de descuento con el código " + REC_REF.codigo + " (" + (REC_REF.nombreRef || "") + ")";
     }
+    if (esCumple) { rec.cumple = true; rec.cumpleAnio = cumpleAnio; rec.cumpleManual = true; rec.estadoDeuda = "sin_deuda"; }
     rec._upd = Date.now();
     const ref = doc(collection(db, "recepciones")); await setDoc(ref, rec); rec.id = ref.id; rcPoner(ref.id, rec); LT_DATA = null;
     eeffContar(rec, 1);
@@ -3875,7 +3943,7 @@ async function ocrComprobanteGemini(dataUrl) {
       } catch (e) { lastErr = String(e.message || e); await sleep(800); }
     }
   }
-  return { error: "La IA está con mucha demanda en este momento. Vuelve a tocar “Leer con IA” en unos segundos (o escribe los datos a mano). Detalle: " + lastErr };
+  return { error: "La IA está con mucha demanda en este momento. Vuelve a tocar “Verificar” en unos segundos (o escribe los datos a mano). Detalle: " + lastErr };
 }
 
 let egComprobante = null, egCompData = null;

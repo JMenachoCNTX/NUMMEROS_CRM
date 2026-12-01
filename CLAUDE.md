@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v132; puente versión 60). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v133; puente versión 60). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -154,3 +154,9 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **v130:** `asisSend` agrega la fecha y hora de Bolivia (`America/La_Paz`) y el saludo que corresponde (Buen día 5–12 h, Buenas tardes 12–19 h, Buenas noches el resto).
 - **v131:** `panelAI` permite respuestas de hasta 4.096 tokens (antes 900): el prompt pide respuestas completas con ejemplos y se cortaban.
 - **v132 · Cumpleaños con PDF (puente 60):** en la pasarela, la caja «🎂 ¿Cumples años…?» acepta foto **o PDF** (máx. 2,5 MB) del C.I. o licencia; el PDF se manda tal cual a `pas_cumple` y la IA (`pasIALeer_`) lo lee igual que una foto. Se guarda en Drive como .pdf.
+
+### v133 · Recepción → Registrar (manual)
+- **Atención** se elige sola con el usuario del panel (`recAtencionYo`: primer nombre de `ME.name` contra la lista `atencion`, ej. Sol → SOLEDAD); se puede cambiar.
+- **Mes a declarar / facturar sugerido** como en la pasarela (`recSugerirPeriodo`, al elegir cliente o servicio): el mes siguiente a su última recepción de esa categoría (`recPeriodoKey`, sin eliminadas ni rechazadas). Facturación atrasada → mes en curso (v126). Avisa si queda por adelantado o si tiene varios meses pendientes. Cliente nuevo: queda el mes por defecto, con aviso. Caja «💡 Sugerencia del sistema… Revísalo antes de guardar» (`#r_persug`); si lo cambian a mano no se vuelve a pisar (`recPerManual`).
+- **Forma de pago «CUMPLEAÑOS»** (`REC_PAGO_CUMPLE`, se agrega a la lista si la configuración no la tiene): pone el total en 0 y guarda `cumple: true`, `cumpleAnio` (año del período), `cumpleManual: true`, así la pasarela no lo deja usar otra vez ese año. Pregunta si el NIT ya lo usó ese año o si el total no es 0.
+- El botón del comprobante dice **«🔍 Verificar»** (antes «Leer con IA»).
