@@ -1516,6 +1516,7 @@ function adminHandle(d) {
     }
     if (d.action === "admin_ctrl_sesion") return ctrlSesion_(d.idToken, d.reponer === true);   // CONTROL: entrar con el usuario del panel
     if (d.action === "admin_ctrl_hoja") return ctrlHoja_(d.idToken, d.hoja);                   // CONTROL: leer BDYango / pagos de Google Sheets
+    if (/^admin_docp_/.test(d.action)) return docpHandle_(admVerificar_(d.idToken, true), d);   // Documentos personales (v62)
     if (d.action === "admin_referidos") { admVerificar_(d.idToken, true); return admReferidos_(); }
     if (d.action === "admin_ref_asignar") return admRefAsignar_(admVerificar_(d.idToken, true), d);
     if (d.action === "admin_ref_validar") { admVerificar_(d.idToken, true); return admRefValidar_(d); }
@@ -1600,7 +1601,7 @@ function admVerificar_(idToken, cualquierRol) {
   var perfil = fsGet_("users/" + u.localId) || {};
   if (perfil.active !== true) throw new Error("Tu usuario no está activo.");
   if (cualquierRol ? ["admin", "supervisor", "editor", "cajero", "lector"].indexOf(perfil.role) < 0 : perfil.role !== "admin") throw new Error(cualquierRol ? "Tu rol no puede ver esto." : "Solo un Admin puede cambiar contraseñas.");
-  return { uid: u.localId, nombre: perfil.name || perfil.email || "" };
+  return { uid: u.localId, nombre: perfil.name || perfil.email || "", role: perfil.role || "" };
 }
 function admSetPassword_(yo, uid, password) {
   password = String(password || "");
@@ -1781,6 +1782,7 @@ function portalDatos_(nit) {
     suscripcion: { activa: susc, mes: PAS_MESES[hoy.mes - 1] + " " + hoy.anio, estadoBD: cli.estado },
     config: { precios: c.precios, lanzamiento: c.lanzamiento || "", eeffGestion: c.eeffGestion || PAS_DEF.eeffGestion, diaDesde: c.diaDesde || 25 },
     documentos: portalListarDocs_(nit, cli.nombre, false),
+    docPersonales: docpListar_(nit, false),
     yango: ygIds_(nit).length > 0,
     hoy: hoy.iso
   };
@@ -1929,7 +1931,8 @@ function portalSubir_(nit, d) {
 function portalArchivo_(nit, id) {
   try {
     var f = DriveApp.getFileById(String(id || "")), cs = portalCarpetas_(nit, "", false), ok = false;
-    if (cs) { var ps = f.getParents(); while (ps.hasNext()) { var p = ps.next().getId(); if ((cs.subidos && p === cs.subidos.getId()) || (cs.contax && p === cs.contax.getId())) ok = true; } }
+    var dp = docpSub_(nit, "", false);
+    if (cs || dp) { var ps = f.getParents(); while (ps.hasNext()) { var p = ps.next().getId(); if ((cs && cs.subidos && p === cs.subidos.getId()) || (cs && cs.contax && p === cs.contax.getId()) || (dp && p === dp.getId())) ok = true; } }
     if (!ok) return { ok: false, error: "No tienes acceso a ese archivo." };
     if (f.getSize() > 15000000) return { ok: false, error: "El archivo es muy grande para descargarlo aquí. Pídelo por WhatsApp." };
     var b = f.getBlob();
@@ -2201,3 +2204,100 @@ function probarAccesosControl() {
     Logger.log(p + ": acceso correcto (" + ((r.users || []).length) + " cuenta con ese correo)");
   });
 }
+
+// =====================================================================
+//  DOCUMENTOS PERSONALES (puente 62 · Panel v138)
+//  C.I. (anverso y reverso, o un PDF), foto de la persona con su C.I., certificado NIT, matrícula de comercio y ROE.
+//  Se guardan en Drive: "NUMMEROS · Portal de clientes" / "<clave> · <nombre>" / "Documentos personales".
+//  clave = NIT (clientes y riders con NIT) o "CI-<número>" (riders sin NIT). Al abrir con NIT y C.I., lo que estaba
+//  guardado con el C.I. pasa solo a la carpeta del NIT. El cliente los ve y descarga en su Portal (pestaña Documentos).
+//  Suben y ven: admin, supervisor, editor y cajero. Borrar (a la papelera de Drive): solo admin.
+// =====================================================================
+var DOCP_SUB = "Documentos personales";
+var DOCP_TIPOS = { ci_anverso: "C.I. anverso", ci_reverso: "C.I. reverso", ci_pdf: "C.I. (PDF de las dos caras)", ci_selfie: "Foto con su C.I.", nit: "Certificado NIT", matricula: "Matrícula de Comercio", roe: "ROE", otro: "Otro documento" };
+function docpClave_(v) {
+  var t = String(v || "").trim().toUpperCase();
+  if (/^CI-/.test(t)) { var c = t.slice(3).replace(/[^0-9A-Z]/g, ""); return c.length >= 5 ? "CI-" + c : ""; }
+  var n = t.replace(/\D/g, ""); return n.length >= 5 ? n : "";
+}
+function docpRaiz_(crear) { var it = DriveApp.getFoldersByName(PORTAL_CARPETA); return it.hasNext() ? it.next() : (crear ? DriveApp.createFolder(PORTAL_CARPETA) : null); }
+// Carpeta del cliente con nombre exacto "<clave>" o "<clave> · …" (no confunde un NIT con otro que empiece igual)
+function docpCliente_(clave, nombre, crear) {
+  var r = docpRaiz_(crear); if (!r) return null;
+  var it = r.searchFolders("title contains '" + clave + "'");
+  while (it.hasNext()) { var x = it.next(), n = x.getName(); if (n === clave || n.indexOf(clave + " ") === 0) return x; }
+  return crear ? r.createFolder(clave + " · " + String(nombre || "").slice(0, 60)) : null;
+}
+function docpSub_(clave, nombre, crear) {
+  clave = docpClave_(clave); if (!clave) return null;
+  var f = docpCliente_(clave, nombre, crear); if (!f) return null;
+  var i = f.getFoldersByName(DOCP_SUB); return i.hasNext() ? i.next() : (crear ? f.createFolder(DOCP_SUB) : null);
+}
+function docpInfo_(f) { var o = {}; try { o = JSON.parse(f.getDescription() || "{}"); } catch (e) {} return o; }
+function docpListar_(clave, crear) {
+  var out = [];
+  try {
+    var sub = docpSub_(clave, "", crear); if (!sub) return out;
+    var it = sub.getFiles();
+    while (it.hasNext() && out.length < 100) {
+      var f = it.next(); if (f.isTrashed()) continue;
+      var o = docpInfo_(f), tipo = DOCP_TIPOS[o.tipo] ? o.tipo : "otro";
+      out.push({ id: f.getId(), nombre: f.getName(), tipo: tipo, tipoTxt: DOCP_TIPOS[tipo], fecha: o.fechaISO || f.getDateCreated().toISOString(), por: o.por || "", kb: Math.round(f.getSize() / 1024), mime: f.getMimeType() });
+    }
+  } catch (e) { console.warn("docp listar: " + e); }
+  out.sort(function (a, b) { return b.fecha.localeCompare(a.fecha); });
+  return out;
+}
+// Pasa lo guardado con el C.I. a la carpeta del NIT (cuando el rider ya tiene NIT o se vuelve cliente)
+function docpUnirCi_(ci, nit, nombre) {
+  var cCi = docpClave_("CI-" + String(ci || "")), cNit = docpClave_(nit), n = 0;
+  if (!cCi || !cNit || /^CI-/.test(cNit)) return 0;
+  var origen = docpSub_(cCi, "", false); if (!origen) return 0;
+  var destino = null, it = origen.getFiles();
+  while (it.hasNext()) { var f = it.next(); if (f.isTrashed()) continue; destino = destino || docpSub_(cNit, nombre, true); f.moveTo(destino); n++; }
+  try { var cf = docpCliente_(cCi, "", false); if (cf && !cf.getFiles().hasNext()) { var vacia = true, s = cf.getFolders(); while (s.hasNext()) { if (s.next().getFiles().hasNext()) vacia = false; } if (vacia) cf.setTrashed(true); } } catch (e) {}
+  return n;
+}
+function docpHandle_(yo, d) {
+  if (["admin", "supervisor", "editor", "cajero"].indexOf(yo.role) < 0) return { ok: false, error: "Tu rol no puede ver los documentos personales." };
+  var clave = docpClave_(d.clave);
+  if (!clave) return { ok: false, error: "Falta el NIT o el C.I. de la persona." };
+  var nombre = String(d.nombre || "").slice(0, 60);
+  if (d.action === "admin_docp_listar") {
+    var movidos = d.ci ? docpUnirCi_(d.ci, clave, nombre) : 0;
+    return { ok: true, documentos: docpListar_(clave, false), movidos: movidos, tipos: DOCP_TIPOS };
+  }
+  if (d.action === "admin_docp_subir") {
+    var data = String(d.dataUrl || ""), m = data.match(/^data:([^;]+);base64,/);
+    if (!m) return { ok: false, error: "Elige un archivo." };
+    if (data.length > 14000000) return { ok: false, error: "El archivo es muy pesado (máximo 10 MB)." };
+    if (!/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(m[1])) return { ok: false, error: "Sube una foto (JPG o PNG) o un PDF." };
+    var tipo = DOCP_TIPOS[d.tipo] ? d.tipo : "otro";
+    var sub = docpSub_(clave, nombre, true);
+    var reemplazados = 0;
+    if (tipo !== "otro") { var it = sub.getFiles(); while (it.hasNext()) { var v = it.next(); if (!v.isTrashed() && docpInfo_(v).tipo === tipo) { v.setTrashed(true); reemplazados++; } } }
+    var ext = /pdf/.test(m[1]) ? ".pdf" : /png/.test(m[1]) ? ".png" : ".jpg";
+    var nom = (DOCP_TIPOS[tipo] + (tipo === "otro" && d.detalle ? " - " + String(d.detalle).slice(0, 40) : "") + " - " + (nombre || clave)).replace(/[\\\/:*?"<>|]/g, "_") + ext;
+    var f = sub.createFile(Utilities.newBlob(Utilities.base64Decode(data.replace(/^data:[^;]+;base64,/, "")), m[1], nom));
+    f.setDescription(JSON.stringify({ tipo: tipo, por: yo.nombre, porUid: yo.uid, fechaISO: new Date().toISOString() }));
+    try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "documento_personal", nombre: nombre || clave, detalle: (reemplazados ? "Reemplazó " : "Subió ") + DOCP_TIPOS[tipo], porUid: yo.uid, porNombre: yo.nombre }); } catch (e) {}
+    return { ok: true, documentos: docpListar_(clave, false) };
+  }
+  if (d.action === "admin_docp_archivo" || d.action === "admin_docp_borrar") {
+    var sub2 = docpSub_(clave, "", false), f2 = null;
+    try { f2 = DriveApp.getFileById(String(d.id || "")); } catch (e) {}
+    var dentro = false;
+    if (sub2 && f2) { var ps = f2.getParents(); while (ps.hasNext()) if (ps.next().getId() === sub2.getId()) dentro = true; }
+    if (!dentro) return { ok: false, error: "No encontramos ese documento." };
+    if (d.action === "admin_docp_borrar") {
+      if (yo.role !== "admin") return { ok: false, error: "Solo un Admin puede borrar documentos." };
+      f2.setTrashed(true);
+      try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "documento_personal_borrado", nombre: nombre || clave, detalle: "Borró " + f2.getName() + " (queda 30 días en la papelera de Drive)", porUid: yo.uid, porNombre: yo.nombre }); } catch (e) {}
+      return { ok: true, documentos: docpListar_(clave, false) };
+    }
+    var b = f2.getBlob();
+    return { ok: true, nombre: f2.getName(), dataUrl: "data:" + b.getContentType() + ";base64," + Utilities.base64Encode(b.getBytes()) };
+  }
+  return { ok: false, error: "accion_desconocida" };
+}
+
