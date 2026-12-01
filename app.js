@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "138";
+const APP_VERSION = "139";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -9153,12 +9153,40 @@ function docpAbrir(p) {
   const bg = document.createElement("div");
   bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:130;display:flex;align-items:center;justify-content:center;padding:16px";
   bg.innerHTML = `<div class="formcard" style="max-width:820px;width:100%;max-height:94vh;overflow:auto;margin:0">
-    <div style="display:flex;gap:8px;align-items:center"><h3 style="margin:0 auto 0 0">📎 Documentos personales</h3><button class="mini" id="dp_x">✕ Cerrar</button></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="margin:0 auto 0 0">📎 Documentos personales</h3><button class="mini" id="dp_qr" style="background:#235347;color:#fff;border-color:#235347">📱 Usar el celular (QR)</button><button class="mini" id="dp_x">✕ Cerrar</button></div>
+    <div id="dp_qrbox" style="display:none;border:1px dashed #8EB69B;border-radius:10px;padding:12px;margin:8px 0"></div>
     <p class="note" style="margin:4px 0 10px"><b>${escape(nombre || "—")}</b> · ${nit.length >= 5 ? "NIT " + escape(nit) : "C.I. " + escape(ci) + " (todavía sin NIT)"}. Se guardan en el Drive de CONTAX${nit.length >= 5 ? " y el cliente los ve y descarga en su Portal (pestaña Documentos)" : "; cuando tenga NIT pasan solos a su carpeta"}. Fotos JPG/PNG o PDF, máximo 10 MB.</p>
     <div id="dp_box"><p class="note"><span class="cx-spin"></span> Cargando documentos…</p></div><div class="msg" id="dp_msg"></div></div>`;
   document.body.appendChild(bg);
   let docs = null, ocupado = false;
-  const close = () => { if (ocupado && !confirm("Todavía se está subiendo un archivo. ¿Cerrar de todas formas?")) return; bg.remove(); };
+  let sondeo = null;
+  const close = () => { if (ocupado && !confirm("Todavía se está subiendo un archivo. ¿Cerrar de todas formas?")) return; clearInterval(sondeo); bg.remove(); };
+  // QR para subir con la cámara de cualquier celular: el puente da un código que vale 2 horas solo para esta persona
+  bg.querySelector("#dp_qr").onclick = async () => {
+    const qb = bg.querySelector("#dp_qrbox"), b = bg.querySelector("#dp_qr");
+    b.disabled = true; qb.style.display = ""; qb.innerHTML = '<p class="note"><span class="cx-spin"></span> Preparando el QR…</p>';
+    try {
+      const r = await docpApi({ action: "admin_docp_qr", clave, nombre });
+      const url = location.origin + "/docs-celular.html?t=" + r.token;
+      const hasta = new Date(Date.now() + (r.venceSeg || 7200) * 1000).toLocaleTimeString("es-BO", { hour: "2-digit", minute: "2-digit" });
+      qb.innerHTML = `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div id="dp_qrimg" style="background:#fff;padding:8px;border-radius:8px;line-height:0"></div>
+        <div style="flex:1;min-width:220px"><b>Escanea este QR con la cámara del celular</b><p class="note" style="margin:4px 0 8px">Se abre una página para sacar las fotos del C.I., la foto con el C.I., la matrícula, el ROE, etc. <b>No pide contraseña</b> y solo sirve para ${escape(nombre || "esta persona")}. Lo que suban aparece aquí solo. Vale hasta las <b>${escape(hasta)}</b>.</p>
+        <button class="mini" id="dp_qrcopy">Copiar enlace</button> <button class="mini" id="dp_qrwa">Copiar mensaje para WhatsApp</button> <button class="mini" id="dp_qrno">Ocultar QR</button></div></div>`;
+      try { const QR = await escCargarQR(); new QR(qb.querySelector("#dp_qrimg"), { text: url, width: 190, height: 190, correctLevel: QR.CorrectLevel.M }); }
+      catch (e) { qb.querySelector("#dp_qrimg").innerHTML = '<p class="note" style="line-height:1.4">No se pudo dibujar el QR. Usa «Copiar enlace».</p>'; }
+      const cp = (t, bt) => { try { navigator.clipboard.writeText(t); bt.textContent = "✓ Copiado"; } catch (e) { prompt("Copia este enlace:", t); } };
+      qb.querySelector("#dp_qrcopy").onclick = e => cp(url, e.target);
+      qb.querySelector("#dp_qrwa").onclick = e => cp(`Hola${nombre ? " " + nombre.split(" ")[0] : ""}, para completar tus documentos en CONTAX abre este enlace en tu celular y saca las fotos que pide (vale 2 horas):\n${url}`, e.target);
+      qb.querySelector("#dp_qrno").onclick = () => { qb.style.display = "none"; clearInterval(sondeo); b.disabled = false; };
+      // Mientras el QR está a la vista, revisa cada 6 s si llegó algo nuevo
+      clearInterval(sondeo);
+      sondeo = setInterval(async () => {
+        if (!document.body.contains(bg)) { clearInterval(sondeo); return; }
+        if (ocupado) return;
+        try { const l = await docpApi({ action: "admin_docp_listar", clave, nombre }); const antes = (docs || []).map(d => d.id).join(), ahora = (l.documentos || []).map(d => d.id).join(); if (antes !== ahora) { const nuevos = (l.documentos || []).filter(d => !(docs || []).some(x => x.id === d.id)); docs = l.documentos || []; pintar(); if (nuevos.length) msg("📱 Llegó del celular: " + nuevos.map(d => d.tipoTxt).join(", ")); } } catch (e) {}
+      }, 6000);
+    } catch (e) { qb.innerHTML = `<p class="msg err">${escape(e.message || String(e))}</p>`; b.disabled = false; }
+  };
   bg.onclick = ev => { if (ev.target === bg) close(); };
   bg.querySelector("#dp_x").onclick = close;
   const msg = (t, err) => { const m = bg.querySelector("#dp_msg"); m.className = "msg " + (err ? "err" : "ok"); m.textContent = t; };

@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v138; puente versión 62). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v139; puente versión 63). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -181,4 +181,8 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - Se guardan en **Google Drive** (no en Firebase, por el límite de 1 GB): «NUMMEROS · Portal de clientes» / «<clave> · <nombre>» / «Documentos personales». clave = NIT, o `CI-<número>` si el rider aún no tiene NIT; al abrir con NIT y C.I. (o al «Pasar a cliente») lo del C.I. pasa solo a la carpeta del NIT (`docpUnirCi_`). El tipo, quién y cuándo van en la descripción del archivo (JSON).
 - Puente: `docpHandle_` (acciones `admin_docp_listar`, `admin_docp_subir`, `admin_docp_archivo`, `admin_docp_borrar`; roles admin, supervisor, editor y cajero; `admVerificar_` ahora devuelve `role`). Cada subida/borrado queda en `bdlog` (`documento_personal`, sin datos del documento).
 - Portal del Cliente: `portal_datos` trae `docPersonales` y la pestaña Documentos muestra «Mis documentos personales» (Ver/descargar con `portal_archivo`, que ahora también acepta esa carpeta).
+
+### v139 · Documentos personales con el celular por QR (puente 63, publicado el 01/12/2026; copia de la 62 en `respaldo-puente-62-2026-12-01.gs`)
+- En la ventana «📎 Documentos personales», «📱 Usar el celular (QR)» pide al puente `admin_docp_qr`: un código al azar (64 letras) guardado 2 horas en la caché del script (`dpc_<código>`: clave, nombre, quién lo abrió). El QR abre `docs-celular.html?t=<código>` (sin iniciar sesión, sin Firebase): muestra la persona y un botón «📷 Tomar foto» / «🖼 Galería o PDF» por documento, achica la foto a 1800 px y la manda al puente (`docpcel_info`, `docpcel_subir` → `docpCelHandle_` → `docpGuardar_`, máximo 40 archivos por código). No se cambiaron las reglas de Firestore.
+- Mientras el QR está a la vista, el Panel revisa cada 6 s (`admin_docp_listar`) y muestra «📱 Llegó del celular: …». Botones «Copiar enlace» y «Copiar mensaje para WhatsApp» (para que el mismo cliente saque sus fotos). En Drive queda «<nombre de quien abrió el QR> (celular)» como autor y en `bdlog` `documento_personal_qr`.
 
