@@ -1,0 +1,2471 @@
+/**********************************************************************
+ * NUMMEROS by CONTAX — PUENTE DE RECIBOS (Orden de Recepción)  ·  v3 (correo con diseño y logos)
+ * --------------------------------------------------------------------
+ * Genera la "Orden de Recepción" en PDF (igual al formato de CONTAX)
+ * y la envía al correo del cliente desde la cuenta de Gmail de CONTAX.
+ *
+ * PUBLICARLO (con la cuenta de Gmail de CONTAX, ej. info@contaxbolivia.com):
+ *   1. https://script.google.com  ->  Nuevo proyecto
+ *   2. Pega TODO este archivo.  Nómbralo "PUENTE RECIBOS CONTAX".
+ *   3. Implementar -> Nueva implementación -> Aplicación web
+ *        Ejecutar como: Yo    ·    Acceso: Cualquier usuario
+ *   4. Autoriza (Gmail + crear PDF). Copia la URL que termina en /exec.
+ *   5. Panel -> Configuración -> "Recibos por correo": pega la URL.
+ *
+ *   Al cambiar el código, crea una NUEVA implementación (o nueva versión)
+ *   para que tome los cambios.
+ *
+ *   v4: este proyecto también contiene PASARELA.gs (pasarela de pagos) y
+ *   el archivo de manifiesto appsscript.json con los permisos necesarios.
+ **********************************************************************/
+
+var EMPRESA = {
+  nombre:    "CONTAX",
+  direccion: "Santa Cruz - Bolivia",
+  contacto:  "690-21969",
+  correo:    "info@contaxbolivia.com",
+  navy:      "#16233f"
+};
+var DISCLAIMER = "\"CONTAX no asume responsabilidad alguna por declaraciones presentadas fuera de plazo o multas derivadas de la falta de entrega oportuna de documentación por parte del cliente. Tampoco nos responsabilizamos por facturas que no sean válidas para la actividad registrada, o por cualquier otro motivo que pueda afectar el proceso. Es responsabilidad del cliente garantizar la entrega correcta y a tiempo de toda la documentación necesaria.\"";
+
+function doGet(e) {
+  // Diagnóstico: ?cuota=1 muestra cuántos correos quedan hoy (no muestra datos de clientes)
+  if (e && e.parameter && e.parameter.cuota === "1") {
+    var q; try { q = MailApp.getRemainingDailyQuota(); } catch (err) { q = "no disponible: " + err.message; }
+    return ContentService.createTextOutput(JSON.stringify({ correosRestantesHoy: q })).setMimeType(ContentService.MimeType.JSON);
+  }
+  return ContentService.createTextOutput("PUENTE DE RECIBOS CONTAX activo. Usa POST para enviar una Orden de Recepción.")
+    .setMimeType(ContentService.MimeType.TEXT);
+}
+
+function doPost(e) {
+  var out = { ok: false };
+  try {
+    var d = JSON.parse(e.postData.contents);
+    if (d.action === "recibo") { enviarRecibo(d); out.ok = true; }
+    else if (/^(pas_|portal_|sis_)/.test(String(d.action || ""))) out = pasarelaHandle(d);   // Pasarela de pagos y Portal del Cliente (PASARELA.gs)
+    else if (String(d.action || "").indexOf("admin_") === 0) out = adminHandle(d);    // Usuarios del panel (solo Admin)
+    else out.error = "accion_desconocida";
+  } catch (err) { out.error = String(err); }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// Logos para el correo (PNG publicados en el panel; Gmail no muestra SVG)
+var LOGOS = {
+  contax:   "https://nummerospanel.contaxbolivia.com/marca/correo/contax-logo.png",
+  nummeros: "https://nummerospanel.contaxbolivia.com/marca/correo/nummeros-firma.png"
+};
+// Los logos van DENTRO del correo (imágenes incrustadas) y del PDF (data URI): así se ven siempre,
+// aunque el correo bloquee imágenes externas. Se leen del repositorio y se guardan 6 horas.
+var LOGOS_RAW = "https://raw.githubusercontent.com/JMenachoCNTX/NUMMEROS_CRM/main/marca/correo/";
+function logoB64_(archivo) {
+  var c = CacheService.getScriptCache(), k = "logo_" + archivo, v = c.get(k);
+  if (v) return v;
+  try {
+    var r = UrlFetchApp.fetch(LOGOS_RAW + archivo, { muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) return "";
+    v = Utilities.base64Encode(r.getBlob().getBytes());
+    if (v.length < 95000) c.put(k, v, 21600);
+    return v;
+  } catch (e) { return ""; }
+}
+function logoBlob_(archivo, nombre) { var b = logoB64_(archivo); return b ? Utilities.newBlob(Utilities.base64Decode(b), "image/png", nombre) : null; }
+
+function enviarRecibo(d) {
+  var para = (d.to || "").trim();
+  if (!para) throw new Error("sin_correo");
+  var empresaNombre = d.empresa || EMPRESA.nombre;
+  var html = buildOrdenHTML(d, empresaNombre);
+  var blob = Utilities.newBlob(html, "text/html", "orden.html")
+                      .getAs("application/pdf")
+                      .setName("Orden-Recepcion-" + (d.nroRecepcion || "CONTAX") + ".pdf");
+  var asunto = "Orden de Recepción N° " + (d.nroRecepcion || "") + " — " + empresaNombre;
+  // Texto simple (respaldo para correos que no muestran diseño)
+  var cuerpo =
+      "Estimado/a " + (d.nombre || "cliente") + ",\n\n" +
+      "Adjuntamos su Orden de Recepción.\n" +
+      "Servicio: " + (d.tipoServicio || "") + (d.detalleServicio ? " — " + d.detalleServicio : "") + "\n" +
+      "Mes: " + (d.mes || "") + "   ·   Importe: " + money(d.importe) + "   ·   Forma de pago: " + (d.formaPago || "") + "\n\n" +
+      "Gracias por confiar en " + empresaNombre + ".\n\n— " + empresaNombre;
+  var inl = {}, bC = logoBlob_("contax-logo.png", "contax.png"), bN = logoBlob_("nummeros-firma.png", "nummeros.png");
+  if (bC) inl.logoContax = bC; if (bN) inl.logoNummeros = bN;
+  var html = buildCorreoHTML(d, empresaNombre).replace(LOGOS.contax, bC ? "cid:logoContax" : LOGOS.contax).replace(LOGOS.nummeros, bN ? "cid:logoNummeros" : LOGOS.nummeros);
+  // El Panel pide además el PDF de Términos y condiciones (los mismos de la pasarela, siempre la versión vigente)
+  var adj = [blob], ter = d.terminosPdf ? terminosPdf_(d.terminosPdf, d, empresaNombre) : null;
+  if (ter) adj.push(ter);
+  GmailApp.sendEmail(para, asunto, cuerpo, { name: empresaNombre, htmlBody: html, attachments: adj, inlineImages: inl });
+}
+// PDF «Términos y condiciones» de un servicio (PAS_TERMINOS de PASARELA.gs)
+function terminosPdf_(clave, d, empresaNombre) {
+  var t = (typeof PAS_TERMINOS !== "undefined" && PAS_TERMINOS[clave]) || [];
+  if (!t.length) return null;
+  var serv = { declaracion: "Declaración mensual", eeff: "Estados financieros", facturacion: "Suscripción de facturación" }[clave] || clave;
+  var logoC = logoB64_("contax-logo.png"), navy = EMPRESA.navy;
+  var html = '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:18mm 16mm}*{font-family:Helvetica,Arial,sans-serif;color:#1f2a3a}' +
+    'h1{font-size:20px;margin:18px 0 4px;color:' + navy + '}p{font-size:12px;margin:2px 0;color:#55617a}ol{margin:16px 0 0;padding-left:20px}li{font-size:13px;line-height:1.55;margin:0 0 8px}</style></head><body>' +
+    '<div style="text-align:center">' + (logoC ? '<img src="data:image/png;base64,' + logoC + '" style="height:60px;width:auto" alt="CONTAX">' : '<span style="font-size:28px;letter-spacing:.2em;color:' + navy + '">CONTAX</span>') + '</div>' +
+    '<div style="border-bottom:3px solid ' + navy + ';margin-top:12px"></div>' +
+    '<h1>Términos y condiciones del servicio</h1><p><b>Servicio:</b> ' + esc(serv) + (d.nroRecepcion ? ' · Orden de Recepción N° ' + esc(String(d.nroRecepcion)) : '') + '</p>' +
+    (d.nombre ? '<p><b>Cliente:</b> ' + esc(String(d.nombre)) + (d.nit ? ' · NIT ' + esc(String(d.nit)) : '') + '</p>' : '') +
+    '<p>Versión vigente: ' + esc(typeof PAS_TERMINOS_VERSION !== "undefined" ? PAS_TERMINOS_VERSION : "") + '</p>' +
+    '<ol>' + t.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join("") + '</ol>' +
+    '<p style="margin-top:24px;text-align:center;font-size:11px">' + esc(empresaNombre) + ' · Contabilidad e Impuestos · ' + esc(EMPRESA.correo) + '</p></body></html>';
+  return Utilities.newBlob(html, "text/html", "terminos.html").getAs("application/pdf").setName("Terminos-y-condiciones-" + serv.replace(/\s+/g, "-") + ".pdf");
+}
+
+// Correo con diseño: logo CONTAX, resumen del servicio, aviso y pie "Sistema NUMMEROS by CONTAX"
+function buildCorreoHTML(d, empresaNombre) {
+  var navy = EMPRESA.navy, gris = "#55617a", linea = "#e4e7ee";
+  var fila = function (k, v, fuerte) {
+    if (!v) return "";
+    return '<tr><td style="padding:9px 0;border-bottom:1px solid ' + linea + ';color:' + gris + ';font-size:13px;width:42%">' + esc(k) + '</td>' +
+           '<td style="padding:9px 0;border-bottom:1px solid ' + linea + ';color:#1f2a3a;font-size:14px;text-align:right;' + (fuerte ? 'font-weight:700' : '') + '">' + esc(v) + '</td></tr>';
+  };
+  var servicio = (d.tipoServicio || "") + (d.detalleServicio ? " — " + d.detalleServicio : "");
+  return '' +
+  '<!doctype html><html><body style="margin:0;padding:0;background:#eef1f5">' +
+  '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef1f5;padding:24px 10px"><tr><td align="center">' +
+  '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:14px;overflow:hidden;font-family:\'Century Gothic\',Helvetica,Arial,sans-serif">' +
+    // Logo
+    '<tr><td align="center" style="padding:28px 24px 18px"><img src="' + LOGOS.contax + '" width="210" alt="' + esc(empresaNombre) + '" style="display:block;width:210px;max-width:70%;height:auto;border:0"></td></tr>' +
+    // Banda de título
+    '<tr><td style="background:' + navy + ';padding:16px 24px;text-align:center">' +
+      '<div style="color:#cdd4e2;font-size:11px;letter-spacing:.18em;text-transform:uppercase">Orden de Recepción</div>' +
+      '<div style="color:#ffffff;font-size:26px;font-weight:700;margin-top:2px">N° ' + esc(d.nroRecepcion || "") + '</div>' +
+    '</td></tr>' +
+    // Saludo
+    '<tr><td style="padding:24px 28px 6px;color:#1f2a3a;font-size:15px;line-height:1.55">' +
+      'Estimado/a <b>' + esc(d.nombre || "cliente") + '</b>,<br>' +
+      (/DEUDOR/i.test(d.formaPago || "") ? 'Registramos su solicitud de servicio (pago pendiente).' : 'Recibimos su pago correctamente.') +
+      ' Adjuntamos su <b>Orden de Recepción</b> en PDF con el detalle completo.' +
+    '</td></tr>' +
+    // Resumen
+    '<tr><td style="padding:10px 28px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">' +
+      fila("Servicio", servicio) +
+      fila("Mes / período", d.mes) +
+      fila("Fecha", [d.fecha, d.hora].filter(Boolean).join(" · ")) +
+      fila("Forma de pago", d.formaPago) +
+      fila("Atendido por", d.atencion) +
+      fila("Importe", money(d.importe), true) +
+    '</table></td></tr>' +
+    // Términos y condiciones aceptados (pagos por la pasarela)
+    ((d.premios && d.premios.length) ? '<tr><td style="padding:18px 28px 0"><div style="border:2px solid #2E8B57;border-radius:10px;padding:12px 16px;background:#E8F6EE">' +
+      '<div style="color:#14532D;font-size:15px;font-weight:700;margin-bottom:4px">¡Ganaste un premio!</div>' +
+      d.premios.map(function (p) { return '<div style="color:#14532D;font-size:13px;margin:4px 0"><b>' + esc(p.nombre) + '</b>' + (p.descripcion ? ' — ' + esc(p.descripcion) : '') + '</div>'; }).join("") +
+      '<div style="color:#557363;font-size:12px;margin-top:6px">El equipo de CONTAX se comunicará contigo para hacerte la entrega.</div></div></td></tr>' : '') +
+    ((d.terminos && d.terminos.length) ? '<tr><td style="padding:18px 28px 0"><div style="border:1px solid ' + linea + ';border-radius:8px;padding:12px 16px">' +
+      '<div style="color:#1f2a3a;font-size:13px;font-weight:700;margin-bottom:6px">' + esc(d.terminosTitulo || "Términos y condiciones") + '</div>' +
+      '<ul style="margin:0;padding-left:18px;color:' + gris + ';font-size:12px;line-height:1.55">' + d.terminos.map(function (t) { return '<li style="margin:3px 0">' + esc(t) + '</li>'; }).join("") + '</ul></div></td></tr>' : '') +
+    // Aviso
+    '<tr><td style="padding:18px 28px 6px"><div style="background:#f4f6f9;border-left:3px solid ' + navy + ';border-radius:6px;padding:12px 14px;color:' + gris + ';font-size:11.5px;line-height:1.55;font-style:italic">' + esc(DISCLAIMER) + '</div></td></tr>' +
+    // Gracias
+    '<tr><td style="padding:16px 28px 22px;color:#1f2a3a;font-size:14px;line-height:1.5">Gracias por confiar en <b>' + esc(empresaNombre) + '</b>.<br><span style="color:' + gris + ';font-size:13px">Si tiene alguna consulta, escríbanos por WhatsApp al ' + esc(EMPRESA.contacto) + '.</span></td></tr>' +
+    // Pie CONTAX
+    '<tr><td style="background:' + navy + ';padding:14px 24px;color:#cdd4e2;font-size:11px;line-height:1.6;text-align:center">' +
+      esc(EMPRESA.direccion) + '<br>Contacto: ' + esc(EMPRESA.contacto) + ' · ' + esc(EMPRESA.correo) +
+    '</td></tr>' +
+  '</table>' +
+  // Firma NUMMEROS
+  '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px"><tr><td align="center" style="padding:16px 10px 6px;font-family:Helvetica,Arial,sans-serif;color:#8a94a6;font-size:11px">' +
+    'Sistema de gestión desarrollado por<br><img src="' + LOGOS.nummeros + '" width="170" alt="NUMMEROS by CONTAX" style="display:inline-block;width:170px;height:auto;margin-top:6px;border:0"><br><span style="font-size:10px">NUMMEROS by CONTAX</span>' +
+  '</td></tr></table>' +
+  '</td></tr></table></body></html>';
+}
+
+function buildOrdenHTML(d, empresaNombre) {
+  var navy = EMPRESA.navy;
+  var cli = [
+    ["Nombre del Cliente:", d.nombre],
+    ["NIT:", d.nit],
+    ["ID Cliente:", d.idCliente],
+    ["Celular:", d.celular],
+    ["Correo:", d.correo],
+    ["Tipo de Contribuyente:", d.tipoContribuyente],
+    ["Rubro:", d.rubro],
+    ["Actividad:", d.actividad],
+    ["Apertura de NIT:", d.aperturaNit],
+    ["Matrícula de Comercio:", d.matricula]
+  ];
+  var rec = [
+    ["Nro Recepción", d.nroRecepcion, true],
+    ["Nro Recibo:", d.nroRecibo, true],
+    ["Día:", d.dia, false],
+    ["Fecha:", d.fecha, false],
+    ["Hora:", d.hora, false]
+  ];
+  var cliRows = cli.map(function (x) {
+    return '<tr><td class="k">' + esc(x[0]) + '</td><td class="v">' + esc(x[1] || "") + '</td></tr>';
+  }).join("");
+  var recRows = rec.map(function (x) {
+    return '<tr><td class="k">' + esc(x[1 - 1]) + '</td><td class="v" style="' + (x[2] ? "font-weight:700" : "") + '">' + esc(x[1] || "") + '</td></tr>';
+  }).join("");
+
+  // Hoja membretada NUMMEROS (el sistema que emite la orden); la empresa emisora es CONTAX
+  var verde = "#235347", oscuro = "#0B2B26", salvia = "#8EB69B", menta = "#DAF1DE", tinta = "#163832", suave = "#557363";
+  var logoN = logoB64_("nummeros-firma.png"), isoN = logoB64_("nummeros-isotipo-blanco.png"), logoC = logoB64_("contax-logo.png");
+  return '' +
+  '<!doctype html><html><head><meta charset="utf-8"><style>' +
+  '@page{size:A4 landscape;margin:0}' +
+  '*{box-sizing:border-box;font-family:Helvetica,Arial,sans-serif;color:' + tinta + '}' +
+  'body{margin:0;padding:0}' +
+  '.franja{height:10px;background:' + verde + '}.franja2{height:3px;background:' + salvia + '}' +
+  'table.cab{width:100%;border-collapse:collapse;margin:0}' +
+  'table.cab td{padding:20px 46px 14px;vertical-align:middle}' +
+  '.lbl{font-size:11px;letter-spacing:.28em;color:' + suave + ';text-transform:uppercase}' +
+  '.nro{font-size:34px;font-weight:700;color:' + oscuro + ';margin-top:2px}' +
+  '.emisor{font-size:12px;color:' + suave + ';margin-top:4px}' +
+  '.wrap{padding:0 46px}' +
+  'table.cols{width:100%;border-collapse:collapse;margin-top:6px}' +
+  'table.cols td.col{width:50%;vertical-align:top;padding:12px 16px;background:#F4FAF5;border:1px solid ' + menta + '}' +
+  '.ch{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:' + verde + ';margin:0 0 8px;border-bottom:2px solid ' + salvia + ';padding-bottom:5px}' +
+  'table.kv{width:100%;border-collapse:collapse}' +
+  'table.kv td{padding:3px 4px;font-size:12px;vertical-align:top}' +
+  'table.kv td.k{color:' + suave + ';white-space:nowrap;width:1%;padding-right:12px}' +
+  '.sdoc{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:' + verde + ';margin:20px 0 6px}' +
+  'table.serv{width:100%;border-collapse:collapse}' +
+  'table.serv th{background:' + verde + ';color:#fff;padding:9px 10px;font-size:11.5px;text-align:left;letter-spacing:.04em}' +
+  'table.serv th.r,table.serv td.r{text-align:right}' +
+  'table.serv td{padding:13px 10px;font-size:12.5px;border-bottom:1px solid ' + menta + '}' +
+  'table.tot{margin:14px 0 0 auto;border-collapse:collapse}' +
+  'table.tot td{padding:4px 10px;font-size:13px}table.tot td.k{color:' + suave + ';text-align:right}' +
+  'table.tot tr.g td{background:' + menta + ';font-size:15px;font-weight:700;color:' + oscuro + '}' +
+  '.disc{margin:24px 46px 0;font-size:10px;color:' + suave + ';font-style:italic;text-align:center;line-height:1.6}' +
+  'table.pie{width:100%;border-collapse:collapse;margin-top:26px;background:' + oscuro + '}' +
+  'table.pie td{color:' + menta + ';font-size:10px;padding:10px 46px}' +
+  '</style></head><body>' +
+  '<div class="franja"></div><div class="franja2"></div>' +
+  '<table class="cab"><tr>' +
+    '<td style="width:30%">' + (logoN ? '<img src="data:image/png;base64,' + logoN + '" style="height:44px;width:auto" alt="NUMMEROS by CONTAX">' : '<span style="font-size:24px;font-weight:700;color:' + verde + '">NUMMEROS</span><br><span style="color:' + suave + '">by CONTAX</span>') + '</td>' +
+    '<td style="text-align:center">' + (logoC ? '<img src="data:image/png;base64,' + logoC + '" style="height:62px;width:auto" alt="CONTAX">' : '<span style="font-size:30px;letter-spacing:.2em;color:#16233f">CONTAX</span>') + '</td>' +
+    '<td style="width:30%;text-align:right"><div class="lbl">Orden de Recepción</div><div class="nro">N° ' + esc(d.nroRecepcion || "") + '</div><div class="emisor">Emitida por <b>' + esc(empresaNombre) + '</b> · ' + esc(d.fecha || "") + (d.hora ? ' ' + esc(d.hora) : '') + '</div></td>' +
+  '</tr></table>' +
+  '<div class="wrap">' +
+    '<table class="cols"><tr>' +
+      '<td class="col"><div class="ch">Datos del cliente</div><table class="kv">' + cliRows + '</table></td>' +
+      '<td style="width:14px;background:#fff;border:0"></td>' +
+      '<td class="col"><div class="ch">Datos de recepción</div><table class="kv">' + recRows + '</table></td>' +
+    '</tr></table>' +
+    '<div class="sdoc">Datos del servicio</div>' +
+    '<table class="serv"><tr><th>Mes / Período</th><th>Tipo de servicio</th><th>N° Recepción</th><th class="r">Importe</th></tr>' +
+      '<tr><td>' + esc(d.mes || "") + '</td><td><b>' + esc(d.tipoServicio || "") + '</b>' + (d.detalleServicio ? '<br><span style="color:' + suave + '">' + esc(d.detalleServicio) + '</span>' : '') + '</td><td>' + esc(d.nroRecepcion || "") + '</td><td class="r">' + esc(numero(d.importe)) + '</td></tr>' +
+    '</table>' +
+    '<table class="tot">' +
+      '<tr class="g"><td class="k" style="color:' + oscuro + '">Total</td><td>' + money(d.importe) + '</td></tr>' +
+      '<tr><td class="k">Forma de pago</td><td><b>' + esc(d.formaPago || "") + '</b></td></tr>' +
+      '<tr><td class="k">Atención</td><td><b>' + esc(d.atencion || "") + '</b></td></tr>' +
+      (d.comentarios ? '<tr><td class="k">Comentarios</td><td style="font-size:11px">' + esc(d.comentarios) + '</td></tr>' : '') +
+    '</table>' +
+  '</div>' +
+  '<div class="disc">' + esc(DISCLAIMER) + '</div>' +
+  '<table class="pie"><tr>' +
+    '<td>' + (isoN ? '<img src="data:image/png;base64,' + isoN + '" style="height:16px;width:auto;vertical-align:middle;margin-right:8px">' : '') + 'NUMMEROS by CONTAX · Sistema de gestión contable</td>' +
+    '<td style="text-align:center">' + esc(EMPRESA.direccion) + ' · Contacto: ' + esc(EMPRESA.contacto) + '</td>' +
+    '<td style="text-align:right">' + esc(EMPRESA.correo) + '</td>' +
+  '</tr></table>' +
+  '</body></html>';
+}
+
+function numero(v) { var n = Number(v); return isNaN(n) ? (v || "0") : n.toLocaleString("es-BO", { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
+function money(v) { var n = Number(v); return "Bs" + (isNaN(n) ? (v || "0") : n.toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })); }
+function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+
+
+/**********************************************************************
+ * NUMMEROS by CONTAX — PASARELA DE PAGOS  ·  v1
+ * --------------------------------------------------------------------
+ * Va en el MISMO proyecto de Apps Script que PUENTE-RECIBOS.gs
+ * (cuenta info@contaxbolivia.com). Es el "intermediario seguro" entre
+ * la página pública de pagos (pagos.html) y Firebase:
+ *   - busca los datos del cliente por NIT (sin abrir la base al público)
+ *   - calcula el precio en el servidor (el cliente no puede cambiarlo)
+ *   - entrega el QR del monto que corresponde
+ *   - lee el comprobante con la IA (la clave nunca sale de aquí)
+ *   - valida monto, cuenta destino, fecha y N° de operación no repetido
+ *   - registra la recepción en Firebase, guarda el comprobante en Drive
+ *     y envía la Orden de Recepción por correo
+ *
+ * Firebase se usa con el permiso de la cuenta dueña del script (no con
+ * las reglas de la web), por eso funciona con el plan gratis (Spark).
+ **********************************************************************/
+
+var PAS = {
+  proyecto: "crm-contax",
+  carpetaDrive: "NUMMEROS Pasarela - Comprobantes",
+  diasMaxComprobante: 3
+};
+var PAS_MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+var PAS_DEF = {
+  activo: true,
+  // Manual CONTAX: Básico 30 (sin movimiento) · Estándar 50 del 25 al 30 / 60 del 1 al 5 (repartidores, hasta 100 facturas)
+  // · Premium 95 (101 a 200 facturas, o unipersonales que no son repartidores) · Facturación 20 · Balance otros rubros desde 780
+  precios: { sinMov: 30, enFecha: 50, fueraFecha: 60, premium: 95, fact: 20, eeffOtros: 780 },
+  diaDesde: 25, diaHasta: 31, diaCierre: 5,
+  eeffGestion: String(new Date().getFullYear()),
+  cupos: [{ precio: 250, capacidad: 40 }, { precio: 300, capacidad: 30 }, { precio: 380, capacidad: 30 }, { precio: 480, capacidad: 30 }, { precio: 780, capacidad: 500 }],
+  destinoClaves: [],
+  // Plan para quienes no son clientes (hacen su declaración solos, sin contador): precio fijo, sin cupos, hasta una fecha
+  sinContador: { activo: true, nombre: "Balance Independiente", precio: 350, hasta: "2026-11-05T23:59:59-04:00", incluye: [] },
+  campos: {},
+  // Lanzamiento: antes de esta fecha la página de pagos muestra una cuenta regresiva
+  lanzamiento: "2026-10-26T10:30:00-04:00",
+  // Beneficios de cada plan (se muestran en la pasarela; se editan en el panel)
+  beneficios: {
+    basico: ["Declaración sin movimiento (IVA e IT) presentada a tiempo", "Consolidación de tu RCV antes del día 9", "Tus formularios en tu Portal de Clientes NUMMEROS"],
+    estandar: ["Hasta 100 facturas de compras y ventas al mes", "Control de tu RCV y alertas de vencimiento", "Acceso a tu Portal de Clientes NUMMEROS con tus reportes", "Resumen mensual de tus compras y ventas", "Mes de tu cumpleaños sin cobro"],
+    premium: ["De 101 a 200 facturas al mes", "Todo lo del Plan Estándar", "Atención prioritaria", "Revisión de tu NIT, matrícula de comercio y ROE"],
+    fact: ["Facturación automática semanal (repartidores Yango)", "Tu factura lista antes del jueves", "Historial de tus facturas en tu Portal de Clientes NUMMEROS"]
+  },
+  // Premios: "fijo" = para todos los que pagan ese servicio/balance; "azar" = N ganadores entre los próximos M pagos
+  premios: [
+    { id: "p7", nombre: "10% de devolución", descripcion: "Te devolvemos el 10% de tu pago por QR.", servicio: "eeff", fase: 4, tipo: "azar", ganadores: 1, entre: 30 },
+    { id: "p8", nombre: "Una declaración mensual gratis", descripcion: "Una de tus declaraciones mensuales sin costo.", servicio: "eeff", fase: 4, tipo: "azar", ganadores: 1, entre: 30 },
+    { id: "p9", nombre: "20% de devolución", descripcion: "Te devolvemos el 20% de tu pago por QR.", servicio: "eeff", fase: 5, tipo: "azar", ganadores: 1, entre: 30 },
+    { id: "p10", nombre: "Un año de declaraciones gratis", descripcion: "12 declaraciones mensuales sin costo.", servicio: "eeff", fase: 5, tipo: "azar", ganadores: 1, entre: 30 }
+  ]
+};
+// Nombres y contenido por defecto de cada balance (fase). El admin los puede cambiar en el panel.
+var BAL_INCLUYE = ["Balance General", "Estado de Resultados", "Balance de Comprobación de Sumas y Saldos", "Estado de Evolución y Cambios en el Patrimonio", "Estado de Flujo de Efectivo", "Cuadro de Activos Fijos", "Notas a los Estados Financieros", "Declaración Formulario 500 (IUE)", "Declaración Formulario 605 (Envío de EEFF al SIN)", "Envío de Estados Financieros en digital (PDF)", "Firma digital de los Estados Financieros (certificada por DigiCert)", "Descarga y visualización desde nuestro Portal de Clientes cuando lo necesites, sin costo, una vez culminados", "Notificación al momento en que culminemos tus estados financieros (si agregas nuestro Portal de Clientes como app de inicio, cuando lo lancemos)"];
+var BAL_EXTRAS = [[], [], ["Libro Mayor"], ["Libro Mayor", "Libro Diario"], ["Libro Mayor", "Libro Diario", "Atención prioritaria", "Reunión virtual para explicarte tus resultados"]];
+function balIncluyeDef_(i) { return (i === 0 ? ["Solo para NIT abiertos en octubre, noviembre o diciembre de 2026"] : []).concat(BAL_INCLUYE, BAL_EXTRAS[i] || []); }
+var PAS_BAL_DEF = [
+  { nombre: "Balance ¡Nuevos!", nitDesde: "2026-10-01", incluye: balIncluyeDef_(0) },
+  { nombre: "Balance Esencial", incluye: balIncluyeDef_(1) },
+  { nombre: "Balance Plus", incluye: balIncluyeDef_(2) },
+  { nombre: "Balance Pro", incluye: balIncluyeDef_(3) },
+  { nombre: "Balance Integral", incluye: balIncluyeDef_(4) }
+];
+// Si lo guardado es un texto antiguo (con "beneficios CONTAX", etc.) o la lista básica sin extras, se usa la lista vigente
+function balIncluyeViejo_(l) {
+  if (!l || !l.length) return true;
+  if (l.some(function (x) { return /beneficios CONTAX|^Libro Diario y Libro Mayor$|Reunión para explicarte tu resultado|Atención prioritaria en la entrega|Los 7 estados financieros con firma/i.test(x); })) return true;
+  var j = JSON.stringify(l); return j === JSON.stringify(BAL_INCLUYE) || j === JSON.stringify(["Solo para NIT abiertos en octubre, noviembre o diciembre de 2026"].concat(BAL_INCLUYE));
+}
+function pasBalInfo_(c, i) {
+  var x = (c.cupos || [])[i] || {}, d = PAS_BAL_DEF[i] || {};
+  var nom = /^\s*balance\s+total\s*$/i.test(x.nombre || "") ? "Balance Integral" : x.nombre;   // "Total" se confundía con la suma de todos
+  return { nombre: nom || d.nombre || ("Balance " + (i + 1)), incluye: !balIncluyeViejo_(x.incluye) ? x.incluye : (d.incluye || []),
+           nitDesde: x.nitDesde !== undefined ? x.nitDesde : (d.nitDesde || "") };
+}
+// Fecha (aaaa-mm-dd) desde los formatos de la Base de Datos
+function pasFechaISO_(v) {
+  var t = String(v || "").trim(), m;
+  if ((m = t.match(/^(\d{4})-(\d{2})-(\d{2})/))) return m[1] + "-" + m[2] + "-" + m[3];
+  if ((m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/))) return m[3] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[1]).slice(-2);
+  return "";
+}
+// ¿Este cliente puede tomar este balance? (el ¡Nuevos! es solo para NIT abiertos desde cierta fecha)
+function pasBalAplica_(info, cli) {
+  if (!info.nitDesde) return true;
+  if (!cli) return false;
+  var f = pasFechaISO_(cli.fechaNit);
+  return !f || f >= info.nitDesde;   // sin fecha de apertura registrada: se permite, y se verifica en la revisión
+}
+
+// ---------------- Términos y condiciones por servicio (resumen del Manual CONTAX) ----------------
+// Se muestran antes del QR (el cliente debe aceptarlos) y se envían con el correo de la Orden de Recepción.
+var PAS_TERMINOS_VERSION = "2026-11-30";
+// Términos de balances que solo aplican a los balances por cupos (no al plan sin contador)
+var PAS_TER_SOLO_CUPOS = /cupo|reservad|¡Nuevos!|premios al azar|balance habilitado|Portal de Clientes|Incluye lo detallado/i;
+// Entrega para no clientes: el Portal de Clientes CONTAX es exclusivo para clientes
+var PAS_SC_ENTREGA = "Entrega: si eres repartidor de Yango o MTG, en el Portal de Repartidores NUMMEROS; si eres repartidor de PedidosYa (o de otra actividad), te lo enviamos en PDF por WhatsApp una vez culminado.";
+// Advertencia de balances (se muestra aparte, en rojo, y se acepta con su propia casilla; también va en el correo)
+var PAS_ADVERTENCIA_EEFF = [
+  "Tus estados financieros se elaboran con la información de tus compras y ventas registradas en el portal de Impuestos Nacionales. Nuestro sistema contable NUMMEROS los genera de forma automática.",
+  "Si el resultado muestra utilidad, CONTAX no alterará los resultados ni hará ajustes que no estén de acuerdo a ley para que salga pérdida. Eso es un ilícito tributario (contravención o defraudación fiscal) y nuestra firma no lo hace.",
+  "Una vez terminados tus estados financieros, presentaremos la declaración ante Impuestos Nacionales, tengas o no que pagar IUE (25% de la utilidad), aunque el monto sea alto.",
+  "Si lo que buscas es que tu balance salga con pérdida teniendo utilidad, por favor no realices el pago y busca otro profesional."
+];
+var PAS_TERMINOS = {
+  declaracion: [
+    "Cada declaración cubre un mes. Si tienes varios meses pendientes puedes pagarlos juntos en un solo pago: cada mes se cobra con la tarifa de su plan y recibe su propia Orden de Recepción.",
+    "Precio normal: pagando hasta el último día del mes que se declara (también puedes pagarlo por adelantado). Si pagas después de ese mes, se cobra la tarifa de recepción tardía.",
+    "No hay hora ni fecha fija de entrega: presentamos tu declaración antes de su vencimiento, que depende del último dígito de tu NIT (del día 13 al 22).",
+    "Las facturas manuales deben dejarse a tiempo en nuestro buzón (Av. Alemana, 7mo anillo). Las electrónicas las tomamos del portal de Impuestos Nacionales.",
+    "Plan Estándar: hasta 100 facturas al mes. Plan Premium: de 101 a 200. Más de 200 facturas requiere el Plan Personalizado.",
+    "Los impuestos que resulten (IVA e IT) los pagas tú directamente. Tus formularios y el QR de pago los encuentras en tu Portal de Clientes NUMMEROS (no se envían por WhatsApp).",
+    "Las multas por meses atrasados o por entregar la documentación fuera de tiempo corren por tu cuenta.",
+    "CONTAX no se responsabiliza por facturas que no sean válidas para tu actividad registrada."
+  ],
+  eeff: [
+    "El servicio corresponde a los estados financieros de la gestión indicada (un año, o desde la apertura de tu NIT si lo abriste durante la gestión).",
+    "Incluye lo detallado en el balance que elegiste: los 7 estados financieros, la declaración de los Formularios 500 (IUE) y 605 (envío de EEFF al SIN), el envío en digital (PDF) con firma digital y su descarga desde tu Portal de Clientes NUMMEROS. Según el balance, además Libro Mayor, Libro Diario, atención prioritaria y reunión virtual.",
+    "El precio corresponde al balance habilitado al momento de tu pago. Cuando se llenan sus cupos, el precio pasa al siguiente balance.",
+    "Al continuar al pago, tu cupo queda reservado por 30 minutos a ese precio. Si pagas dentro de ese tiempo, se respeta tu precio aunque subas el comprobante después.",
+    "Balance ¡Nuevos!: es solo para NIT abiertos en octubre, noviembre o diciembre de 2026. Cada pago queda en revisión hasta que verifiquemos en Impuestos Nacionales la fecha de apertura de tu NIT; si no corresponde, se rechaza la solicitud y te devolvemos tu dinero.",
+    "Los premios al azar se asignan automáticamente entre los pagos aprobados de cada balance. CONTAX se comunica con el ganador para la devolución o el beneficio.",
+    "Debes entregarnos a tiempo toda la información y documentación que te solicitemos.",
+    "El IUE que resulte a pagar lo pagas tú directamente.",
+    "Tus estados financieros y formularios se entregan en tu Portal de Clientes NUMMEROS (no se envían por WhatsApp).",
+    "Las multas por presentar fuera de plazo debido a documentación entregada tarde corren por tu cuenta."
+  ],
+  sinContador: [
+    "El Balance Independiente es solo para personas que no son clientes activos de CONTAX (incluye a los clientes inactivos) y hacen sus declaraciones mensuales por su cuenta, sin contador.",
+    "Precio fijo. Solo se puede pagar hasta la fecha límite indicada en la pasarela; después ya no está disponible.",
+    "Damos prioridad a nuestros clientes. Tus estados financieros se entregan y presentan dentro del plazo que fije Impuestos Nacionales para la gestión, incluida la prórroga que habilita cada año para el Formulario 500 y el Formulario 605.",
+    "Te garantizamos que no tendrás multa del Formulario 500 ni del Formulario 605 por la fecha de presentación.",
+    "La garantía se mantiene siempre que nos entregues tu información y documentación en el plazo que te indiquemos. No cubre multas ni errores de tus declaraciones mensuales anteriores; si hay que corregir o rectificar meses anteriores, se cotiza aparte.",
+    "Trabajamos con la información de tus compras y ventas registrada en el portal de Impuestos Nacionales. Para eso nos das tu usuario y contraseña de Impuestos Nacionales; cuando ingresemos te pediremos por WhatsApp el código de verificación, las veces que sea necesario.",
+    "Si abriste tu NIT antes de 2026, debes enviarnos tus estados financieros de la gestión 2025: con esos saldos hacemos el asiento de reapertura de la gestión 2026.",
+    "Si tienes facturas manuales, te pediremos una foto de cada una para registrarlas en la cuenta contable que corresponde.",
+    "Incluye los 7 estados financieros, la declaración de los Formularios 500 (IUE) y 605 (envío de EEFF al SIN), y el envío en digital (PDF) con firma digital.",
+    "Tus estados financieros no se entregan por el Portal de Clientes CONTAX, que es exclusivo para clientes. Si eres repartidor de Yango o MTG, te los entregamos en el Portal de Repartidores NUMMEROS; si eres repartidor de PedidosYa (o de otra actividad), te los enviamos en PDF por WhatsApp una vez culminados."
+  ],
+  facturacion: [
+    "La suscripción cubre la emisión de tus facturas pendientes durante el mes pagado. No incluye la declaración mensual.",
+    "Repartidores de Yango: emitimos tu factura semanal por el importe autorizado por la aplicación y la dejamos lista antes del jueves (la verificación cierra el jueves a las 18:00).",
+    "Si la aplicación no autoriza tu pago de la semana (por ejemplo, por no cumplir el mínimo de horas), esa semana no se emite factura.",
+    "Repartidores de PedidosYa: emitimos aproximadamente dos facturas al mes. Otros clientes: emitimos las facturas que nos solicites.",
+    "Debes mantener al día tus datos y tu acceso a Impuestos Nacionales para poder emitir.",
+    "Tus facturas emitidas las encuentras en tu Portal de Clientes NUMMEROS (no se envían por WhatsApp)."
+  ]
+};
+
+// ---------------- Entrada (la llama doPost de PUENTE-RECIBOS.gs) ----------------
+function pasarelaHandle(d) {
+  try { return pasarelaHandle_(d); }
+  catch (e) {
+    console.error(e);
+    var t = String(e && e.message || e);
+    return { ok: false, error: /429|RESOURCE_EXHAUSTED|quota/i.test(t)
+      ? "El sistema está con mucha demanda en este momento. Intenta de nuevo en unos minutos o escríbenos por WhatsApp."
+      : "No pudimos procesar tu solicitud. Intenta de nuevo o escríbenos por WhatsApp." };
+  }
+}
+function pasarelaHandle_(d) {
+  var a = d.action;
+  if (a === "pas_config") return pasConfigPublica();
+  if (a === "pas_buscar") return pasBuscar(d.nit);
+  if (a === "pas_externo") return pasRegistrarExterno(d);
+  if (a === "pas_cotizar") { var r = pasCotizar(d); if (r.ok) { r.qr = pasQR_(r.monto); if (!r.qr && r.monto > 0 && r.tipo !== "eeff") { r.qr = pasQRLibre_(); r.qrLibre = !!r.qr; } } return r; }
+  if ((a === "pas_reservar" || a === "pas_verificar") && d.servicio === "eeff") {
+    var lz = Date.parse(pasCfg().lanzamiento || "");
+    if (!isNaN(lz) && Date.now() < lz) return { ok: false, error: "La venta de balances todavía no abrió. Podrás pagar cuando termine la cuenta regresiva." };
+  }
+  if (a === "pas_reservar") { var rr = pasReservar(d); if (rr.ok) rr.qr = pasQR_(rr.monto); return rr; }
+  if (a === "pas_verificar") return pasVerificar(d);
+  if (a === "pas_confirmar") return pasConfirmar(d.token);
+  if (a === "pas_cumple") return pasCumple(d);
+  if (a === "pas_saldo") return pasSaldoPagar(d);
+  if (a === "pas_prospecto") return pasProspecto(d);
+  if (String(a || "").indexOf("portal_") === 0) return portalHandle_(d);
+  if (String(a || "").indexOf("sis_") === 0) return sistemaHandle_(d);
+  return { ok: false, error: "accion_desconocida" };
+}
+
+// ---------------- Configuración ----------------
+function pasCfgApp() {
+  var c = pasCache_("cfgapp");
+  if (c) return c;
+  var app = fsGet_("config/app") || {};
+  pasCachePut_("cfgapp", app, 120);
+  return app;
+}
+function pasCfg() {
+  var app = pasCfgApp();
+  var p = app.pasarela || {};
+  var c = JSON.parse(JSON.stringify(PAS_DEF));
+  for (var k in p) c[k] = p[k];
+  c.precios = Object.assign({}, PAS_DEF.precios, p.precios || {});
+  return c;
+}
+// Plan sin contador: vigente si está activo y no pasó su fecha límite
+function pasSinCont_(c) {
+  var s = Object.assign({}, PAS_DEF.sinContador, c.sinContador || {});
+  var t = Date.parse(s.hasta || ""), inc = (s.incluye && s.incluye.length) ? s.incluye : BAL_INCLUYE.filter(function (x) { return !/Portal de Clientes/i.test(x); }).concat([PAS_SC_ENTREGA]);
+  var nomS = !s.nombre || /^\s*balance\s+sin\s+contador\s*$/i.test(s.nombre) ? "Balance Independiente" : s.nombre;
+  return { activo: s.activo !== false, vigente: s.activo !== false && Number(s.precio) > 0 && (isNaN(t) || Date.now() <= t), nombre: nomS,
+           precio: Number(s.precio) || 0, hasta: s.hasta || "", incluye: inc };
+}
+// Datos que dejó el no cliente al registrarse en la pasarela (6 horas)
+function pasExterno_(nit) { var e = pasCache_("ext_" + nit); return e && e.externo ? e : null; }
+// Clientes inactivos: para balances van con el plan sin contador mientras esté vigente
+function pasInactivo_(cli) { var g = cli ? pasGrupoEstado_(cli.estado) : ""; return g === "inactivo" || g === "susc_inact"; }
+function pasCliOExt_(nit) { return pasClienteCache_(nit) || pasExterno_(nit); }
+function pasRegistrarExterno(d) {
+  var c = pasCfg(), sc = pasSinCont_(c), nit = String(d.nit || "").replace(/\D/g, "");
+  if (!sc.vigente) return { ok: false, error: "El " + sc.nombre + " ya no está disponible. Escríbenos por WhatsApp." };
+  if (nit.length < 5) return { ok: false, error: "Escribe un NIT válido." };
+  var yaCli = pasClienteCache_(nit);
+  if (yaCli && !pasInactivo_(yaCli)) return { ok: false, error: "Tu NIT ya está registrado en CONTAX como cliente activo. Vuelve a escribirlo para pagar como cliente." };
+  var nombre = String(d.nombre || "").trim().replace(/\s+/g, " ").slice(0, 120), ci = String(d.ci || "").trim().slice(0, 20);
+  var cel = String(d.celular || "").replace(/[^\d+]/g, "").slice(0, 15), correo = String(d.correo || "").trim().toLowerCase().slice(0, 120);
+  if (nombre.length < 5) return { ok: false, error: "Escribe tu nombre completo o razón social." };
+  if (ci.replace(/\D/g, "").length < 5) return { ok: false, error: "Escribe tu número de C.I." };
+  if (cel.replace(/\D/g, "").length < 8) return { ok: false, error: "Escribe tu número de celular." };
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(correo)) return { ok: false, error: "Escribe un correo válido: ahí te enviamos tu Orden de Recepción." };
+  if (d.sinContador !== true) return { ok: false, error: "Confirma que haces tus declaraciones por tu cuenta, sin contador." };
+  // Documentos y acceso a Impuestos Nacionales
+  var esArch = function (x) { return /^data:(image\/[a-z+.-]+|application\/pdf);base64,/.test(String(x || "")); };
+  if (!esArch(d.nitImg)) return { ok: false, error: "Sube una foto de tu NIT (certificado de inscripción)." };
+  if (d.aperturaAntes !== true && d.aperturaAntes !== false) return { ok: false, error: "Indica si abriste tu NIT en 2026 o antes." };
+  if (d.aperturaAntes === true && !esArch(d.eeffAnt) && d.eeffAntDespues !== true) return { ok: false, error: "Sube tus estados financieros de la gestión anterior (2025)." };
+  if (d.facturasManuales !== true && d.facturasManuales !== false) return { ok: false, error: "Indica si tienes facturas manuales." };
+  var sinUsu = String(d.sinUsuario || "").trim().slice(0, 120), sinClave = String(d.sinClave || "").slice(0, 120);
+  if (sinUsu.length < 4) return { ok: false, error: "Escribe tu usuario (correo) de Impuestos Nacionales." };
+  if (!sinClave) return { ok: false, error: "Escribe tu contraseña de Impuestos Nacionales." };
+  if (String(d.nitImg).length + String(d.eeffAnt || "").length > 9000000) return { ok: false, error: "Los archivos son muy pesados. Sube fotos o un PDF más livianos." };
+  var ext = { externo: true, docId: "", campoEstado: "", nombre: nombre.toUpperCase(), codigoId: "", celular: cel, correo: correo, tipo: "", brinda: "", actP: "",
+              fechaNit: "", estMat: "", estado: "EXTERNO", ci: ci, costo: "", nitBuscado: nit };
+  if (yaCli) { ext.codigoId = yaCli.codigoId || ""; ext.exCliente = true; }
+  pasCachePut_("ext_" + nit, ext, 21600);
+  try {
+    var ahoraIso = new Date().toISOString(), previo = fsGet_("noclientes/" + nit);
+    var urlNit = "", urlEeff = "";
+    try { urlNit = pasGuardarNoCli_(nit, ext.nombre, d.nitImg, "NIT_" + nit); } catch (e) { console.error(e); }
+    if (d.aperturaAntes === true && esArch(d.eeffAnt)) { try { urlEeff = pasGuardarNoCli_(nit, ext.nombre, d.eeffAnt, "EEFF_gestion_anterior_" + nit); } catch (e) { console.error(e); } }
+    var dat = { nit: nit, ci: ci, nombre: ext.nombre, celular: cel, correo: correo, sinContador: true, plan: sc.nombre, precio: sc.precio, origen: "pasarela",
+                nitFotoUrl: urlNit, aperturaAntes2026: d.aperturaAntes === true, eeffAnteriorUrl: urlEeff, eeffAnteriorPendiente: d.aperturaAntes === true && !urlEeff,
+                facturasManuales: d.facturasManuales === true, sinUsuario: sinUsu, sinClave: sinClave, clienteInactivo: !!yaCli, codigoId: yaCli ? (yaCli.codigoId || "") : "",
+                actualizadoISO: ahoraIso, _upd: Date.now() };
+    if (!previo) { dat.registradoISO = ahoraIso; dat.estado = "registrado"; }
+    fsUpsert_("noclientes/" + nit, dat);
+  } catch (e) { console.error(e); }
+  return { ok: true, cliente: { nombre: ext.nombre, nit: nit, id: "", celular: pasOcultar_(cel, "cel"), correo: pasOcultar_(correo, "mail"), brinda: "", tieneCorreo: true,
+           repartidor: false, externo: true, inactivo: !!yaCli, aperturaNit: "", diaVence: 13 + Number(nit.slice(-1)) } };
+}
+function pasConfigPublica() {
+  var c = pasCfg();
+  if (!c.activo) return { ok: false, error: "La pasarela está pausada. Escríbenos por WhatsApp." };
+  var hoy = pasHoy_();
+  return {
+    ok: true,
+    empresa: "CONTAX - Contabilidad e Impuestos",
+    precios: c.precios, diaDesde: c.diaDesde, diaHasta: c.diaHasta, diaCierre: c.diaCierre,
+    ventana: pasVentana_(c, hoy),
+    periodoDeclDefault: pasPeriodoDeclDefault_(c, hoy),
+    periodosDecl: pasPeriodosDecl_(c, hoy),
+    eeff: pasCupoActual_(c),
+    ufv: pasUfv_(), multasEeff: { f500: 50, f605: 100 },
+    periodoFact: { anio: hoy.anio, mes: hoy.mes, texto: PAS_MESES[hoy.mes - 1] + " " + hoy.anio },
+    multiMax: PAS_MULTI_MAX,
+    terminos: PAS_TERMINOS, terminosVersion: PAS_TERMINOS_VERSION, advertenciaEeff: PAS_ADVERTENCIA_EEFF,
+    beneficios: Object.assign({}, PAS_DEF.beneficios, c.beneficios || {}), lanzamiento: c.lanzamiento || "", sinContador: pasSinCont_(c),
+    cumple: { activo: pasCumpleActivo_(c), mes: hoy.mes, mesTexto: PAS_MESES[hoy.mes - 1], mesAntTexto: PAS_MESES[(hoy.mes + 10) % 12], minPagos: PAS_CUMPLE_MIN_PAGOS },
+    referidos: { pct: REF_PCT }, cashback: CASH_PCT,
+    premios: (c.premios || []).filter(function (p) { return p.activo !== false; }).map(function (p) { return { nombre: p.nombre, descripcion: p.descripcion, servicio: p.servicio, fase: p.fase || 0, plan: p.plan || "", tipo: p.tipo }; })
+  };
+}
+
+// ---------------- Buscar cliente por NIT ----------------
+function pasBuscar(nitRaw) {
+  var nit = String(nitRaw || "").replace(/\D/g, "");
+  if (nit.length < 5) return { ok: false, error: "Escribe un NIT válido." };
+  var cli = pasClienteCache_(nit);
+  if (cli && !pasPermitido_(cli)) return { ok: false, error: "No podemos procesar tu pago en línea. Escríbenos por WhatsApp para ayudarte." };
+  if (!cli) { var scB = pasSinCont_(pasCfg()); return { ok: false, noCliente: true, sinContador: scB.vigente, error: "No encontramos ese NIT. Revisa el número o escríbenos por WhatsApp para registrarte." }; }
+  var recsB = null; try { recsB = portalRecepciones_(nit); } catch (e) { console.error(e); }
+  var histB = null; if (recsB) { try { histB = pasHistorial_(nit, recsB); pasCachePut_("hist_" + nit, histB, 300); } catch (e) { console.error(e); } }
+  return {
+    ok: true,
+    cliente: {
+      nombre: cli.nombre, nit: nit, id: cli.codigoId,
+      celular: pasOcultar_(cli.celular, "cel"), correo: pasOcultar_(cli.correo, "mail"),
+      brinda: cli.brinda, tieneCorreo: !!cli.correo, repartidor: pasEsRepartidor_(cli), aperturaNit: pasFechaISO_(cli.fechaNit), inactivo: pasInactivo_(cli),
+      diaVence: 13 + Number(nit.slice(-1)),
+      antig: (function () { try { return pasAntiguedad_(nit, recsB || undefined); } catch (e) { return null; } })(),
+      historial: histB,
+      billetera: (function () { try { return refResumen_(nit, cli, false); } catch (e) { console.error(e); return null; } })(),
+      refPendiente: (function () { try { var r = fsGet_("referidos/" + nit); return r && r.estado === "registrado" ? { codigo: r.codigo, nombreRef: r.nombreRef } : null; } catch (e) { return null; } })()
+    }
+  };
+}
+// Nombres de columnas de la Base de Datos: vienen como "2. NIT", "20. Estado Usuario", etc.
+// Se traduce cada encabezado a una clave interna (misma lógica que el panel).
+function pasClave_(h) {
+  var raw = String(h || "").trim().replace(/^\s*\d+\s*[.\-)]\s*/, "");
+  var n = raw.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
+  if (n.indexOf("estado") >= 0 && n.indexOf("usuario") >= 0) return "estado";
+  if (n.indexOf("matricula") >= 0) return "estMat";
+  if (n.indexOf("apertura") >= 0 && n.indexOf("nit") >= 0) return "fechaNit";
+  if (n.indexOf("correo") >= 0 && n.indexOf("seprec") >= 0) return "";
+  if (n.indexOf("correo") >= 0) return "correo";
+  if (n.indexOf("tipo") >= 0 && n.indexOf("contribuy") >= 0) return "tipo";
+  if (n.indexOf("brinda") >= 0) return "brinda";
+  if (n.indexOf("actividad principal") >= 0) return "actP";
+  if (n.indexOf("celular") >= 0 || n.indexOf("telefono") >= 0) return "celular";
+  if (n.indexOf("codigo") >= 0) return "codigoId";
+  if (n.indexOf("razon") >= 0) return "razon";
+  if (n === "nombre") return "nombre";
+  if (n === "nit") return "nit";
+  if (n.replace(/[^a-z]/g, "") === "ci" || n.indexOf("carnet") >= 0 || n.indexOf("cedula") >= 0) return "ci";
+  if (n.indexOf("costo") >= 0) return "costo";
+  if (n.indexOf("suscriptor") >= 0) return "suscriptor";
+  if (n.indexOf("nacimiento") >= 0) return "nacimiento";
+  return "";
+}
+// Tipo de suscriptor: el guardado en la BD, o según el costo mensual (20 = facturación; 30 o más = declaración)
+var SUSC_DECL = "SUSCRIPTOR DE DECLARACIÓN", SUSC_FACT = "SUSCRIPTOR DE FACTURACIÓN", SUSC_CAMPO = "22. Tipo de Suscriptor", NAC_CAMPO = "23. Fecha de Nacimiento";
+function pasSuscDe_(guardado, costo) {
+  var g = String(guardado || "").toUpperCase();
+  if (/FACTURAC/.test(g)) return SUSC_FACT;
+  if (/DECLARAC/.test(g)) return SUSC_DECL;
+  var c = Number(String(costo || "").replace(",", ".").replace(/[^\d.]/g, "")) || 0;
+  return c === 20 ? SUSC_FACT : c >= 30 ? SUSC_DECL : "";
+}
+// Al aprobarse un pago: declaración (30, 50, 60, 95…) → suscriptor de declaración; facturación (20) → de facturación
+function pasSuscActualizar_(cli, cot) {
+  var nuevo = cot.tipo === "declaracion" ? SUSC_DECL : cot.tipo === "facturacion" ? SUSC_FACT : "";
+  if (!nuevo || !cli || !cli.docId || cli.suscGuardado === nuevo) return;
+  var campo = cli.campoSusc || SUSC_CAMPO, f = {}; f[campo] = { stringValue: nuevo }; f._upd = { integerValue: String(Date.now()) };
+  fsReq_(fsBase_() + "/bdclientes/" + cli.docId + "?updateMask.fieldPaths=" + encodeURIComponent(fsCampo_(campo)) + "&updateMask.fieldPaths=_upd", "patch", { fields: f });
+  if (cli.suscGuardado || cli.suscriptor) try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "cambio_suscriptor", nombre: cli.nombre, estadoAnterior: cli.suscriptor || "", estadoNuevo: nuevo,
+    porUid: "pasarela", porNombre: "Pasarela de pagos", detalle: "Pagó " + (cot.resumen || cot.servicio || "") }); } catch (e) {}
+  CacheService.getScriptCache().remove("cli_" + String(cli.nitBuscado || ""));
+}
+function pasCamposBD_() {
+  var app = pasCfgApp(), campos = {};
+  (app.bdHeader || []).forEach(function (h) { var k = pasClave_(h); if (k && !campos[k]) campos[k] = h; });
+  var guardados = (app.pasarela && app.pasarela.campos) || {};
+  for (var k in guardados) if (!campos[k]) campos[k] = guardados[k];
+  var def = { nit: "2. NIT", nombre: "NOMBRE", razon: "3. Nombre o Razón Social", codigoId: "1. Codigo de ID", celular: "Celular", correo: "5. Correo Electrónico",
+              tipo: "6. Tipo de Contribuyente", brinda: "9. Brinda Servicios A", actP: "7. Actividad Principal", fechaNit: "10. Fecha Apertura NIT",
+              estMat: "14. Estado de La Matricula SEPREC", estado: "20. Estado Usuario" };
+  for (var d in def) if (!campos[d]) campos[d] = def[d];
+  return campos;
+}
+function pasClientePorNit_(nit) {
+  var campos = pasCamposBD_();
+  var docs = [];
+  [campos.nit, "2. NIT", "NIT"].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).some(function (h) {
+    docs = fsQuery_("bdclientes", [[h, "EQUAL", nit]], 2);
+    if (!docs.length && /^\d+$/.test(nit)) docs = fsQuery_("bdclientes", [[h, "EQUAL", Number(nit)]], 2);
+    if (docs.length) { campos.nit = h; return true; }
+    return false;
+  });
+  if (!docs.length) return null;
+  // Si hay varios con el mismo NIT, se prefiere el que no está de baja
+  var elegido = docs.filter(function (d) { return !/inactiv|negra|solicitad|baja/i.test(String(d.data[campos.estado] || "")); })[0] || docs[0];
+  var r = elegido.data;
+  var v = function (k) { var h = campos[k]; var x = h ? r[h] : ""; x = x == null ? "" : String(x).trim(); return /^(sn|s\/n|-|n\/a)$/i.test(x) ? "" : x; };
+  return {
+    docId: elegido.id, campoEstado: campos.estado,
+    nombre: v("nombre") || v("razon"),
+    codigoId: v("codigoId"), celular: v("celular"), correo: /@/.test(v("correo")) ? v("correo") : "",
+    tipo: v("tipo"), brinda: v("brinda"), actP: v("actP"), fechaNit: v("fechaNit"), estMat: v("estMat"), estado: v("estado"),
+    ci: v("ci"), costo: v("costo"), nacimiento: v("nacimiento"), campoNac: campos.nacimiento || NAC_CAMPO,
+    campoSusc: campos.suscriptor || SUSC_CAMPO, suscGuardado: v("suscriptor"), suscriptor: pasSuscDe_(v("suscriptor"), v("costo"))
+  };
+}
+// Estado del cliente: quiénes pueden pagar por la pasarela
+function pasGrupoEstado_(estado) {
+  var u = String(estado || "").toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
+  if (u === "ACTIVO") return "activo";
+  if (u.indexOf("LISTA NEGRA") >= 0) return "lista_negra";
+  if (u.indexOf("SOLICITAD") >= 0) return "nit_baja";
+  if (u.indexOf("SUSCRIP") >= 0 && u.indexOf("INACTIV") >= 0) return "susc_inact";
+  if (u.indexOf("SUSCRIP") >= 0 || u.indexOf("FACTURACION") >= 0) return "facturacion";
+  if (u.indexOf("INACTIV") >= 0) return "inactivo";
+  return u ? "otro" : "activo";
+}
+function pasPermitido_(cli) { var g = pasGrupoEstado_(cli.estado); return g !== "lista_negra" && g !== "nit_baja"; }
+// Repartidores de cualquier flota de delivery tienen tarifa preferencial (Manual CONTAX)
+function pasEsRepartidor_(cli) {
+  return /YANGO|PEDIDOS|TADA|DELIVERY|MTG|MILTHAGOR|PARTNER|REPARTID|FLOTA|UBER|INDRIVE/i.test(String((cli && (cli.brinda + " " + cli.actP)) || ""));
+}
+function pasClienteCache_(nit) {
+  var k = "cli_" + nit, c = pasCache_(k);
+  if (c) return c;
+  var cli = pasClientePorNit_(nit);
+  if (cli) { cli.nitBuscado = nit; pasCachePut_(k, cli, 600); }
+  return cli;
+}
+function pasOcultar_(v, tipo) {
+  v = String(v || "");
+  if (!v) return "";
+  if (tipo === "mail") { var p = v.split("@"); return p[0].charAt(0) + "•••••@" + (p[1] || ""); }
+  var d = v.replace(/\D/g, ""); return d.slice(0, 4) + " ••••";
+}
+
+// ---------------- Precio (siempre calculado aquí) ----------------
+function pasHoy_() {
+  var tz = "America/La_Paz", n = new Date();
+  return { anio: Number(Utilities.formatDate(n, tz, "yyyy")), mes: Number(Utilities.formatDate(n, tz, "M")), dia: Number(Utilities.formatDate(n, tz, "d")),
+           fecha: Utilities.formatDate(n, tz, "dd/MM/yyyy"), hora: Utilities.formatDate(n, tz, "H:mm:ss"), iso: Utilities.formatDate(n, tz, "yyyy-MM-dd") };
+}
+// Mes que toca declarar: del 6 a fin de mes es el mes actual (se presenta el mes siguiente);
+// del 1 al 5 es el mes anterior (recepción tardía).
+function pasPeriodoDeclDefault_(c, hoy) {
+  var a = hoy.anio, m = hoy.mes;
+  if (hoy.dia <= Number(c.diaCierre || 5)) { m -= 1; if (m < 1) { m = 12; a -= 1; } }
+  return { anio: a, mes: m, texto: PAS_MESES[m - 1] + " " + a };
+}
+// Precio en fecha si se paga hasta el último día del mes que se declara (incluye pagar por adelantado);
+// después de ese mes es recepción tardía.
+function pasDeclEnFecha_(anio, mes, hoy) { return (hoy.anio * 12 + hoy.mes) <= (Number(anio) * 12 + Number(mes)); }
+function pasPeriodoInfo_(anio, mes, hoy) {
+  var sig = mes === 12 ? 1 : mes + 1;
+  var enF = pasDeclEnFecha_(anio, mes, hoy), adel = enF && hoy.anio === Number(anio) && hoy.mes === Number(mes) && hoy.dia < 25;
+  return { anio: anio, mes: mes, texto: PAS_MESES[mes - 1] + " " + anio, enFecha: enF, adelantado: adel,
+           seDeclara: PAS_MESES[sig - 1], estado: adel ? "adelantado" : (enF ? "en fecha" : "atrasado") };
+}
+// Estado de la recepción (solo informativo: ya no bloquea el pago)
+function pasVentana_(c, hoy) {
+  if (hoy.dia >= Number(c.diaDesde)) return { abierta: true, tipo: "enFecha" };
+  if (hoy.dia <= Number(c.diaCierre)) return { abierta: true, tipo: "tardia" };
+  return { abierta: true, tipo: "adelantado", abreDia: Number(c.diaDesde), abreMes: PAS_MESES[hoy.mes - 1] };
+}
+// El mes actual (aunque sea por adelantado) y los 12 meses anteriores
+function pasPeriodosDecl_(c, hoy) {
+  var out = [], a = hoy.anio, m = hoy.mes;
+  for (var i = 0; i < 13; i++) { out.push(pasPeriodoInfo_(a, m, hoy)); m -= 1; if (m < 1) { m = 12; a -= 1; } }
+  return out;
+}
+// ---------------- UFV del día (Banco Central de Bolivia) ----------------
+// Se lee de la portada del BCB y se guarda 6 horas; si el BCB no responde se usa el último valor conocido.
+function pasUfv_() {
+  // Se consulta al BCB una sola vez por día (la primera visita del día); el resto del día se usa ese valor.
+  var props = PropertiesService.getScriptProperties(), hoy = pasHoy_().iso;
+  var u = null; try { u = JSON.parse(props.getProperty("ufv_ultimo") || "null"); } catch (e) {}
+  if (u && u.dia === hoy) return u;
+  try {
+    var html = UrlFetchApp.fetch("https://www.bcb.gob.bo/", { muteHttpExceptions: true, followRedirects: true }).getContentText();
+    var mm = html.match(/Bs\/UFV<\/div>[\s\S]{0,300}?bcb-quote-value">\s*([\d.,]+)/) || html.match(/UFV[\s\S]{0,400}?(\d,\d{5})/);
+    if (mm) {
+      var v = Number(mm[1].replace(/\./g, "").replace(",", "."));
+      if (v > 1 && v < 20) { var r = { valor: v, fecha: pasHoy_().fecha, fuente: "BCB", dia: hoy }; props.setProperty("ufv_ultimo", JSON.stringify(r)); return r; }
+    }
+  } catch (e) {}
+  if (u) { u.fuente = "último valor conocido"; return u; }
+  return { valor: 3.36231, fecha: "23/10/2026", fuente: "referencial" };
+}
+// ---------------- Fases de balance con reserva de cupo ----------------
+// Al pasar al QR, el cupo queda RESERVADO 30 minutos a ese precio (nadie más puede tomarlo).
+// Si el cliente pagó dentro de esos 30 minutos, se respeta su precio aunque suba el comprobante
+// más tarde (por internet, por la IA, etc.): la reserva se guarda 48 horas para eso.
+var PAS_RES_MIN = 30, PAS_RES_GRACIA_H = 48;
+function pasReservas_(gestion) {
+  var props = PropertiesService.getScriptProperties(), all = props.getProperties(), ahora = Date.now(), out = {};
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf("res_") !== 0) return;
+    var r; try { r = JSON.parse(all[k]); } catch (e) { props.deleteProperty(k); return; }
+    if (ahora - r.creado > PAS_RES_GRACIA_H * 3600000) { props.deleteProperty(k); return; }   // limpieza
+    if (!gestion || String(r.gestion) === String(gestion)) out[k.slice(4)] = r;
+  });
+  return out;
+}
+// Cada balance cuenta en la fase que tiene su mismo precio (config/eeffConteo_<gestión>, que mantienen
+// el panel y la pasarela). Se habilita la primera fase con cupos libres: si el admin agrega cupos a una
+// fase agotada, esa fase se vuelve a abrir.
+function pasConteoEeff_(g) {
+  var d = fsGet_("config/eeffConteo_" + g);
+  return d && d.porPrecio ? d.porPrecio : null;
+}
+function pasCupoActual_(c, excluirNit, cli, faseQuiere) {
+  var g = String(c.eeffGestion || PAS_DEF.eeffGestion);
+  var res = pasReservas_(g), ahora = Date.now(), resPorFase = {}, reservados = 0;
+  Object.keys(res).forEach(function (n) { if (n !== excluirNit && res[n].exp > ahora) { reservados++; resPorFase[res[n].precio] = (resPorFase[res[n].precio] || 0) + 1; } });
+  var porPrecio = pasConteoEeff_(g), cupos;
+  if (porPrecio) {
+    cupos = (c.cupos || []).map(function (x, i) {
+      var cap = Number(x.capacidad) || 0, pr = Number(x.precio) || 0;
+      var ocup = Math.min(cap, (Number(porPrecio[String(Math.round(pr))]) || 0) + (resPorFase[pr] || 0));
+      var inf = pasBalInfo_(c, i);
+      return { n: i + 1, precio: pr, capacidad: cap, ocupados: ocup, libres: cap - ocup, reservados: resPorFase[pr] || 0, nombre: inf.nombre, incluye: inf.incluye, nitDesde: inf.nitDesde };
+    });
+  } else {
+    // Respaldo (si todavía no existe el conteo): se reparten en orden
+    var tomados = fsCount_("recepciones", [["tipo", "EQUAL", "eeff"], ["periodoAnio", "EQUAL", g]]) + reservados, acum = 0;
+    cupos = (c.cupos || []).map(function (x, i) {
+      var cap = Number(x.capacidad) || 0, desde = acum; acum += cap;
+      var ocup = Math.max(0, Math.min(cap, tomados - desde));
+      var inf = pasBalInfo_(c, i);
+      return { n: i + 1, precio: Number(x.precio) || 0, capacidad: cap, ocupados: ocup, libres: cap - ocup, nombre: inf.nombre, incluye: inf.incluye, nitDesde: inf.nitDesde };
+    });
+  }
+  // Opciones que puede elegir el cliente: el ¡Nuevos! (si le corresponde) y el primer balance general con cupos
+  var opciones = [], general = false;
+  for (var i = 0; i < cupos.length; i++) {
+    if (cupos[i].libres <= 0) continue;
+    if (cupos[i].nitDesde) { if (cli !== undefined && pasBalAplica_(cupos[i], cli)) opciones.push(cupos[i]); continue; }   // sin cliente, no se ofrece el ¡Nuevos!
+    if (!general) { opciones.push(cupos[i]); general = true; }
+  }
+  var actual = opciones[0] || null;
+  if (faseQuiere) opciones.forEach(function (o) { if (o.n === Number(faseQuiere)) actual = o; });
+  return { gestion: g, cupos: cupos, actual: actual, opciones: opciones.map(function (o) { return o.n; }), agotado: !actual, reservados: reservados, reservaMin: PAS_RES_MIN };
+}
+// Suma 1 balance vendido en el conteo de su precio (al aprobar un pago de la pasarela)
+function pasContarEeff_(g, precio) {
+  if (!fsGet_("config/eeffConteo_" + g)) return;   // el conteo lo crea el panel con el total correcto
+  var doc = "projects/" + PAS.proyecto + "/databases/(default)/documents/config/eeffConteo_" + g;
+  var campo = "porPrecio.`" + String(Math.round(Number(precio))) + "`";
+  fsReq_(fsBase_() + ":commit", "post", { writes: [{ transform: { document: doc, fieldTransforms: [
+    { fieldPath: campo, increment: { integerValue: "1" } }, { fieldPath: "total", increment: { integerValue: "1" } } ] } }] });
+}
+// Reserva (o recupera) el cupo del cliente. Con candado: dos personas no pueden tomar el último cupo a la vez.
+function pasReservar(d) {
+  var nit = String(d.nit || "").replace(/\D/g, "");
+  var cli = pasCliOExt_(nit);
+  if (!cli || !pasPermitido_(cli)) return { ok: false, error: "No podemos procesar tu pago en línea. Escríbenos por WhatsApp." };
+  if (d.servicio !== "eeff" || cli.externo || !pasEsRepartidor_(cli) || (pasInactivo_(cli) && pasSinCont_(pasCfg()).vigente)) { var q = pasCotizar(d); return q; }
+  var c = pasCfg(), g = String(c.eeffGestion || PAS_DEF.eeffGestion), props = PropertiesService.getScriptProperties();
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var ahora = Date.now(), r = pasReservas_(g)[nit];
+    if (!(r && r.exp > ahora) || (d.fase && Number(d.fase) !== Number(r.fase))) {
+      var e = pasCupoActual_(c, nit, cli, d.fase);
+      if (e.agotado) return { ok: false, error: "Se agotaron los cupos de balance de la gestión " + g + ". Escríbenos por WhatsApp." };
+      if (d.fase && e.actual.n !== Number(d.fase)) return { ok: false, error: "Ese balance ya no está disponible para ti. Vuelve a elegir tu balance." };
+      r = { gestion: g, fase: e.actual.n, precio: e.actual.precio, nombre: e.actual.nombre, creado: ahora, exp: ahora + PAS_RES_MIN * 60000, cliente: cli.nombre || "", nit: nit };
+      props.setProperty("res_" + nit, JSON.stringify(r));
+    }
+    var cot = pasCotEeff_(g, r.precio, r.fase, r.nombre);
+    cot.reserva = { fase: r.fase, nombre: r.nombre || "", precio: r.precio, exp: r.exp, quedanSeg: Math.max(0, Math.round((r.exp - ahora) / 1000)) };
+    return pasAplicarExtras_(cot, d);
+  } finally { lock.releaseLock(); }
+}
+function pasCotEeff_(g, precio, fase, nombre) {
+  if (!nombre) { try { nombre = pasBalInfo_(pasCfg(), Number(fase) - 1).nombre; } catch (e) { nombre = "Fase " + fase; } }
+  return { ok: true, monto: precio, servicio: "BALANCE", detalle: "BALANCE GENERAL", tipo: "eeff", cupo: fase, balance: nombre,
+           periodo: { tipo: "gestion", mes: "", anio: g, texto: "Gestión " + g }, resumen: "Estados financieros gestión " + g + " · " + nombre };
+}
+function pasCotizar(d) { return pasAplicarExtras_(pasCotizarBase_(d), d); }
+function pasCotizarBase_(d) {
+  var c = pasCfg(), hoy = pasHoy_(), s = d.servicio;
+  if (s === "decl") {
+    var def = pasPeriodoDeclDefault_(c, hoy);
+    var anio = Number(d.anio) || def.anio, mes = Number(d.mes) || def.mes;
+    // El mes siguiente (por adelantado) solo si el cliente ya tiene recepcionado el mes en curso (está al día)
+    if (anio * 12 + mes > hoy.anio * 12 + hoy.mes) {
+      var hoyK = hoy.anio + "-" + ("0" + hoy.mes).slice(-2), nitA = String(d.nit || "").replace(/\D/g, "");
+      var alDia = nitA && anio * 12 + mes === hoy.anio * 12 + hoy.mes + 1 && (pasHistorialCache_(nitA).declaracion || []).indexOf(hoyK) >= 0;
+      if (!alDia) return { ok: false, error: "Ese mes todavía no se puede declarar." };
+    }
+    var texto = PAS_MESES[mes - 1] + " " + anio;
+    var cli = d.nit ? pasClienteCache_(String(d.nit).replace(/\D/g, "")) : null;
+    var repartidor = cli ? pasEsRepartidor_(cli) : true;
+    var tiposFact = { elec: "Facturas ELECTRÓNICAS", man: "Facturas MANUALES", mix: "Facturas MIXTAS (Electrónicas y Manuales)" };
+    var plan = d.plan || (d.opcion === "sin" ? "basico" : "estandar");
+    var tf = d.tipoFact || (d.opcion !== "sin" ? d.opcion : "");
+    var monto, det, planTxt, enFecha = pasDeclEnFecha_(anio, mes, hoy);
+    if (plan === "basico") { det = "DDJJ - Sin Movimiento"; planTxt = "Plan Básico"; }
+    else {
+      if (!tiposFact[tf]) return { ok: false, error: "Elige qué facturas tuviste." };
+      if (plan === "estandar" && !repartidor) plan = "premium"; // las unipersonales que no son repartidores pagan Premium
+      if (plan === "estandar") planTxt = "Plan Estándar";
+      else if (plan === "premium") planTxt = "Plan Premium";
+      else return { ok: false, error: "Elige un plan." };
+      det = "DDJJ - " + tiposFact[tf];
+    }
+    // Precio de un mes: el Estándar cuesta distinto si se paga hasta el último día del mes que se declara o después
+    var precioMes = function (en) { return plan === "basico" ? Number(c.precios.sinMov) : plan === "premium" ? Number(c.precios.premium) : (en ? Number(c.precios.enFecha) : Number(c.precios.fueraFecha)); };
+    monto = precioMes(enFecha);
+    var resPlan = planTxt + (plan === "basico" ? " (sin movimiento)" : " · " + det.replace("DDJJ - ", ""));
+    // Varios meses en un solo pago (meses pendientes): una recepción por cada mes al confirmar
+    var mesesIn = Array.isArray(d.meses) ? d.meses.map(String).filter(function (k) { return /^\d{4}-\d{2}$/.test(k); }) : [];
+    mesesIn = mesesIn.filter(function (k, i) { return mesesIn.indexOf(k) === i; }).sort();
+    if (mesesIn.length >= 2) {
+      if (mesesIn.length > PAS_MULTI_MAX) return { ok: false, error: "Puedes pagar hasta " + PAS_MULTI_MAX + " meses juntos. Escríbenos por WhatsApp y vemos tu caso." };
+      var nitM = String(d.nit || "").replace(/\D/g, ""), yaM = nitM ? (pasHistorialCache_(nitM).declaracion || []) : [], lista = [];
+      for (var iM = 0; iM < mesesIn.length; iM++) {
+        var aM = Number(mesesIn[iM].slice(0, 4)), mM = Number(mesesIn[iM].slice(5, 7)), idx = aM * 12 + mM, hoyIdx = hoy.anio * 12 + hoy.mes;
+        if (mM < 1 || mM > 12 || idx > hoyIdx) return { ok: false, error: "Uno de los meses todavía no se puede declarar." };
+        if (idx < hoyIdx - 24) return { ok: false, error: "Ese mes es muy antiguo para pagarlo aquí. Escríbenos por WhatsApp." };
+        var tM = PAS_MESES[mM - 1] + " " + aM;
+        if (yaM.indexOf(mesesIn[iM]) >= 0) return { ok: false, error: "Ya tenemos recepcionada tu declaración de " + tM + ". Desmárcala de la lista." };
+        var enM = pasDeclEnFecha_(aM, mM, hoy);
+        lista.push({ anio: aM, mes: mM, texto: tM, enFecha: enM, monto: precioMes(enM) });
+      }
+      var totM = lista.reduce(function (s, p) { return s + p.monto; }, 0), ult = lista[lista.length - 1], rango = pasMesesTexto_(lista);
+      return { ok: true, monto: totM, enFecha: lista.every(function (p) { return p.enFecha; }), plan: plan, repartidor: repartidor, servicio: "DECLARACIÓN MENSUAL", detalle: det, tipo: "declaracion", multi: lista,
+               periodo: { tipo: "mes", mes: ult.mes, anio: String(ult.anio), texto: rango }, resumen: "Declaraciones de " + rango + " (" + lista.length + " meses) · " + resPlan };
+    }
+    return { ok: true, monto: monto, enFecha: enFecha, plan: plan, repartidor: repartidor, servicio: "DECLARACIÓN MENSUAL", detalle: det, tipo: "declaracion",
+             periodo: { tipo: "mes", mes: mes, anio: String(anio), texto: texto }, resumen: "Declaración " + texto + " · " + resPlan };
+  }
+  if (s === "eeff") {
+    var cliE = d.nit ? pasClienteCache_(String(d.nit).replace(/\D/g, "")) : null;
+    var extE = !cliE && d.nit ? pasExterno_(String(d.nit).replace(/\D/g, "")) : null;
+    var inaE = !!cliE && pasInactivo_(cliE) && pasSinCont_(c).vigente;
+    if (extE || inaE) {
+      var scE = pasSinCont_(c), gS = String(c.eeffGestion || PAS_DEF.eeffGestion);
+      if (!scE.vigente) return { ok: false, error: "El " + scE.nombre + " ya no está disponible. Escríbenos por WhatsApp." };
+      return { ok: true, monto: scE.precio, servicio: "BALANCE", detalle: String(scE.nombre).toUpperCase() + (inaE ? " (CLIENTE INACTIVO)" : " (NO CLIENTE)"), tipo: "eeff", cupo: "", balance: scE.nombre, sinContador: true,
+               periodo: { tipo: "gestion", mes: "", anio: gS, texto: "Gestión " + gS }, resumen: "Estados financieros gestión " + gS + " · " + scE.nombre };
+    }
+    if (cliE && !pasEsRepartidor_(cliE)) {
+      var gO = String(c.eeffGestion || PAS_DEF.eeffGestion);
+      return { ok: true, monto: Number(c.precios.eeffOtros), servicio: "BALANCE", detalle: "BALANCE GENERAL", tipo: "eeff", cupo: "",
+               periodo: { tipo: "gestion", mes: "", anio: gO, texto: "Gestión " + gO }, resumen: "Estados financieros gestión " + gO };
+    }
+    var nitE = String(d.nit || "").replace(/\D/g, ""), gE = String(c.eeffGestion || PAS_DEF.eeffGestion);
+    var resE = nitE ? pasReservas_(gE)[nitE] : null;
+    if (resE && resE.exp > Date.now() && (!d.fase || Number(d.fase) === Number(resE.fase))) { var cr = pasCotEeff_(gE, resE.precio, resE.fase, resE.nombre); cr.reserva = { fase: resE.fase, nombre: resE.nombre || "", precio: resE.precio, exp: resE.exp, quedanSeg: Math.round((resE.exp - Date.now()) / 1000) }; return cr; }
+    var e = pasCupoActual_(c, nitE, nitE ? pasClienteCache_(nitE) : undefined, d.fase);
+    if (e.agotado) return { ok: false, error: "Se agotaron los cupos de balance de la gestión " + e.gestion + ". Escríbenos por WhatsApp." };
+    return pasCotEeff_(e.gestion, e.actual.precio, e.actual.n, e.actual.nombre);
+  }
+  if (s === "fact") {
+    // Meses a pagar: d.meses (varios), d.anio/d.mes (uno) o, si no viene nada, el mes en curso (como antes).
+    // Se puede pagar desde 24 meses atrás hasta el mes en curso; el mes siguiente solo si ya tiene pagado el mes en curso.
+    var pF = Number(c.precios.fact), hoyIdxF = hoy.anio * 12 + hoy.mes, hoyKF = hoy.anio + "-" + ("0" + hoy.mes).slice(-2);
+    var nitF = String(d.nit || "").replace(/\D/g, ""), explicito = false, kF = [];
+    if (Array.isArray(d.meses) && d.meses.length) { kF = d.meses.map(String).filter(function (k) { return /^\d{4}-\d{2}$/.test(k); }); explicito = true; }
+    else if (Number(d.anio) && Number(d.mes)) { kF = [Number(d.anio) + "-" + ("0" + Number(d.mes)).slice(-2)]; explicito = true; }
+    else kF = [hoyKF];
+    kF = kF.filter(function (k, i) { return kF.indexOf(k) === i; }).sort();
+    if (!kF.length) return { ok: false, error: "Marca al menos un mes." };
+    if (kF.length > PAS_MULTI_MAX) return { ok: false, error: "Puedes pagar hasta " + PAS_MULTI_MAX + " meses juntos. Escríbenos por WhatsApp y vemos tu caso." };
+    var yaF = explicito && nitF ? (pasHistorialCache_(nitF).facturacion || []) : [], listaF = [];
+    for (var iF = 0; iF < kF.length; iF++) {
+      var aF = Number(kF[iF].slice(0, 4)), mF = Number(kF[iF].slice(5, 7)), idxF = aF * 12 + mF, tF = PAS_MESES[mF - 1] + " " + aF;
+      if (mF < 1 || mF > 12) return { ok: false, error: "Elige un mes válido." };
+      if (idxF > hoyIdxF && !(idxF === hoyIdxF + 1 && yaF.indexOf(hoyKF) >= 0)) return { ok: false, error: "La suscripción de " + tF + " todavía no se puede pagar." };
+      if (idxF < hoyIdxF - 24) return { ok: false, error: "Ese mes es muy antiguo para pagarlo aquí. Escríbenos por WhatsApp." };
+      if (yaF.indexOf(kF[iF]) >= 0) return { ok: false, error: "Ya tenemos pagada tu suscripción de facturación de " + tF + "." + (kF.length > 1 ? " Desmárcala de la lista." : "") };
+      listaF.push({ anio: aF, mes: mF, texto: tF, enFecha: true, monto: pF });
+    }
+    var ultF = listaF[listaF.length - 1];
+    if (listaF.length === 1)
+      return { ok: true, monto: pF, servicio: "FACTURACIÓN", detalle: "SUSCRIPCIÓN FACTURACIÓN", tipo: "facturacion",
+               periodo: { tipo: "mes", mes: ultF.mes, anio: String(ultF.anio), texto: ultF.texto }, resumen: "Suscripción de facturación · " + ultF.texto, qrIncluido: true };
+    var rangoF = pasMesesTexto_(listaF);
+    return { ok: true, monto: pF * listaF.length, servicio: "FACTURACIÓN", detalle: "SUSCRIPCIÓN FACTURACIÓN", tipo: "facturacion", multi: listaF,
+             periodo: { tipo: "mes", mes: ultF.mes, anio: String(ultF.anio), texto: rangoF }, resumen: "Suscripción de facturación · " + rangoF + " (" + listaF.length + " meses)", qrIncluido: true };
+  }
+  return { ok: false, error: "Elige un servicio." };
+}
+// ---------------- Historial: meses ya recepcionados ----------------
+// Meses cubiertos ("AAAA-MM") por categoría. Cuenta todo menos rechazados y eliminados: los pagos en revisión
+// y los DEUDOR también, para no volver a cobrar ni sugerir ese mes.
+function pasHistorial_(nit, recs) {
+  var out = { declaracion: [], facturacion: [] }, vis = {};
+  (recs || portalRecepciones_(nit)).forEach(function (r) {
+    var cat = portalCat_(r); if (!out[cat]) return;
+    var k = portalPeriodoKey_(r); if (!/^\d{4}-\d{2}$/.test(k) || vis[cat + k]) return;
+    vis[cat + k] = 1; out[cat].push(k);
+  });
+  out.declaracion.sort(); out.facturacion.sort();
+  return out;
+}
+function pasHistorialCache_(nit) {
+  var h = pasCache_("hist_" + nit); if (h) return h;
+  h = pasHistorial_(nit); pasCachePut_("hist_" + nit, h, 300); return h;
+}
+var PAS_MULTI_MAX = 12;   // máximo de meses que se pueden pagar juntos en la pasarela
+function pasMesesTexto_(l) {   // [{anio, mes, texto}] → "Agosto, Septiembre y Octubre 2026"
+  var mismoAnio = l.every(function (p) { return p.anio === l[0].anio; });
+  var t = l.map(function (p) { return mismoAnio ? PAS_MESES[p.mes - 1] : p.texto; });
+  return (t.length > 1 ? t.slice(0, -1).join(", ") + " y " + t[t.length - 1] : t[0]) + (mismoAnio ? " " + l[0].anio : "");
+}
+// QR sin importe (el cliente escribe el monto): para totales que no tienen su propio QR, como varios meses juntos
+function pasQRLibre_() { var d = fsGet_("config/qr_libre"); return d && d.img ? d.img : ""; }
+function pasQR_(monto) {
+  var m = Math.round(Number(monto));
+  var d = fsGet_("config/qr_m" + m);
+  if (d && d.img) return d.img;
+  var q = fsGet_("config/pasarelaQR") || {};
+  return q["m" + m] || "";
+}
+
+// ---------------- Verificar comprobante con IA ----------------
+function pasVerificar(d) {
+  var cli = pasCliOExt_(String(d.nit || "").replace(/\D/g, ""));
+  if (!cli || !pasPermitido_(cli)) return { ok: false, error: "No podemos procesar tu pago en línea. Escríbenos por WhatsApp." };
+  var cot = pasCotizar(d);
+  if (!cot.ok) return cot;
+  if (d.aceptaTerminos !== true) return { ok: false, error: "Debes leer y aceptar los términos y condiciones del servicio." };
+  if (cot.tipo === "eeff" && d.aceptaUtilidad !== true) return { ok: false, error: "Debes aceptar la advertencia sobre la utilidad de tus estados financieros." };
+  var img = String(d.imagen || "");
+  if (img.indexOf("data:") !== 0) return { ok: false, error: "Sube la captura o el PDF del comprobante." };
+  if (img.length > 3500000) return { ok: false, error: "La imagen es muy pesada. Toma una captura más pequeña." };
+  // Si el cliente sube el comprobante con la reserva vigente, se le dan 15 minutos más para terminar
+  if (cot.tipo === "eeff") {
+    try {
+      var nitR = String(d.nit || "").replace(/\D/g, ""), pR = PropertiesService.getScriptProperties(), rr = pR.getProperty("res_" + nitR);
+      if (rr) { rr = JSON.parse(rr); if (rr.exp > Date.now() && rr.exp < Date.now() + 15 * 60000) { rr.exp = Date.now() + 15 * 60000; pR.setProperty("res_" + nitR, JSON.stringify(rr)); } }
+    } catch (e) {}
+  }
+  var lect = pasLeerComprobante_(img);
+  var c = pasCfg(), checks = [], motivos = [];
+  var x = lect.data || {};
+  // Balances: si el cliente tenía su cupo reservado y pagó dentro de la reserva, vale el precio reservado
+  if (cot.tipo === "eeff" && !lect.error) {
+    var gV = String(c.eeffGestion || PAS_DEF.eeffGestion), resV = pasReservas_(gV)[String(d.nit || "").replace(/\D/g, "")];
+    if (resV) {
+      var tPago = pasMomentoPago_(x.fecha, x.hora);
+      var dentro = tPago ? tPago <= resV.exp + 10 * 60000 : (Date.now() - resV.creado < 24 * 3600000);
+      var cotR = pasAplicarExtras_(pasCotEeff_(gV, resV.precio, resV.fase, resV.nombre), d);
+      if (dentro && Math.abs(pasNum_(x.importe) - cotR.monto) < 0.01) { cot = cotR; cot.reservaRespetada = true; }
+    }
+  }
+  if (lect.error) motivos.push("No se pudo leer el comprobante");
+  // 1) Monto
+  var leido = pasNum_(x.importe);
+  var okMonto = !lect.error && Math.abs(leido - cot.monto) < 0.01;
+  checks.push({ label: "Monto pagado", valor: leido ? ("Bs " + pasFmt_(leido)) : "No se ve", ok: okMonto, nota: okMonto ? "Coincide" : ("Debía ser Bs " + pasFmt_(cot.monto)) });
+  if (!okMonto) motivos.push("Monto no coincide");
+  // 2) Cuenta destino
+  var claves = (c.destinoClaves || []).filter(function (k) { return String(k).trim(); });
+  // Se compara palabra por palabra y sin importar el orden ni las tildes: "MARIA SOLEDAD MASAPAIJA CHARIMO"
+  // coincide con "MASAPAIJA CHARIMO MARIA SOLEDAD". Basta que aparezcan casi todas las palabras de la clave.
+  var norm = function (t) { return String(t || "").toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Z0-9]+/g, " ").trim(); };
+  var textoTodo = " " + norm(JSON.stringify(x)) + " ";
+  var okDest = !claves.length || claves.some(function (k) {
+    var pal = norm(k).split(" ").filter(function (w) { return w.length >= 2; });
+    if (!pal.length) return false;
+    var hay = pal.filter(function (w) { return textoTodo.indexOf(" " + w + " ") >= 0 || (/^\d{3,}$/.test(w) && textoTodo.indexOf(w) >= 0); }).length;
+    return pal.length <= 2 ? hay === pal.length : hay >= pal.length - 1;
+  });
+  // N° de cuenta y banco configurados en el panel
+  var ctaCfg = String(c.destinoCuenta || "").replace(/\D/g, ""), bancoCfg = norm(c.destinoBanco || "");
+  var ctaLeida = String(x.cuentaDestino || "").replace(/[^\d*xX•]/g, ""), ctaDig = ctaLeida.replace(/\D/g, "");
+  var ctaEstado = "";   // "ok" | "otra" | "" (no se ve en el comprobante)
+  if (ctaCfg.length >= 4) {
+    var ult4 = ctaCfg.slice(-4), todoDig = textoTodo.replace(/\D/g, " ");
+    if (ctaDig.length >= 4) ctaEstado = (ctaDig === ctaCfg || ctaCfg.slice(-ctaDig.length) === ctaDig || ctaDig.slice(-4) === ult4) ? "ok" : "otra";
+    else if (todoDig.indexOf(ctaCfg) >= 0 || new RegExp("(^|\\D)" + ult4 + "(\\D|$)").test(textoTodo)) ctaEstado = "ok";
+  }
+  var bancoOk = !!bancoCfg && norm(c.destinoBanco).split(" ").filter(function (w) { return w.length >= 3 && ["BANCO", "BCO", "DEL", "LOS"].indexOf(w) < 0; }).some(function (w) { return textoTodo.indexOf(" " + w + " ") >= 0; });
+  if (bancoCfg && !bancoOk) {   // siglas: "Banco Nacional de Bolivia" = BNB
+    var sig = bancoCfg.split(" ").filter(function (w) { return ["DE", "DEL", "LA", "LOS", "Y"].indexOf(w) < 0; }).map(function (w) { return w.charAt(0); }).join("");
+    if (sig.length >= 3 && textoTodo.indexOf(" " + sig + " ") >= 0) bancoOk = true;
+  }
+  // El nombre del titular o el N° de cuenta confirman la cuenta; una cuenta distinta visible la rechaza
+  okDest = ctaEstado === "otra" ? false : (okDest || ctaEstado === "ok");
+  var notaDest = !okDest ? (ctaEstado === "otra" ? "Otro N° de cuenta" : "No es la cuenta de CONTAX") : (ctaEstado === "ok" ? "Titular y cuenta correctos" : "Titular correcto");
+  checks.push({ label: "Cuenta destino", valor: (x.destino || "—") + (ctaLeida ? " · " + ctaLeida : ""), ok: okDest && !lect.error, nota: notaDest });
+  if (!okDest) motivos.push("Cuenta destino distinta");
+  if (bancoCfg) checks.push({ label: "Banco destino", valor: x.bancoDestino || (bancoOk ? c.destinoBanco : "No se ve"), ok: true, nota: bancoOk ? "Coincide" : "Informativo" });
+  // 3) Fecha
+  var f = pasFecha_(x.fecha), hoy = pasHoy_();
+  var dias = f ? Math.round((new Date(hoy.iso + "T00:00:00") - new Date(f + "T00:00:00")) / 86400000) : null;
+  var okFecha = dias !== null && dias >= -1 && dias <= PAS.diasMaxComprobante;
+  checks.push({ label: "Fecha del pago", valor: [x.fecha, x.hora].filter(String).join(" · ") || "No se ve", ok: okFecha, nota: okFecha ? "Reciente" : "Fecha no válida" });
+  if (!okFecha) motivos.push("Fecha del comprobante");
+  // 4) N° de operación no usado
+  var nro = String(x.nroOperacion || "").replace(/\s/g, "");
+  var usado = nro ? fsQuery_("recepciones", [["compNroOperacion", "EQUAL", nro]], 1).length > 0 : false;
+  var okNro = !!nro && !usado;
+  checks.push({ label: "N° de operación", valor: nro || "No se ve", ok: okNro, nota: usado ? "Ya fue usado" : (nro ? "No usado antes" : "Falta") });
+  if (!okNro) motivos.push(usado ? "Comprobante ya usado" : "Sin N° de operación");
+  // 5) Depositante (informativo)
+  checks.push({ label: "Depositante", valor: x.depositante || "—", ok: true, nota: "Informativo" });
+
+  var aprobado = motivos.length === 0, revisionNuevos = false;
+  if (cot.tipo === "eeff" && cot.cupo) {
+    var infN = pasBalInfo_(c, Number(cot.cupo) - 1);
+    if (infN.nitDesde) { revisionNuevos = true; aprobado = false; motivos.push("Balance ¡Nuevos!: verificar en Impuestos Nacionales la fecha de apertura del NIT"); }
+  }
+  var token = Utilities.getUuid();
+  pasCachePut_("v_" + token, { nit: String(d.nit).replace(/\D/g, ""), cot: cot, x: x, motivos: motivos, aprobado: aprobado, img: img }, 1800);
+  return { ok: true, token: token, aprobado: aprobado, revisionNuevos: revisionNuevos, checks: checks, motivos: motivos, monto: cot.monto, resumen: cot.resumen };
+}
+// Fecha y hora del comprobante (hora de Bolivia) en milisegundos; null si no se pudo leer la hora
+function pasMomentoPago_(fecha, hora) {
+  var f = pasFecha_(fecha), h = String(hora || "").match(/(\d{1,2}):(\d{2})/);
+  if (!f || !h) return null;
+  var t = new Date(f + "T" + ("0" + h[1]).slice(-2) + ":" + h[2] + ":00-04:00").getTime();
+  return isNaN(t) ? null : t;
+}
+// Modelos de Gemini para leer comprobantes. Google retira modelos con el tiempo, por eso se usan los
+// alias "latest" (siempre apuntan al modelo vigente) y, de respaldo, los Flash más nuevos que tenga la clave.
+function pasModelosIA_(key, preferido) {
+  var lista = [];
+  var pref = String(preferido || "").trim();
+  if (pref && pref !== "auto") lista.push(pref);
+  lista.push("gemini-flash-lite-latest", "gemini-flash-latest");
+  var extra = pasCache_("ia_modelos");
+  if (!extra) {
+    extra = [];
+    try {
+      var r = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=" + encodeURIComponent(key), { muteHttpExceptions: true });
+      if (r.getResponseCode() === 200) {
+        var ver = function (n) { var m = n.match(/gemini-(\d+)(?:\.(\d+))?/); return m ? Number(m[1]) * 100 + Number(m[2] || 0) : 0; };
+        extra = (JSON.parse(r.getContentText()).models || [])
+          .filter(function (x) { return (x.supportedGenerationMethods || []).indexOf("generateContent") >= 0; })
+          .map(function (x) { return x.name.replace("models/", ""); })
+          .filter(function (n) { return /^gemini-\d+(\.\d+)?-flash(-lite)?$/.test(n); })
+          .sort(function (a, b) { return ver(b) - ver(a) || (/lite/.test(a) ? -1 : 1); })
+          .slice(0, 4);
+      }
+    } catch (e) {}
+    pasCachePut_("ia_modelos", extra, 21600);
+  }
+  extra.forEach(function (m) { lista.push(m); });
+  return lista.filter(function (m, i, a) { return m && a.indexOf(m) === i; });
+}
+function pasLeerComprobante_(dataUrl) {
+  var prompt = "Eres un asistente contable en Bolivia. El archivo (imagen o PDF) es un comprobante de pago QR o transferencia bancaria. " +
+    "Responde ÚNICAMENTE con un JSON válido (sin texto extra, sin ```), con estas claves exactas: " +
+    '{"banco":"","bancoDestino":"","importe":"","moneda":"","depositante":"","destino":"","cuentaDestino":"","fecha":"","hora":"","nroOperacion":"","glosa":"","pareceEditado":false}. ' +
+    "importe solo el número (ej. 50.00). fecha en formato dd/mm/aaaa. destino = nombre del beneficiario. cuentaDestino = número de cuenta del beneficiario tal como aparece (con asteriscos si está oculto). banco = banco o app desde donde se pagó; bancoDestino = banco del beneficiario si aparece. " +
+    "pareceEditado=true si ves señales de que la imagen fue alterada. Si un dato no aparece, cadena vacía.";
+  return pasIALeer_(dataUrl, prompt, "Comprobante");
+}
+// Lee una imagen o PDF con Gemini y devuelve { data: JSON } o { error }
+function pasIALeer_(dataUrl, prompt, etiqueta) {
+  var app = pasCfgApp();
+  var key = String(app.visionKey || app.aiKey || app.geminiKey || "").trim();
+  if (!key) return { error: "sin_clave" };
+  var mime = (dataUrl.match(/^data:([^;]+);base64,/) || [])[1] || "image/jpeg";
+  var b64 = dataUrl.replace(/^data:[^;]+;base64,/, "");
+  // Rápido: sin "pensamiento" (thinkingBudget 0) y respuesta directa en JSON. Con una clave de pago
+  // (facturación activa en Google AI Studio) no hay esperas por límite de uso.
+  var contents = [{ role: "user", parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: b64 } }] }];
+  var modelos = pasModelosIA_(key, app.visionModel);
+  var t0 = Date.now(), intentos = [];
+  for (var i = 0; i < modelos.length; i++) {
+    var gen = { temperature: 0.1, maxOutputTokens: 600, responseMimeType: "application/json" };
+    if (/2\.5-flash/.test(modelos[i])) gen.thinkingConfig = { thinkingBudget: 0 };
+    var body = JSON.stringify({ contents: contents, generationConfig: gen });
+    for (var t = 0; t < 1; t++) {
+      var r = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models/" + modelos[i] + ":generateContent?key=" + encodeURIComponent(key),
+        { method: "post", contentType: "application/json", payload: body, muteHttpExceptions: true });
+      var code = r.getResponseCode();
+      intentos.push(modelos[i] + ":" + code);
+      if (code === 200) {
+        var j = JSON.parse(r.getContentText());
+        var txt = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map(function (p) { return p.text || ""; }).join("").trim();
+        txt = txt.replace(/^```json\s*/i, "").replace(/^```\s*/, "").replace(/```\s*$/, "").trim();
+        var ms = Date.now() - t0;
+        console.log((etiqueta || "Archivo") + " leído con " + modelos[i] + " en " + ms + " ms (" + intentos.join(", ") + ")");
+        try { return { data: JSON.parse(txt), ms: ms, modelo: modelos[i] }; } catch (e) { var m = txt.match(/\{[\s\S]*\}/); if (m) { try { return { data: JSON.parse(m[0]), ms: ms, modelo: modelos[i] }; } catch (e2) {} } }
+        return { error: "no_interpretado" };
+      }
+      // Sobrecarga, límite o modelo retirado: se pasa enseguida al siguiente modelo (sin esperas)
+      if (code === 404) pasCacheDel_("ia_modelos");
+      break;
+    }
+  }
+  console.warn("IA no disponible: " + intentos.join(", ") + " en " + (Date.now() - t0) + " ms");
+  return { error: "ia_no_disponible" };
+}
+
+// ---------------- Confirmar: registrar recepción ----------------
+function pasConfirmar(token) {
+  var v = pasCache_("v_" + token);
+  if (!v) return { ok: false, error: "La verificación venció. Vuelve a subir el comprobante." };
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    if (pasCache_("hecho_" + token)) return pasCache_("hecho_" + token);
+    var cli = pasCliOExt_(v.nit);
+    if (!cli || !pasPermitido_(cli)) return { ok: false, error: "No podemos procesar tu pago en línea. Escríbenos por WhatsApp." };
+    var x = v.x || {}, cot = v.cot, hoy = pasHoy_();
+    var nro = String(x.nroOperacion || "").replace(/\s/g, "");
+    if (v.aprobado && nro && fsQuery_("recepciones", [["compNroOperacion", "EQUAL", nro]], 1).length) { v.aprobado = false; v.motivos = ["Comprobante ya usado"]; }
+    var cu = v.cumple || null;
+    if (cu && pasCumpleUsado_(v.nit, cu.doc, cu.anio)) return { ok: false, error: "El beneficio de cumpleaños ya se usó este año." };
+    var nroRec = fsContador_("nextRecep", 7048);
+    var nroCom = fsContador_("nextRecibo", 7784);
+    var url = "";
+    try { url = pasGuardarDrive_(v.img, v.nit + "_" + hoy.iso + "_" + nroRec + (cu ? "_documento_cumple" : "")); } catch (e) {}
+    var estadoPas = v.aprobado ? "aprobado" : "revision";
+    var rec = {
+      nroRecepcion: nroRec, nroComprobante: nroCom,
+      fechaISO: new Date().toISOString(), fecha: hoy.fecha, hora: hoy.hora, dia: ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"][Number(Utilities.formatDate(new Date(), "America/La_Paz", "u")) % 7],
+      clienteId: cli.codigoId, clienteNombre: cli.nombre, nit: v.nit, ultimoDigitoNit: v.nit.slice(-3),
+      clienteCelular: cli.celular, clienteCorreo: cli.correo, tipoContribuyente: cli.tipo, rubro: cli.brinda,
+      actividad: cli.actP, aperturaNit: cli.fechaNit, matriculaComercio: cli.estMat,
+      servicio: cot.servicio, servicioNombre: cot.servicio, detalleServicio: cot.detalle,
+      mesRecepcion: cot.periodo.texto, periodoTipo: cot.periodo.tipo, periodoMes: cot.periodo.mes, periodoAnio: cot.periodo.anio,
+      anio: cot.periodo.anio, mesPago: PAS_MESES[hoy.mes - 1] + " " + hoy.anio, fechaPago: hoy.iso,
+      importe: cot.monto, tipoPago: cu ? "CUMPLEAÑOS" : (cot.saldo && !(cot.monto > 0) ? "BILLETERA" : "QR"), atencion: "PASARELA",
+      comentarios: cu ? "Mes de cumpleaños sin cobro (" + cu.tipoDoc + " verificado por IA, nació el " + cu.fechaNac + ")" : (cli.externo ? "NO CLIENTE (Balance Independiente) · registrar en la Base de Datos · C.I. " + cli.ci + " · " : cot.sinContador ? "CLIENTE INACTIVO (Balance Independiente) · " : "") + (v.aprobado ? "Pago por pasarela (verificado por IA)" : ("Pasarela en revisión: " + v.motivos.join(", "))),
+      clienteExterno: !!cli.externo, clienteCI: cli.ci || "", sinContador: !!cot.sinContador,
+      compBanco: x.banco || "", compNroOperacion: nro, compDepositante: x.depositante || "", compUrl: cu ? "" : url,
+      tipo: cot.tipo, balanceNombre: cot.balance || "", estado: "pendiente", estadoDeuda: "sin_deuda",
+      reciboNro: String(nroCom), reciboEnviado: false,
+      registradoPorUid: "", registradoPorNombre: "Pasarela (cliente)", origen: "pasarela",
+      terminosAceptados: { servicio: cot.tipo, version: PAS_TERMINOS_VERSION, fecha: hoy.iso + " " + hoy.hora, advertenciaUtilidad: cot.tipo === "eeff" },
+      pasarela: { estado: estadoPas, motivos: v.motivos, montoEsperado: cot.monto, montoLeido: pasNum_(x.importe), leido: x, cupo: cot.cupo || "" },
+      _upd: Date.now()
+    };
+    if (cu) {
+      rec.cumple = true; rec.cumpleAnio = cu.anio; rec.cumpleDoc = cu.doc; rec.cumpleTipoDoc = cu.tipoDoc; rec.cumpleFechaNac = cu.fechaNac;
+      rec.cumpleNombreDoc = cu.nombreDoc; rec.cumpleFotoUrl = url; rec.cumpleRevision = "pendiente"; rec.cumplePrecioNormal = cu.precioNormal;
+      try { pasGuardarNacimiento_(cli, cu.fechaNac); } catch (e) { console.error(e); }
+    }
+    var premios = [];
+    if (v.aprobado && !cu) { try { premios = pasPremiosGanados_(cot); } catch (e) { console.error(e); } }
+    if (premios.length) { rec.premios = premios; rec.premiosEntregado = false; }
+    if (cot.ref) { rec.referidoCodigo = cot.ref.codigo; rec.referidoPor = cot.ref.nombreRef; rec.referidoPrecioNormal = cot.montoNormal; rec.comentarios += " · " + REF_PCT + " % de descuento con el código " + cot.ref.codigo + " (" + cot.ref.nombreRef + ")"; }
+    if (cot.saldo) { rec.saldoUsado = cot.saldo.total; rec.saldoUsadoRef = cot.saldo.ref; rec.saldoUsadoCash = cot.saldo.cash; rec.comentarios += " · Bs " + cot.saldo.total + " pagados con la billetera CONTAX"; }
+    // Varios meses en un solo comprobante: una recepción por mes (cada una con su N°, su importe y su período),
+    // unidas por pagoGrupo. Así cada mes aparece al filtrar la recepción de ese período.
+    var todas = [rec];
+    if (cot.multi && cot.multi.length > 1) {
+      var base = JSON.stringify(rec), nM = cot.multi.length, grupo = "P" + nroRec;
+      todas = cot.multi.map(function (p, i) {
+        var r = JSON.parse(base);
+        if (i > 0) { r.nroRecepcion = fsContador_("nextRecep", 7048); r.nroComprobante = fsContador_("nextRecibo", 7784); r.reciboNro = String(r.nroComprobante); }
+        r.mesRecepcion = p.texto; r.periodoMes = p.mes; r.periodoAnio = String(p.anio); r.anio = String(p.anio); r.importe = p.monto;
+        r.pagoGrupo = { id: grupo, orden: i + 1, meses: nM, total: cot.monto, periodos: cot.periodo.texto };
+        r.comentarios += " · Pago de " + nM + " meses (" + cot.periodo.texto + ") en un solo comprobante de Bs " + pasFmt_(cot.monto) + " · " + (i + 1) + " de " + nM;
+        if (i > 0) delete r.premios;
+        return r;
+      });
+    }
+    todas.forEach(function (r) { fsCreate_("recepciones", r); });
+    pasCacheDel_("hist_" + v.nit);
+    var ex = { cashback: 0 };
+    if (!cli.externo) { try { ex = pasExtrasConfirmados_(v, cli, cot, nroRec); } catch (e) { console.error(e); } }
+    if (cot.tipo === "eeff") {
+      try { PropertiesService.getScriptProperties().deleteProperty("res_" + v.nit); } catch (e) {}
+      if (v.aprobado && !cot.sinContador) { try { pasContarEeff_(cot.periodo.anio, cot.monto); } catch (e) { console.error(e); } }
+    }
+    if (v.aprobado && !cot.sinContador) { try { pasReactivar_(cli, cot); } catch (e) { console.error(e); } try { pasSuscActualizar_(cli, cot); } catch (e) { console.error(e); } }
+    if (cli.externo || cot.sinContador) { try { fsUpsert_("noclientes/" + v.nit, { estado: v.aprobado ? "pagado" : "pago_en_revision", nroRecepcion: nroRec, importe: cot.monto, pagoISO: new Date().toISOString(), _upd: Date.now() }); } catch (e) { console.error(e); } }
+    var enviado = false;
+    if (v.aprobado && cli.correo) todas.forEach(function (rx) {
+      try {
+        enviarRecibo({
+          action: "recibo", to: cli.correo, nombre: cli.nombre, nit: v.nit, idCliente: cli.codigoId, celular: cli.celular, correo: cli.correo,
+          tipoContribuyente: cli.tipo, rubro: cli.brinda, actividad: cli.actP, aperturaNit: cli.fechaNit, matricula: cli.estMat,
+          nroRecepcion: rx.nroRecepcion, nroRecibo: rx.nroComprobante, dia: rec.dia, fecha: hoy.fecha, hora: hoy.hora, mes: rx.mesRecepcion,
+          tipoServicio: cot.servicio, detalleServicio: cot.detalle, importe: rx.importe, formaPago: cu ? "SIN COBRO (MES DE CUMPLEAÑOS)" : (cot.saldo ? (cot.monto > 0 ? "QR + BILLETERA CONTAX (Bs " + cot.saldo.total + ")" : "BILLETERA CONTAX") : "QR"), atencion: "PASARELA", comentarios: rx.pagoGrupo ? "Pago de " + rx.pagoGrupo.meses + " meses (" + rx.pagoGrupo.periodos + ") en un solo comprobante de Bs " + pasFmt_(rx.pagoGrupo.total) + " · " + rx.pagoGrupo.orden + " de " + rx.pagoGrupo.meses : "",
+          terminos: (cot.sinContador ? PAS_TERMINOS.sinContador.concat(PAS_TERMINOS.eeff.filter(function (t) { return !PAS_TER_SOLO_CUPOS.test(t); })) : (PAS_TERMINOS[cot.tipo] || [])).concat(cot.tipo === "eeff" ? PAS_ADVERTENCIA_EEFF : []),
+          premios: rx === todas[0] ? premios : [], terminosTitulo: "Términos y condiciones aceptados (" + cot.servicio + ")",
+          empresa: (pasCfgApp().company || "CONTAX - Contabilidad e Impuestos")
+        });
+        enviado = true;
+      } catch (e) {}
+    });
+    var out = { ok: true, cumple: !!cu, premios: premios, estado: estadoPas, nroRecepcion: nroRec, nros: todas.map(function (r) { return r.nroRecepcion; }), meses: todas.length, resumen: cot.resumen, monto: cot.monto, correoEnviado: enviado, correo: pasOcultar_(cli.correo, "mail"),
+                codigo: cli.externo ? "" : refCodigo_(cli), cashback: ex.cashback || 0, conReferido: !!cot.ref, refPorNombre: cot.ref ? cot.ref.nombreRef : "", saldoUsado: cot.saldo ? cot.saldo.total : 0 };
+    pasCachePut_("hecho_" + token, out, 1800);
+    return out;
+  } finally { lock.releaseLock(); }
+}
+// ---------------- Referidos, billetera y cashback ----------------
+// Código de cada cliente: CONTAX-<Código de ID>. Un cliente NUEVO (sin pagos de declaración ni facturación) que paga su
+// declaración con un código paga la MITAD. Quien lo refirió recibe en su billetera el precio completo del plan que eligió el
+// nuevo, recién cuando el nuevo ya tiene 2 meses pagados. El saldo de referidos sirve para cualquier servicio o se retira
+// en efectivo (lo aprueba el equipo en el Panel).
+// Cashback: 5 % (Plan Estándar) o 10 % (Plan Premium) de cada declaración pagada y verificada en la pasarela. Solo sirve
+// para balances; no vence, pero no se puede usar mientras el cliente esté de baja y se pierde si sigue de baja 6 meses.
+var REF_PREFIJO = "CONTAX-", REF_PCT = 50, CASH_PCT = { estandar: 5, premium: 10 }, CASH_BAJA_DIAS = 183;
+function refR2_(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+function refCodigo_(cli) { var n = cli ? String(cli.codigoId || "").replace(/\D/g, "") : ""; return n ? REF_PREFIJO + Number(n) : ""; }
+function refNorm_(t) { var n = String(t || "").toUpperCase().replace(/\s/g, "").replace(/^CONTAX-?/, ""); return /^\d{1,7}$/.test(n) ? String(Number(n)) : ""; }
+function pasClientePorCodigo_(id) {
+  if (!id) return null;
+  var k = "cod_" + id, nc = pasCache_(k);
+  if (nc && nc.nit) { var cc = pasClienteCache_(nc.nit); if (cc) { cc.nitBuscado = nc.nit; return cc; } }
+  var campos = pasCamposBD_(), hN = campos.nit || "2. NIT", docs = [];
+  [campos.codigoId, "1. Codigo de ID"].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).some(function (h) {
+    docs = fsQuery_("bdclientes", [[h, "EQUAL", id]], 2);
+    if (!docs.length) docs = fsQuery_("bdclientes", [[h, "EQUAL", Number(id)]], 2);
+    return docs.length > 0;
+  });
+  if (!docs.length) return null;
+  var nit = String(docs[0].data[hN] == null ? "" : docs[0].data[hN]).replace(/\D/g, "");
+  if (!nit) return null;
+  pasCachePut_(k, { nit: nit }, 3600);
+  var cli = pasClienteCache_(nit); if (cli) cli.nitBuscado = nit;
+  return cli;
+}
+// ¿Este NIT puede pagar con código de referido? Devuelve { ref } o { error }. Sin código escrito usa el que dejó al registrarse.
+function refAplicable_(nit, codigoTxt) {
+  var doc = fsGet_("referidos/" + nit);
+  if (doc && (doc.estado === "primer_pago" || doc.estado === "liberado")) return { error: codigoTxt ? "Ya usaste un código de referido en tu primer pago." : "" };
+  var id = refNorm_(codigoTxt) || (doc && doc.estado === "registrado" ? refNorm_(doc.codigo) : "");
+  if (!id) return { error: codigoTxt ? "Ese código no es válido. Debe ser como CONTAX-245." : "" };
+  var ant = pasAntiguedad_(nit);
+  if (ant.pagos > 0) return { error: "El código de referido es solo para tu primer pago como cliente nuevo." };
+  var r = pasClientePorCodigo_(id);
+  if (!r || !pasPermitido_(r)) return { error: "No encontramos ese código. Revísalo con quien te lo pasó." };
+  if (r.nitBuscado === nit) return { error: "No puedes usar tu propio código." };
+  return { ref: { codigo: REF_PREFIJO + id, nitRef: r.nitBuscado, nombreRef: r.nombre } };
+}
+// Billetera del cliente (billetera/{nit}). Aplica la regla del cashback para clientes de baja.
+function pasBilletera_(nit, cli) {
+  var b = fsGet_("billetera/" + nit) || {};
+  var o = { saldoRef: refR2_(b.saldoRef), saldoCash: refR2_(b.saldoCash), retenido: refR2_(b.retenido), movs: b.movs || [], inactivoDesde: b.inactivoDesde || "" };
+  cli = cli || pasClienteCache_(nit);
+  var baja = cli ? pasInactivo_(cli) || pasGrupoEstado_(cli.estado) === "lista_negra" || pasGrupoEstado_(cli.estado) === "nit_baja" : false;
+  if (baja && o.saldoCash > 0) {
+    if (!o.inactivoDesde) { o.inactivoDesde = new Date().toISOString(); try { fsUpsert_("billetera/" + nit, { inactivoDesde: o.inactivoDesde, _upd: Date.now() }); } catch (e) {} }
+    else if (Date.now() - Date.parse(o.inactivoDesde) > CASH_BAJA_DIAS * 86400000) {
+      try { billeteraMover_(nit, cli && cli.nombre, { cash: -o.saldoCash }, "perdido", "Cashback perdido: más de 6 meses de baja"); } catch (e) {}
+      o.saldoCash = 0;
+    }
+  } else if (!baja && o.inactivoDesde) { o.inactivoDesde = ""; try { fsUpsert_("billetera/" + nit, { inactivoDesde: "", _upd: Date.now() }); } catch (e) {} }
+  o.cashUsable = baja ? 0 : o.saldoCash;
+  return o;
+}
+// Suma o resta saldos y anota el movimiento. Quien la llama debe tener el candado (LockService) si hace falta.
+function billeteraMover_(nit, nombre, cambios, tipo, detalle) {
+  var b = fsGet_("billetera/" + nit) || {}, mov = { f: new Date().toISOString(), t: tipo, d: String(detalle || "").slice(0, 200) };
+  var o = { saldoRef: refR2_(b.saldoRef), saldoCash: refR2_(b.saldoCash), retenido: refR2_(b.retenido) };
+  if (cambios.ref) { o.saldoRef = refR2_(o.saldoRef + cambios.ref); mov.ref = refR2_(cambios.ref); }
+  if (cambios.cash) { o.saldoCash = refR2_(o.saldoCash + cambios.cash); mov.cash = refR2_(cambios.cash); }
+  if (cambios.ret) o.retenido = refR2_(o.retenido + cambios.ret);
+  if (o.saldoRef < 0 || o.saldoCash < 0 || o.retenido < 0) throw new Error("Saldo insuficiente.");
+  var movs = [mov].concat(b.movs || []).slice(0, 200);
+  fsUpsert_("billetera/" + nit, { nit: nit, nombre: nombre || b.nombre || "", saldoRef: o.saldoRef, saldoCash: o.saldoCash, retenido: o.retenido, movs: movs, _upd: Date.now() });
+  return o;
+}
+// Aplica el código de referido y el saldo de la billetera a una cotización (decl, balances y facturación)
+function pasAplicarExtras_(cot, d) {
+  if (!cot || !cot.ok) return cot;
+  if (cot.multi) return cot;   // varios meses juntos: sin código de referido ni billetera
+  var nit = String(d.nit || "").replace(/\D/g, "");
+  if (!nit) return cot;
+  if (cot.tipo === "declaracion") {
+    var rf = refAplicable_(nit, d.ref);
+    if (rf.ref) {
+      cot.montoNormal = cot.monto; cot.monto = Math.round(cot.monto * (100 - REF_PCT) / 100);
+      cot.ref = { codigo: rf.ref.codigo, nitRef: rf.ref.nitRef, nombreRef: rf.ref.nombreRef, premio: cot.montoNormal, plan: cot.plan };
+      cot.resumen += " · " + REF_PCT + " % con el código " + rf.ref.codigo;
+    } else if (rf.error) cot.refError = rf.error;
+  }
+  if (d.usarSaldo === true && cot.monto > 0) {
+    var b = pasBilletera_(nit), usaCash = cot.tipo === "eeff" && !cot.sinContador;
+    var uRef = Math.min(b.saldoRef, cot.monto), uCash = usaCash ? Math.min(b.cashUsable, cot.monto - uRef) : 0;
+    var total = Math.floor(uRef + uCash + 0.0001);   // el saldo se usa en bolivianos enteros (así existe el QR del resto)
+    if (total < uRef) uRef = total;
+    uCash = refR2_(total - uRef);
+    if (total > 0) {
+      cot.saldo = { ref: refR2_(uRef), cash: uCash, total: total };
+      cot.montoAntesSaldo = cot.monto; cot.monto = refR2_(cot.monto - total);
+      cot.resumen += " · Bs " + total + " de tu billetera";
+    }
+  }
+  return cot;
+}
+// Pago cubierto 100 % con la billetera: se recepciona sin comprobante
+function pasSaldoPagar(d) {
+  var nit = String(d.nit || "").replace(/\D/g, ""), cli = pasClienteCache_(nit);
+  if (!cli || cli.externo || !pasPermitido_(cli)) return { ok: false, error: "No podemos procesar tu pago en línea. Escríbenos por WhatsApp." };
+  if (d.aceptaTerminos !== true) return { ok: false, error: "Debes leer y aceptar los términos y condiciones del servicio." };
+  d.usarSaldo = true;
+  var cot = d.servicio === "eeff" ? pasReservar(d) : pasCotizar(d);
+  if (!cot.ok) return cot;
+  if (!cot.saldo || cot.monto > 0) return { ok: false, error: "Tu saldo no alcanza para todo el pago. Paga el resto con el QR." };
+  var token = Utilities.getUuid();
+  pasCachePut_("v_" + token, { nit: nit, cot: cot, x: {}, motivos: [], aprobado: true, img: "" }, 1800);
+  return pasConfirmar(token);
+}
+// Después de guardar la recepción en pasConfirmar: referidos, saldo usado y cashback
+function pasExtrasConfirmados_(v, cli, cot, nroRec) {
+  var nit = v.nit, out = { cashback: 0 };
+  if (cot.saldo && cot.saldo.total > 0) {
+    try { billeteraMover_(nit, cli.nombre, { ref: -cot.saldo.ref, cash: -cot.saldo.cash }, "uso", "Pago de " + cot.resumen.split(" · ")[0] + " (recepción N° " + nroRec + ")"); }
+    catch (e) { console.error(e); try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "billetera_error", nombre: cli.nombre, detalle: "No se pudo descontar Bs " + cot.saldo.total + " de la billetera (recepción " + nroRec + "): " + e.message, porUid: "pasarela", porNombre: "Pasarela de pagos" }); } catch (e2) {} }
+  }
+  try { pasRefConfirmado_(nit, cli, cot, nroRec); } catch (e) { console.error(e); }
+  if (v.aprobado && cot.tipo === "declaracion" && CASH_PCT[cot.plan] && cot.monto > 0) {
+    var cb = refR2_(cot.monto * CASH_PCT[cot.plan] / 100);
+    if (cb > 0) { try { billeteraMover_(nit, cli.nombre, { cash: cb }, "cash", "Cashback " + CASH_PCT[cot.plan] + " % · " + cot.resumen.split(" · ")[0]); out.cashback = cb; } catch (e) { console.error(e); } }
+  }
+  return out;
+}
+function pasRefConfirmado_(nit, cli, cot, nroRec) {
+  if (cot.ref) {
+    fsUpsert_("referidos/" + nit, { nitNuevo: nit, nombreNuevo: cli.nombre, codigo: cot.ref.codigo, nitRef: cot.ref.nitRef, nombreRef: cot.ref.nombreRef,
+      estado: "primer_pago", plan: cot.ref.plan || "", premio: cot.ref.premio, pagoNuevo: cot.monto, recPrimer: nroRec, fechaPrimerPago: new Date().toISOString(), _upd: Date.now() });
+    var rC = pasClienteCache_(cot.ref.nitRef);
+    refAvisar_(rC, "¡Alguien usó tu código " + cot.ref.codigo + "!",
+      "Hola " + (rC && rC.nombre || "") + ":\n\n" + cli.nombre + " acaba de pagar su primera declaración con tu código " + cot.ref.codigo + ".\n\n" +
+      "Cuando pague su segundo mes recibirás Bs " + pasFmt_(cot.ref.premio) + " en tu billetera CONTAX. Puedes usarlos para pagar tus servicios o pedir el retiro en efectivo.\n\n¡Gracias por recomendarnos!");
+  } else if (cot.tipo === "declaracion") refRevisar_(nit);
+}
+// Si el nuevo ya tiene 2 meses pagados, el premio pasa a la billetera de quien lo refirió
+function refRevisar_(nitNuevo) {
+  var doc = fsGet_("referidos/" + nitNuevo);   // se relee siempre (con el candado) para no pagar dos veces
+  if (!doc || doc.estado !== "primer_pago") return false;
+  if (pasAntiguedad_(nitNuevo).pagos < 2) return false;
+  var rC = pasClienteCache_(doc.nitRef);
+  billeteraMover_(doc.nitRef, rC && rC.nombre || doc.nombreRef, { ref: Number(doc.premio) || 0 }, "ref", "Premio por recomendar a " + doc.nombreNuevo);
+  fsUpsert_("referidos/" + nitNuevo, { estado: "liberado", fechaLiberado: new Date().toISOString(), _upd: Date.now() });
+  refAvisar_(rC, "¡Ganaste Bs " + pasFmt_(doc.premio) + " en tu billetera CONTAX!",
+    "Hola " + (rC && rC.nombre || "") + ":\n\n" + doc.nombreNuevo + ", a quien recomendaste, ya pagó su segundo mes con nosotros.\n\n" +
+    "Te depositamos Bs " + pasFmt_(doc.premio) + " en tu billetera CONTAX. Úsalos en la pasarela para pagar tus servicios o pide el retiro en efectivo desde tu Portal de Clientes.\n\n¡Gracias por recomendarnos!");
+  return true;
+}
+function refPendientesDe_(nitRef) {
+  var l = fsQuery_("referidos", [["nitRef", "EQUAL", nitRef]], 100).map(function (x) { return x.data; });
+  if (l.some(function (r) { return r.estado === "primer_pago"; })) refConCandado_(function () {
+    l.forEach(function (r) { if (r.estado === "primer_pago") { try { if (refRevisar_(r.nitNuevo)) r.estado = "liberado"; } catch (e) { console.error(e); } } });
+  });
+  return l;
+}
+// Los movimientos de saldo fuera de pasConfirmar se hacen con el candado (si está ocupado, se revisa en la próxima visita)
+function refConCandado_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(8000)) return;
+  try { fn(); } finally { lock.releaseLock(); }
+}
+function refAvisar_(cli, asunto, texto) {
+  if (!cli || !cli.correo) return;
+  try {
+    var inl = {}, bC = logoBlob_("contax-logo.png", "contax.png"), bN = logoBlob_("nummeros-firma.png", "nummeros.png");
+    if (bC) inl.logoContax = bC; if (bN) inl.logoNummeros = bN;
+    GmailApp.sendEmail(cli.correo, asunto, texto, { name: EMPRESA.nombre, replyTo: EMPRESA.correo, htmlBody: correoAvisoHTML_({ asunto: asunto, texto: texto }, !!bC, !!bN), inlineImages: inl });
+  } catch (e) { console.error(e); }
+}
+// Lo que ve el cliente de su billetera (pasarela y portal)
+function refResumen_(nit, cli, conDetalle) {
+  var refs = conDetalle ? refPendientesDe_(nit) : null;   // primero: si algún referido ya cumplió, su premio entra a la billetera
+  var b = pasBilletera_(nit, cli), o = { codigo: refCodigo_(cli), saldoRef: b.saldoRef, saldoCash: b.saldoCash, cashUsable: b.cashUsable, retenido: b.retenido,
+    pctRef: REF_PCT, pctCash: CASH_PCT, cashCongelado: b.saldoCash > 0 && b.cashUsable === 0 };
+  if (conDetalle) {
+    o.movs = (b.movs || []).slice(0, 40);
+    o.referidos = refs.map(function (r) { return { nombre: r.nombreNuevo, estado: r.estado, premio: r.premio, fecha: String(r.fechaPrimerPago || r.fechaRegistro || "").slice(0, 10) }; });
+    o.retiros = fsQuery_("retiros", [["nit", "EQUAL", nit]], 30).map(function (x) { return { monto: x.data.monto, estado: x.data.estado, fecha: String(x.data.fechaISO || "").slice(0, 10) }; });
+  }
+  return o;
+}
+// "Quiero ser cliente": deja sus datos (y el código de quien lo refirió) para que el equipo lo registre
+function pasProspecto(d) {
+  var nit = String(d.nit || "").replace(/\D/g, ""), nombre = String(d.nombre || "").trim().replace(/\s+/g, " ").toUpperCase().slice(0, 120), cel = String(d.celular || "").replace(/\D/g, "").slice(0, 12);
+  if (nit.length < 5) return { ok: false, error: "Escribe un NIT válido." };
+  if (nombre.split(" ").length < 2) return { ok: false, error: "Escribe tu nombre completo." };
+  if (cel.length < 7) return { ok: false, error: "Escribe tu número de celular." };
+  if (pasClienteCache_(nit)) return { ok: false, error: "Ese NIT ya es cliente de CONTAX. Vuelve atrás e ingresa con tu NIT." };
+  var id = refNorm_(d.ref), r = id ? pasClientePorCodigo_(id) : null;
+  if (d.ref && !r) return { ok: false, error: "No encontramos ese código de referido. Revísalo o déjalo vacío." };
+  fsUpsert_("prospectos/" + nit, { nit: nit, nombre: nombre, celular: cel, codigo: r ? REF_PREFIJO + id : "", nombreRef: r ? r.nombre : "", estado: "nuevo", fechaISO: new Date().toISOString(), _upd: Date.now() });
+  if (r) fsUpsert_("referidos/" + nit, { nitNuevo: nit, nombreNuevo: nombre, codigo: REF_PREFIJO + id, nitRef: r.nitBuscado, nombreRef: r.nombre, estado: "registrado", fechaRegistro: new Date().toISOString(), _upd: Date.now() });
+  return { ok: true, conCodigo: !!r, nombreRef: r ? r.nombre : "" };
+}
+// Portal: pedir el retiro en efectivo del saldo de referidos (el equipo lo paga y lo marca en el Panel)
+function portalRetiro_(nit, d) {
+  var monto = refR2_(d.monto), cli = pasClienteCache_(nit);
+  if (!(monto > 0)) return { ok: false, error: "Escribe cuánto quieres retirar." };
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var b = pasBilletera_(nit, cli);
+    if (monto > b.saldoRef) return { ok: false, error: "Tu saldo de referidos es Bs " + pasFmt_(b.saldoRef) + "." };
+    billeteraMover_(nit, cli && cli.nombre, { ref: -monto, ret: monto }, "retiro", "Retiro en efectivo solicitado (en proceso)");
+    fsCreate_("retiros", { nit: nit, nombre: cli ? cli.nombre : "", celular: cli ? cli.celular : "", monto: monto, cuenta: String(d.cuenta || "").slice(0, 200), estado: "pendiente", fechaISO: new Date().toISOString(), _upd: Date.now() });
+  } finally { lock.releaseLock(); }
+  return { ok: true, billetera: refResumen_(nit, cli, true) };
+}
+// ---- Panel (Pasarela → Premios): referidos, billeteras, retiros y prospectos ----
+function fsListar_(coll, max) {
+  var out = [], tk = "";
+  do {
+    var r = fsReq_(fsBase_() + "/" + coll + "?pageSize=300" + (tk ? "&pageToken=" + encodeURIComponent(tk) : "")) || {};
+    (r.documents || []).forEach(function (x) { var o = fsDec_(x.fields || {}); o._id = x.name.split("/").pop(); out.push(o); });
+    tk = r.nextPageToken || "";
+  } while (tk && out.length < (max || 3000));
+  return out;
+}
+function admReferidos_() {
+  var refs = fsListar_("referidos"), rev = 0;
+  refConCandado_(function () {
+    refs.forEach(function (r) { if (r.estado === "primer_pago" && rev < 25) { rev++; try { if (refRevisar_(r.nitNuevo)) r.estado = "liberado"; } catch (e) { console.error(e); } } });
+  });
+  var bill = fsListar_("billetera").map(function (b) { return { nit: b._id, nombre: b.nombre, saldoRef: refR2_(b.saldoRef), saldoCash: refR2_(b.saldoCash), retenido: refR2_(b.retenido), inactivoDesde: b.inactivoDesde || "", movs: (b.movs || []).slice(0, 15) }; });
+  return { ok: true, referidos: refs, billeteras: bill, retiros: fsListar_("retiros"), prospectos: fsListar_("prospectos"), pctRef: REF_PCT, pctCash: CASH_PCT };
+}
+function admRetiro_(yo, d) {
+  var r = fsGet_("retiros/" + d.id);
+  if (!r || r.estado !== "pendiente") return { ok: false, error: "Ese retiro ya fue atendido." };
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    if (d.accion === "pagado") billeteraMover_(r.nit, r.nombre, { ret: -r.monto }, "retiro", "Retiro en efectivo pagado por " + yo.nombre);
+    else billeteraMover_(r.nit, r.nombre, { ret: -r.monto, ref: r.monto }, "ajuste", "Retiro rechazado: " + String(d.motivo || "sin motivo") + " (el saldo vuelve a tu billetera)");
+    fsUpsert_("retiros/" + d.id, { estado: d.accion === "pagado" ? "pagado" : "rechazado", atendidoPor: yo.nombre, atendidoISO: new Date().toISOString(), motivo: String(d.motivo || ""), _upd: Date.now() });
+  } finally { lock.releaseLock(); }
+  if (d.accion === "pagado") refAvisar_(pasClienteCache_(r.nit), "Tu retiro de Bs " + pasFmt_(r.monto) + " fue pagado", "Hola " + r.nombre + ":\n\nYa te pagamos el retiro de Bs " + pasFmt_(r.monto) + " de tu billetera CONTAX.\n\n¡Gracias por recomendarnos!");
+  return { ok: true };
+}
+function admBilleteraAjuste_(yo, d) {
+  var nit = String(d.nit || "").replace(/\D/g, ""), m = refR2_(d.monto);
+  if (!nit || !m) return { ok: false, error: "Falta el NIT o el monto." };
+  var cli = pasClienteCache_(nit), lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try { billeteraMover_(nit, cli && cli.nombre, d.tipo === "cash" ? { cash: m } : { ref: m }, "ajuste", "Ajuste de " + yo.nombre + ": " + String(d.motivo || "").slice(0, 120)); }
+  finally { lock.releaseLock(); }
+  return { ok: true };
+}
+function admRefAsignar_(yo, d) {
+  var nit = String(d.nit || "").replace(/\D/g, ""), id = refNorm_(d.codigo);
+  if (!nit) return { ok: false, error: "Falta el NIT del cliente nuevo." };
+  if (d.anular === true) { fsUpsert_("referidos/" + nit, { estado: "anulado", anuladoPor: yo.nombre, _upd: Date.now() }); return { ok: true }; }
+  var r = id ? pasClientePorCodigo_(id) : null;
+  if (!r) return { ok: false, error: "No encontramos ese código." };
+  if (r.nitBuscado === nit) return { ok: false, error: "No puede referirse a sí mismo." };
+  var actual = fsGet_("referidos/" + nit);
+  if (actual && (actual.estado === "primer_pago" || actual.estado === "liberado")) return { ok: false, error: "Ese cliente ya pagó con un código." };
+  var cli = pasClienteCache_(nit);
+  fsUpsert_("referidos/" + nit, { nitNuevo: nit, nombreNuevo: cli ? cli.nombre : String(d.nombre || ""), codigo: REF_PREFIJO + id, nitRef: r.nitBuscado, nombreRef: r.nombre, estado: "registrado", asignadoPor: yo.nombre, fechaRegistro: new Date().toISOString(), _upd: Date.now() });
+  if (d.prospecto) fsUpsert_("prospectos/" + nit, { estado: "registrado", _upd: Date.now() });
+  return { ok: true };
+}
+
+// Recepción manual del Panel (antes de guardar): ¿este NIT puede pagar con código de referido?
+// Sin código escrito usa el que quedó registrado (asignado a mano o «Quiero ser cliente»).
+function admRefValidar_(d) {
+  var nit = String(d.nit || "").replace(/\D/g, "");
+  if (!nit) return { ok: false, error: "Falta el NIT del cliente." };
+  var rf = refAplicable_(nit, String(d.codigo || "").trim());
+  if (rf.ref) return { ok: true, ref: rf.ref, pct: REF_PCT };
+  return { ok: true, ref: null, error: rf.error || "" };
+}
+// Recepción manual del Panel (después de guardar una declaración):
+// - con código: queda como referido con su 1er pago (el premio = precio normal del servicio);
+// - sin código: si es un referido que ya tiene 2 meses pagados, el premio pasa ya a la billetera de quien lo refirió.
+function admRefRecep_(yo, d) {
+  var nit = String(d.nit || "").replace(/\D/g, ""), id = refNorm_(d.codigo);
+  if (!nit) return { ok: false, error: "Falta el NIT." };
+  if (!id) {
+    var liberado = false;
+    refConCandado_(function () { try { liberado = refRevisar_(nit); } catch (e) { console.error(e); } });
+    var dl = liberado ? fsGet_("referidos/" + nit) : null;
+    return { ok: true, liberado: liberado, premio: dl ? dl.premio : 0, nombreRef: dl ? dl.nombreRef : "" };
+  }
+  var actual = fsGet_("referidos/" + nit);
+  if (actual && (actual.estado === "primer_pago" || actual.estado === "liberado")) return { ok: false, error: "Ese cliente ya pagó con un código de referido." };
+  if (pasAntiguedad_(nit).pagos > 1) return { ok: false, error: "El código de referido es solo para el primer pago de un cliente nuevo." };
+  var r = pasClientePorCodigo_(id);
+  if (!r || !pasPermitido_(r)) return { ok: false, error: "No encontramos ese código." };
+  if (r.nitBuscado === nit) return { ok: false, error: "No puede referirse a sí mismo." };
+  var cli = pasClienteCache_(nit), premio = refR2_(d.premio), nombre = cli ? cli.nombre : String(d.nombre || "");
+  if (!(premio > 0)) return { ok: false, error: "Falta el precio normal del servicio." };
+  fsUpsert_("referidos/" + nit, { nitNuevo: nit, nombreNuevo: nombre, codigo: REF_PREFIJO + id, nitRef: r.nitBuscado, nombreRef: r.nombre,
+    estado: "primer_pago", plan: String(d.plan || ""), premio: premio, pagoNuevo: refR2_(d.importe), recPrimer: d.nroRec || "", fechaPrimerPago: new Date().toISOString(),
+    origen: "panel", registradoPor: yo.nombre, _upd: Date.now() });
+  refAvisar_(r, "¡Alguien usó tu código " + REF_PREFIJO + id + "!",
+    "Hola " + (r.nombre || "") + ":\n\n" + nombre + " acaba de pagar su primera declaración con tu código " + REF_PREFIJO + id + ".\n\n" +
+    "Cuando pague su segundo mes recibirás Bs " + pasFmt_(premio) + " en tu billetera CONTAX. Puedes usarlos para pagar tus servicios o pedir el retiro en efectivo.\n\n¡Gracias por recomendarnos!");
+  return { ok: true, registrado: true, nombreRef: r.nombre, premio: premio };
+}
+
+// ---------------- Mes de cumpleaños sin cobro (Plan Estándar y Premium) ----------------
+// El beneficio está activo mientras el Plan Estándar lo anuncie en sus beneficios ("Mes de tu cumpleaños sin cobro").
+function pasCumpleActivo_(c) {
+  var b = Object.assign({}, PAS_DEF.beneficios, (c || pasCfg()).beneficios || {});
+  return (b.estandar || []).some(function (t) { return /cumplea/i.test(String(t)); });
+}
+// Una vez al año: por NIT y por número de documento (así no sirve el mismo carnet con otro NIT)
+function pasCumpleUsado_(nit, doc, anio) {
+  if (fsQuery_("recepciones", [["cumpleAnio", "EQUAL", anio], ["nit", "EQUAL", nit]], 1).length) return true;
+  return !!doc && fsQuery_("recepciones", [["cumpleAnio", "EQUAL", anio], ["cumpleDoc", "EQUAL", doc]], 1).length > 0;
+}
+function pasNacISO_(t) {
+  var m = String(t || "").match(/(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(\d{4})/);
+  if (!m) { var m2 = String(t || "").match(/(\d{4})-(\d{2})-(\d{2})/); return m2 ? { d: Number(m2[3]), m: Number(m2[2]), y: Number(m2[1]) } : null; }
+  return { d: Number(m[1]), m: Number(m[2]), y: Number(m[3]) };
+}
+function pasNacTxt_(n) { return ("0" + n.d).slice(-2) + "/" + ("0" + n.m).slice(-2) + "/" + n.y; }
+// La fecha de nacimiento leída queda en la Base de Datos (solo si estaba vacía)
+function pasGuardarNacimiento_(cli, fechaNac) {
+  if (!cli || !cli.docId || cli.nacimiento) return;
+  var campo = cli.campoNac || NAC_CAMPO, f = {}; f[campo] = { stringValue: fechaNac }; f._upd = { integerValue: String(Date.now()) };
+  fsReq_(fsBase_() + "/bdclientes/" + cli.docId + "?updateMask.fieldPaths=" + encodeURIComponent(fsCampo_(campo)) + "&updateMask.fieldPaths=_upd", "patch", { fields: f });
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "fecha_nacimiento", nombre: cli.nombre, estadoAnterior: "", estadoNuevo: fechaNac, porUid: "pasarela", porNombre: "Pasarela de pagos", detalle: "Leída del documento al pedir el beneficio de cumpleaños" }); } catch (e) {}
+  CacheService.getScriptCache().remove("cli_" + String(cli.nitBuscado || ""));
+}
+function pasCumple(d) {
+  var nit = String(d.nit || "").replace(/\D/g, ""), c = pasCfg(), hoy = pasHoy_();
+  var no = function (t) { return { ok: true, aprobado: false, motivo: t }; };
+  if (!pasCumpleActivo_(c)) return no("El beneficio de cumpleaños no está disponible en este momento.");
+  var cli = pasClienteCache_(nit);
+  if (!cli || cli.externo || !pasPermitido_(cli)) return no("El beneficio de cumpleaños es solo para clientes de CONTAX.");
+  if (d.servicio !== "decl") return no("El beneficio de cumpleaños es para la declaración mensual.");
+  var cot = pasCotizar(d);
+  if (!cot.ok) return cot;
+  if (cot.multi) return no("El mes de cumpleaños sin cobro es para pagar un solo mes. Puedes pagar normalmente con el QR.");
+  if (cot.plan !== "estandar" && cot.plan !== "premium") return no("El mes de cumpleaños sin cobro es del Plan Estándar y del Plan Premium.");
+  if (d.aceptaTerminos !== true) return { ok: false, error: "Debes leer y aceptar los términos y condiciones del servicio." };
+  var ant = pasAntiguedad_(nit);
+  if (!ant.cumple) return no("El mes de cumpleaños sin cobro es para clientes con al menos " + ant.requeridos + " meses pagados con CONTAX (no hace falta que sean seguidos). Llevas " + ant.pagos + (ant.pagos === 1 ? " mes" : " meses") + ". Puedes pagar normalmente con el QR.");
+  if (pasCumpleUsado_(nit, "", hoy.anio)) return no("Ya usaste tu mes de cumpleaños sin cobro este año. Puedes pagar normalmente con el QR.");
+  var img = String(d.imagen || "");
+  var esPdf = img.indexOf("data:application/pdf;base64,") === 0;
+  if (img.indexOf("data:image/") !== 0 && !esPdf) return { ok: false, error: "Sube una foto o un PDF de tu C.I. o de tu licencia de conducir." };
+  if (img.length > 3500000) return { ok: false, error: esPdf ? "El PDF es muy pesado (máximo 2,5 MB). Sube una foto del documento." : "La foto es muy pesada. Toma una más pequeña." };
+  var lect = pasIALeer_(img, "Eres un asistente en Bolivia. La imagen (o el PDF) debería ser una cédula de identidad (C.I.) o una licencia de conducir boliviana. " +
+    "Responde ÚNICAMENTE con un JSON válido con estas claves exactas: " +
+    '{"esDocumento":false,"tipoDoc":"","numeroDoc":"","nombre":"","fechaNacimiento":"","legible":false,"pareceEditado":false}. ' +
+    "esDocumento=true solo si es un C.I. o una licencia de conducir real (no una captura de otra cosa). tipoDoc: \"CI\" o \"LICENCIA\". numeroDoc = número de C.I. o de la licencia (solo el número, sin extensión ni complemento). " +
+    "nombre = nombres y apellidos completos. fechaNacimiento en formato dd/mm/aaaa. legible=true solo si la fecha de nacimiento se lee con total claridad. " +
+    "pareceEditado=true si ves señales de que la imagen fue alterada o es una pantalla con otra imagen (un PDF escaneado o una foto del documento dentro de un PDF es normal, no es alteración). Si un dato no aparece, cadena vacía.", "Documento");
+  if (lect.error) return no(lect.error === "ia_no_disponible" ? "No pudimos revisar tu documento en este momento. Intenta en unos minutos o paga normalmente con el QR." : "No pudimos leer tu documento. Toma otra foto clara, sin reflejos y con la fecha de nacimiento visible.");
+  var x = lect.data || {}, nac = pasNacISO_(x.fechaNacimiento);
+  if (!x.esDocumento) return no("La foto no parece un C.I. ni una licencia de conducir. Toma una foto del documento completo.");
+  if (x.pareceEditado) return no("No pudimos validar tu documento. Toma una foto directa del documento original (no de una pantalla).");
+  if (!x.legible || !nac || nac.m < 1 || nac.m > 12 || nac.d < 1 || nac.d > 31 || nac.y < 1920 || nac.y > hoy.anio - 14) return no("No se lee bien tu fecha de nacimiento. Toma otra foto clara, sin reflejos.");
+  // El nombre del documento debe coincidir con el del cliente (al menos 2 palabras)
+  var norm = function (t) { return String(t || "").toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Z ]+/g, " ").trim().split(/\s+/).filter(function (w) { return w.length >= 3; }); };
+  var pCli = norm(cli.nombre), pDoc = norm(x.nombre), comunes = pCli.filter(function (w) { return pDoc.indexOf(w) >= 0; }).length;
+  if (comunes < Math.min(2, pCli.length)) return no("El nombre del documento no coincide con el titular de este NIT. El beneficio es solo para el titular.");
+  var fechaNac = pasNacTxt_(nac);
+  // Si ya teníamos su fecha de nacimiento, debe ser la misma
+  var guardada = pasNacISO_(cli.nacimiento);
+  if (guardada && (guardada.d !== nac.d || guardada.m !== nac.m || guardada.y !== nac.y)) return no("La fecha de nacimiento no coincide con la registrada en CONTAX. Escríbenos por WhatsApp.");
+  // Vale en el mes del cumpleaños (al pagar ese mes) o al mes siguiente (cuando se declara el mes del cumpleaños).
+  // anioCu = año de ESE cumpleaños, así un cumpleaños de diciembre no se cobra dos veces (diciembre y enero).
+  var perM = cot.periodo && Number(cot.periodo.mes), perA = cot.periodo && Number(cot.periodo.anio), anioCu;
+  if (nac.m === hoy.mes) anioCu = hoy.anio;
+  else if (nac.m === perM && perA) anioCu = perA;
+  else return no("Según tu documento, tu cumpleaños es en " + PAS_MESES[nac.m - 1].toLowerCase() + ". El beneficio se pide al pagar en el mes de tu cumpleaños o al pagar la declaración de ese mes.");
+  var doc = String(x.numeroDoc || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
+  if (pasCumpleUsado_(nit, doc, anioCu)) return no("Ya usaste el beneficio de este cumpleaños. Puedes pagar normalmente con el QR.");
+  var precioNormal = cot.monto;
+  cot.monto = 0; cot.resumen += " · Mes de tu cumpleaños (sin cobro)";
+  var token = Utilities.getUuid();
+  pasCachePut_("v_" + token, { nit: nit, cot: cot, x: {}, motivos: [], aprobado: true, img: img,
+    cumple: { anio: anioCu, doc: doc, tipoDoc: x.tipoDoc === "LICENCIA" ? "Licencia" : "C.I.", fechaNac: fechaNac, nombreDoc: String(x.nombre || "").slice(0, 120), precioNormal: precioNormal } }, 1800);
+  var r = pasConfirmar(token);
+  if (r.ok) r.aprobado = true;
+  return r;
+}
+// ---------------- Premios (fijos y al azar) ----------------
+// Azar: para cada premio se sortean de antemano N posiciones ganadoras entre los próximos M pagos que califican.
+// Nadie conoce las posiciones; cuando se completan los M pagos, se sortea una nueva ronda.
+function pasPremiosGanados_(cot) {
+  var c = pasCfg(), props = PropertiesService.getScriptProperties(), out = [];
+  (c.premios || []).forEach(function (p) {
+    if (p.activo === false) return;
+    if (p.servicio && p.servicio !== "todos" && p.servicio !== cot.tipo && !(p.servicio === "decl" && cot.tipo === "declaracion") && !(p.servicio === "fact" && cot.tipo === "facturacion")) return;
+    if (p.fase && !(cot.tipo === "eeff" && Number(cot.cupo) === Number(p.fase))) return;
+    if (p.plan && p.plan !== cot.plan) return;
+    if (p.tipo !== "azar") { out.push({ id: p.id, nombre: p.nombre, descripcion: p.descripcion || "", tipo: "fijo" }); return; }
+    var k = "prem_" + p.id, st = null; try { st = JSON.parse(props.getProperty(k) || "null"); } catch (e) {}
+    var M = Math.max(1, Number(p.entre) || 1), N = Math.min(M, Math.max(1, Number(p.ganadores) || 1));
+    if (!st || st.M !== M || st.N !== N || st.n >= M) {
+      var pos = [], nums = []; for (var i = 1; i <= M; i++) nums.push(i);
+      for (var j = 0; j < N; j++) pos.push(nums.splice(Math.floor(Math.random() * nums.length), 1)[0]);
+      st = { M: M, N: N, n: 0, ronda: (st && st.ronda ? st.ronda + 1 : 1), pos: pos };
+    }
+    st.n++;
+    if (st.pos.indexOf(st.n) >= 0) out.push({ id: p.id, nombre: p.nombre, descripcion: p.descripcion || "", tipo: "azar", ronda: st.ronda });
+    props.setProperty(k, JSON.stringify(st));
+  });
+  return out;
+}
+// Cliente Inactivo que paga y se aprueba → vuelve a ACTIVO, y queda en Movimientos como hecho por la pasarela
+function pasReactivar_(cli, cot) {
+  var g = pasGrupoEstado_(cli.estado);
+  if (g !== "inactivo" && g !== "susc_inact") return;
+  var nuevo = (g === "susc_inact" && cot.tipo === "facturacion") ? "SUSCRIPCIÓN FACTURACIÓN" : "ACTIVO";
+  var campo = cli.campoEstado || "20. Estado Usuario";
+  var f = {}; f[campo] = { stringValue: nuevo }; f._upd = { integerValue: String(Date.now()) };
+  fsReq_(fsBase_() + "/bdclientes/" + cli.docId + "?updateMask.fieldPaths=" + encodeURIComponent(fsCampo_(campo)) + "&updateMask.fieldPaths=_upd", "patch", { fields: f });
+  fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "cambio_estado", nombre: cli.nombre, estadoAnterior: cli.estado, estadoNuevo: nuevo,
+                       porUid: "pasarela", porNombre: "Pasarela de pagos", detalle: "Reactivado al pagar " + cot.resumen });
+  CacheService.getScriptCache().remove("cli_" + String(cli.nitBuscado || ""));
+}
+// Archivos de los no clientes: "NUMMEROS · No clientes/<NIT> · nombre"
+function pasGuardarNoCli_(nit, nombre, dataUrl, archivo) {
+  var raizN = "NUMMEROS · Balance Independiente", it = DriveApp.getFoldersByName(raizN);
+  var raiz = it.hasNext() ? it.next() : DriveApp.createFolder(raizN);
+  var fi = raiz.getFoldersByName(nit + " · " + String(nombre || "").slice(0, 60)), f = fi.hasNext() ? fi.next() : raiz.createFolder(nit + " · " + String(nombre || "").slice(0, 60));
+  var mime = (dataUrl.match(/^data:([^;]+);base64,/) || [])[1] || "image/jpeg";
+  var ext = mime === "application/pdf" ? ".pdf" : mime.indexOf("png") >= 0 ? ".png" : ".jpg";
+  return f.createFile(Utilities.newBlob(Utilities.base64Decode(dataUrl.replace(/^data:[^;]+;base64,/, "")), mime, archivo + ext)).getUrl();
+}
+function pasGuardarDrive_(dataUrl, nombre) {
+  var it = DriveApp.getFoldersByName(PAS.carpetaDrive);
+  var carpeta = it.hasNext() ? it.next() : DriveApp.createFolder(PAS.carpetaDrive);
+  var mime = (dataUrl.match(/^data:([^;]+);base64,/) || [])[1] || "image/jpeg";
+  var blob = Utilities.newBlob(Utilities.base64Decode(dataUrl.replace(/^data:[^;]+;base64,/, "")), mime, nombre + (mime === "application/pdf" ? ".pdf" : mime.indexOf("png") >= 0 ? ".png" : ".jpg"));
+  return carpeta.createFile(blob).getUrl();
+}
+
+// ---------------- Utilidades ----------------
+function pasNum_(v) {
+  var s = String(v == null ? "" : v).replace(/[^0-9.,-]/g, "");
+  if (!s) return 0;
+  var c = s.lastIndexOf(","), p = s.lastIndexOf(".");
+  if (c > -1 && p > -1) s = c > p ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  else if (c > -1) s = (s.length - c - 1) <= 2 ? s.replace(",", ".") : s.replace(/,/g, "");
+  var n = parseFloat(s); return isNaN(n) ? 0 : n;
+}
+function pasFmt_(n) { return (Math.round(Number(n) * 100) / 100).toFixed(2).replace(".", ","); }
+function pasFecha_(t) {
+  t = String(t || "").trim();
+  var m = t.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/); if (m) return m[1] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[3]).slice(-2);
+  m = t.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/); if (m) { var y = m[3].length === 2 ? "20" + m[3] : m[3]; return y + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[1]).slice(-2); }
+  return "";
+}
+function pasCache_(k) {
+  var c = CacheService.getScriptCache(), n = c.get(k + "_n");
+  if (!n) { var v = c.get(k); return v ? JSON.parse(v) : null; }
+  var keys = []; for (var i = 0; i < Number(n); i++) keys.push(k + "_p" + i);
+  var got = c.getAll(keys), s = keys.map(function (x) { return got[x] || ""; }).join("");
+  try { return JSON.parse(s); } catch (e) { return null; }
+}
+function pasCacheDel_(k) { try { CacheService.getScriptCache().remove(k); } catch (e) {} }
+function pasCachePut_(k, v, seg) {
+  var s = JSON.stringify(v), c = CacheService.getScriptCache();
+  if (s.length < 95000) { c.put(k, s, seg); return; }
+  // Valores grandes (la imagen del comprobante): se guardan en trozos
+  var n = Math.ceil(s.length / 90000), parts = {};
+  for (var i = 0; i < n; i++) parts[k + "_p" + i] = s.substr(i * 90000, 90000);
+  c.putAll(parts, seg); c.put(k + "_n", String(n), seg);
+}
+
+// ---------------- Firestore (REST con el permiso de la cuenta del script) ----------------
+function fsBase_() { return "https://firestore.googleapis.com/v1/projects/" + PAS.proyecto + "/databases/(default)/documents"; }
+function fsReq_(url, method, payload) {
+  var opt = { method: method || "get", muteHttpExceptions: true, contentType: "application/json",
+              headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken(), "x-goog-user-project": PAS.proyecto } };
+  if (payload) opt.payload = JSON.stringify(payload);
+  var r = UrlFetchApp.fetch(url, opt), code = r.getResponseCode();
+  if (code === 404) return null;
+  if (code >= 300) throw new Error("Firestore " + code + ": " + r.getContentText().slice(0, 300));
+  return JSON.parse(r.getContentText() || "{}");
+}
+// Crea o actualiza solo los campos indicados de un documento
+function fsUpsert_(path, obj) {
+  var q = Object.keys(obj).map(function (k) { return "updateMask.fieldPaths=" + encodeURIComponent(fsCampo_(k)); }).join("&");
+  return fsReq_(fsBase_() + "/" + path + "?" + q, "patch", { fields: fsEnc_(obj).mapValue.fields });
+}
+function fsGet_(path) { var d = fsReq_(fsBase_() + "/" + path); return d ? fsDec_(d.fields || {}) : null; }
+function fsCreate_(coll, obj) { return fsReq_(fsBase_() + "/" + coll, "post", { fields: fsEnc_(obj).mapValue.fields }); }
+function fsCampo_(f) { return /^[A-Za-z_][A-Za-z_0-9]*$/.test(f) ? f : "`" + String(f).replace(/`/g, "\\`") + "`"; }
+function fsFiltros_(filtros) {
+  var fs = filtros.map(function (x) { return { fieldFilter: { field: { fieldPath: fsCampo_(x[0]) }, op: x[1], value: fsEnc_(x[2]) } }; });
+  return fs.length === 1 ? fs[0] : { compositeFilter: { op: "AND", filters: fs } };
+}
+function fsQuery_(coll, filtros, lim) {
+  var q = { structuredQuery: { from: [{ collectionId: coll }], where: fsFiltros_(filtros), limit: lim || 10 } };
+  var res = fsReq_(fsBase_() + ":runQuery", "post", q) || [];
+  return res.filter(function (x) { return x.document; }).map(function (x) { return { id: x.document.name.split("/").pop(), data: fsDec_(x.document.fields || {}) }; });
+}
+function fsCount_(coll, filtros) {
+  var q = { structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: coll }], where: fsFiltros_(filtros) }, aggregations: [{ alias: "n", count: {} }] } };
+  var res = fsReq_(fsBase_() + ":runAggregationQuery", "post", q) || [];
+  var r = res[0] && res[0].result && res[0].result.aggregateFields && res[0].result.aggregateFields.n;
+  return r ? Number(r.integerValue || 0) : 0;
+}
+// Contador atómico en config/app (igual que la numeración del panel: devuelve el número a usar)
+function fsContador_(campo, base) {
+  var doc = "projects/" + PAS.proyecto + "/databases/(default)/documents/config/app";
+  var r = fsReq_(fsBase_() + ":commit", "post", { writes: [{ transform: { document: doc, fieldTransforms: [{ fieldPath: campo, increment: { integerValue: "1" } }] } }] });
+  var v = r.writeResults[0].transformResults[0];
+  var nuevo = Number(v.integerValue != null ? v.integerValue : v.doubleValue);
+  if (nuevo <= 1) { // el campo no existía: arranca desde la base
+    fsReq_(fsBase_() + ":commit", "post", { writes: [{ update: { name: doc, fields: (function () { var f = {}; f[campo] = { integerValue: String(base + 1) }; return f; })() }, updateMask: { fieldPaths: [campo] } }] });
+    return base;
+  }
+  return nuevo - 1;
+}
+function fsEnc_(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === "boolean") return { booleanValue: v };
+  if (typeof v === "number") return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  if (typeof v === "string") return { stringValue: v };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(fsEnc_) } };
+  var f = {}; for (var k in v) f[k] = fsEnc_(v[k]);
+  return { mapValue: { fields: f } };
+}
+function fsDec1_(x) {
+  if (!x) return null;
+  if ("stringValue" in x) return x.stringValue;
+  if ("integerValue" in x) return Number(x.integerValue);
+  if ("doubleValue" in x) return x.doubleValue;
+  if ("booleanValue" in x) return x.booleanValue;
+  if ("nullValue" in x) return null;
+  if ("timestampValue" in x) return x.timestampValue;
+  if ("arrayValue" in x) return (x.arrayValue.values || []).map(fsDec1_);
+  if ("mapValue" in x) return fsDec_(x.mapValue.fields || {});
+  return null;
+}
+function fsDec_(fields) { var o = {}; for (var k in fields) o[k] = fsDec1_(fields[k]); return o; }
+
+// Prueba manual desde el editor: ejecuta esta función y revisa el registro
+function probarPasarela() {
+  Logger.log(JSON.stringify(pasConfigPublica()));
+}
+
+// =====================================================================
+//  ADMINISTRACIÓN DE USUARIOS (desde el panel, solo Admin)
+//  El panel envía el "idToken" de quien está conectado; aquí se verifica
+//  con Google que sea un usuario Admin activo antes de cambiar nada.
+// =====================================================================
+var ADM_API_KEY = "AIzaSyBPUgVMi3IQCow6pJiQwaC-WsH_mMf_arI"; // clave web pública de Firebase (la misma de config.js)
+function adminHandle(d) {
+  try {
+    if (d.action === "admin_reservas") { admVerificar_(d.idToken, true); return admReservas_(); }
+    if (d.action === "admin_docs_cliente") { admVerificar_(d.idToken, true); return admDocsCliente_(d.nit); }
+    if (d.action === "admin_correo_masivo") return admCorreoMasivo_(admVerificar_(d.idToken, true), d);
+    if (d.action === "admin_portal_token") {
+      var yoP = admVerificar_(d.idToken, true), nitP = String(d.nit || "").replace(/\D/g, "");
+      if (!pasClienteCache_(nitP)) return { ok: false, error: "No encontramos ese NIT en la Base de Datos." };
+      var tkP = Utilities.getUuid() + Utilities.getUuid().slice(0, 8);
+      pasCachePut_("ps_" + tkP, { nit: nitP, t: Date.now(), staff: yoP.nombre || "CONTAX" }, 7200);
+      try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "portal_vista_staff", nombre: nitP, detalle: yoP.nombre + " abrió el Portal del Cliente del NIT " + nitP, porUid: yoP.uid, porNombre: yoP.nombre }); } catch (e) {}
+      return { ok: true, token: tkP };
+    }
+    if (d.action === "admin_ctrl_sesion") return ctrlSesion_(d.idToken, d.reponer === true);   // CONTROL: entrar con el usuario del panel
+    if (d.action === "admin_ctrl_hoja") return ctrlHoja_(d.idToken, d.hoja);                   // CONTROL: leer BDYango / pagos de Google Sheets
+    if (d.action === "admin_referidos") { admVerificar_(d.idToken, true); return admReferidos_(); }
+    if (d.action === "admin_ref_asignar") return admRefAsignar_(admVerificar_(d.idToken, true), d);
+    if (d.action === "admin_ref_validar") { admVerificar_(d.idToken, true); return admRefValidar_(d); }
+    if (d.action === "admin_ref_recep") return admRefRecep_(admVerificar_(d.idToken, true), d);
+    var yo = admVerificar_(d.idToken);   // de aquí para abajo: solo Admin
+    if (d.action === "admin_retiro") return admRetiro_(yo, d);
+    if (d.action === "admin_billetera_ajuste") return admBilleteraAjuste_(yo, d);
+    if (d.action === "admin_set_password") return admSetPassword_(yo, d.uid, d.password);
+    if (d.action === "admin_ctrl_sync") return ctrlSync_(d.uid);
+    return { ok: false, error: "accion_desconocida" };
+  } catch (e) { console.error(e); return { ok: false, error: String(e && e.message || e) }; }
+}
+// Correo masivo desde Panel → Clientes: avisos a los activos o recordatorio a quienes no recepcionaron.
+// Solo admin y supervisor. El panel manda los correos en grupos (máx. 40 por llamada) ya con el texto de cada cliente.
+function admCorreoMasivo_(yo, d) {
+  var perfil = fsGet_("users/" + yo.uid) || {};
+  if (["admin", "supervisor"].indexOf(perfil.role) < 0) return { ok: false, error: "Solo un administrador o supervisor puede enviar correos masivos." };
+  var lista = (d.lista || []).slice(0, 40), enviados = 0, fallidos = [];
+  var inl = {}, bC = logoBlob_("contax-logo.png", "contax.png"), bN = logoBlob_("nummeros-firma.png", "nummeros.png");
+  if (bC) inl.logoContax = bC; if (bN) inl.logoNummeros = bN;
+  // Adjuntos que se mandan a todos (máx. 5). Con imgModo "dentro" las imágenes van DENTRO del correo
+  // (donde diga {imagen} en el texto, o debajo del título); si no, todo va como archivo adjunto. Los PDF siempre van adjuntos.
+  var adj = [], imgs = [], dentro = d.imgModo === "dentro";
+  (d.adjuntos || []).slice(0, 5).filter(function (a) { return a && a.b64 && /^(image\/|application\/pdf)/.test(String(a.mime || "")); }).forEach(function (a) {
+    var b = Utilities.newBlob(Utilities.base64Decode(a.b64), a.mime, String(a.nombre || "adjunto").slice(0, 120));
+    if (dentro && /^image\//.test(a.mime)) { var cid = "adjImg" + imgs.length; inl[cid] = b; imgs.push(cid); } else adj.push(b);
+  });
+  for (var i = 0; i < lista.length; i++) {
+    var x = lista[i] || {}, para = String(x.correo || "").trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(para)) { fallidos.push({ correo: para, error: "correo no válido" }); continue; }
+    try {
+      GmailApp.sendEmail(para, String(x.asunto || "Aviso de CONTAX").slice(0, 200), String(x.texto || "").replace(/\{imagen\}\n?/g, ""),
+        { name: EMPRESA.nombre, replyTo: EMPRESA.correo, htmlBody: correoAvisoHTML_(x, !!bC, !!bN, imgs), inlineImages: inl, attachments: adj });
+      enviados++;
+    } catch (e) {
+      var msg = String(e && e.message || e); fallidos.push({ correo: para, error: msg });
+      if (/limit|límite|cuota|quota|too many|demasiad/i.test(msg)) return correoMasivoFin_(yo, d, enviados, fallidos, true);
+    }
+  }
+  return correoMasivoFin_(yo, d, enviados, fallidos, false);
+}
+function correoMasivoFin_(yo, d, enviados, fallidos, limite) {
+  if (!d.prueba) try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "correo_masivo", nombre: String(d.grupo || ""), detalle: yo.nombre + " envió «" + String(((d.lista || [])[0] || {}).asunto || "").slice(0, 120) + "» a " + enviados + " clientes", porUid: yo.uid, porNombre: yo.nombre }); } catch (e) {}
+  return { ok: true, enviados: enviados, fallidos: fallidos, limite: limite };
+}
+function correoAvisoHTML_(x, logoC, logoN, imgs) {
+  var bloque = (imgs || []).map(function (c) { return '<img src="cid:' + c + '" width="504" alt="" style="display:block;width:100%;max-width:504px;height:auto;border:0;border-radius:8px;margin:10px 0">'; }).join("");
+  var t = esc(String(x.texto || "")), conMarca = bloque && t.indexOf("{imagen}") >= 0;
+  if (conMarca) t = t.replace(/\{imagen\}\n?/, "\u0000").replace(/\{imagen\}\n?/g, "");   // las imágenes van donde está el primer {imagen}
+  else t = t.replace(/\{imagen\}\n?/g, "");
+  var cuerpo = t.replace(/\n/g, "<br>").replace("\u0000", bloque);
+  return '<!doctype html><html><body style="margin:0;padding:0;background:#eef1f5">' +
+  '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef1f5;padding:24px 10px"><tr><td align="center">' +
+  '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:14px;overflow:hidden;font-family:\'Century Gothic\',Helvetica,Arial,sans-serif">' +
+    '<tr><td align="center" style="padding:28px 24px 18px"><img src="' + (logoC ? "cid:logoContax" : LOGOS.contax) + '" width="210" alt="CONTAX" style="display:block;width:210px;max-width:70%;height:auto;border:0"></td></tr>' +
+    '<tr><td style="background:' + EMPRESA.navy + ';padding:16px 24px;text-align:center"><div style="color:#ffffff;font-size:19px;font-weight:700">' + esc(String(x.asunto || "Aviso de CONTAX")) + '</div></td></tr>' +
+    (bloque && !conMarca ? '<tr><td style="padding:20px 28px 0">' + bloque + '</td></tr>' : "") +
+    '<tr><td style="padding:24px 28px;color:#1f2a3a;font-size:15px;line-height:1.6">' + cuerpo + '</td></tr>' +
+    '<tr><td style="padding:16px 28px 24px;border-top:1px solid #e4e7ee;color:#55617a;font-size:12px;line-height:1.5;text-align:center">' +
+      '<img src="' + (logoN ? "cid:logoNummeros" : LOGOS.nummeros) + '" width="120" alt="NUMMEROS by CONTAX" style="display:block;margin:0 auto 8px;width:120px;height:auto;border:0">' +
+      esc(EMPRESA.nombre) + ' · Contabilidad e Impuestos · ' + esc(EMPRESA.direccion) + '<br>WhatsApp ' + esc(EMPRESA.contacto) + ' · ' + esc(EMPRESA.correo) + '</td></tr>' +
+  '</table></td></tr></table></body></html>';
+}
+// Reservas de cupo de balance vigentes y recientes (para ver en el panel quién reservó)
+function admReservas_() {
+  var c = pasCfg(), g = String(c.eeffGestion || PAS_DEF.eeffGestion), res = pasReservas_(g), ahora = Date.now(), out = [];
+  Object.keys(res).forEach(function (nit) {
+    var r = res[nit], nom = r.cliente;
+    if (!nom) { try { var cl = pasClienteCache_(nit); nom = cl ? cl.nombre : ""; } catch (e) {} }
+    out.push({ nit: nit, cliente: nom || "", fase: r.fase, nombre: r.nombre || "", precio: r.precio, creado: r.creado, exp: r.exp, vigente: r.exp > ahora });
+  });
+  out.sort(function (a, b) { return b.creado - a.creado; });
+  return { ok: true, gestion: g, reservas: out, ahora: ahora };
+}
+function admVerificar_(idToken, cualquierRol) {
+  if (!idToken) throw new Error("Falta la sesión. Vuelve a iniciar sesión en el panel.");
+  var r = UrlFetchApp.fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + ADM_API_KEY,
+    { method: "post", contentType: "application/json", payload: JSON.stringify({ idToken: idToken }), muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error("Tu sesión venció. Recarga el panel e inténtalo de nuevo.");
+  var u = (JSON.parse(r.getContentText()).users || [])[0];
+  if (!u) throw new Error("Sesión no válida.");
+  var perfil = fsGet_("users/" + u.localId) || {};
+  if (perfil.active !== true) throw new Error("Tu usuario no está activo.");
+  if (cualquierRol ? ["admin", "supervisor", "editor", "cajero", "lector"].indexOf(perfil.role) < 0 : perfil.role !== "admin") throw new Error(cualquierRol ? "Tu rol no puede ver esto." : "Solo un Admin puede cambiar contraseñas.");
+  return { uid: u.localId, nombre: perfil.name || perfil.email || "" };
+}
+function admSetPassword_(yo, uid, password) {
+  password = String(password || "");
+  if (!uid) throw new Error("Falta el usuario.");
+  if (password.length < 6) throw new Error("La contraseña debe tener al menos 6 caracteres.");
+  var r = UrlFetchApp.fetch("https://identitytoolkit.googleapis.com/v1/projects/" + PAS.proyecto + "/accounts:update", {
+    method: "post", contentType: "application/json", muteHttpExceptions: true,
+    headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken(), "x-goog-user-project": PAS.proyecto },
+    payload: JSON.stringify({ localId: uid, password: password })
+  });
+  if (r.getResponseCode() !== 200) throw new Error("Firebase no aceptó el cambio (" + r.getResponseCode() + "): " + r.getContentText().slice(0, 200));
+  // Se anota en la caja privada del Admin (userPins) para poder verla desde el panel
+  fsReq_(fsBase_() + "/userPins/" + uid + "?updateMask.fieldPaths=pin&updateMask.fieldPaths=updatedAtMs&updateMask.fieldPaths=updatedBy", "patch",
+    { fields: fsEnc_({ pin: password, updatedAtMs: Date.now(), updatedBy: yo.nombre }).mapValue.fields });
+  return { ok: true };
+}
+
+
+// =====================================================================
+//  PORTAL DEL CLIENTE (cliente.html): el cliente entra con su NIT y su C.I.
+//  y ve sus datos, declaraciones, trámites, balances, facturación y documentos.
+//  Todo se lee aquí con la cuenta del script: el cliente nunca toca Firestore.
+// =====================================================================
+var PORTAL_SESION_SEG = 21600;   // 6 horas
+var PORTAL_CARPETA = "NUMMEROS · Portal de clientes";
+function portalHandle_(d) {
+  var a = d.action;
+  if (a === "portal_login") return portalLogin_(d.nit, d.ci, d.correo);
+  var ses = portalSesionObj_(d.token), nit = ses && ses.nit;
+  if (!nit) return { ok: false, sesion: false, error: "Tu sesión terminó. Vuelve a ingresar con tu correo y tu NIT." };
+  if (!ses.staff) { var cA = pasClienteCache_(nit); if (!cA || pasGrupoEstado_(cA.estado) !== "activo") { pasCacheDel_("ps_" + d.token); return { ok: false, sesion: false, error: "¡Ups! El Portal de CONTAX es exclusivo para clientes activos. Si no realizaste el pago de tu suscripción mensual, no podrás acceder. Paga en nuestra pasarela o escríbenos por WhatsApp para reactivar tu servicio.", inactivo: true }; } }
+  if (a === "portal_datos") { var dd = portalDatos_(nit); if (ses.staff) dd.staff = ses.staff; return dd; }
+  if (a === "portal_pdf") return portalPdf_(nit, d);
+  if (a === "portal_subir") return portalSubir_(nit, d);
+  if (a === "portal_archivo") return portalArchivo_(nit, d.id);
+  if (a === "portal_djarchivo") return portalDjArchivo_(nit, d.id);
+  if (a === "portal_yango") return portalYango_(nit);
+  if (a === "portal_chat") return portalChat_(nit, d);
+  if (a === "portal_retiro") return ses.staff ? { ok: false, error: "El retiro lo pide el cliente desde su propio portal." } : portalRetiro_(nit, d);
+  if (a === "portal_salir") { pasCacheDel_("ps_" + d.token); return { ok: true }; }
+  return { ok: false, error: "accion_desconocida" };
+}
+function portalSesionObj_(token) { if (!token || String(token).length < 20) return null; return pasCache_("ps_" + token); }
+function portalSesion_(token) { if (!token || String(token).length < 20) return ""; var s = pasCache_("ps_" + token); return s && s.nit ? s.nit : ""; }
+function portalLimpiaCi_(v) { return String(v || "").toUpperCase().replace(/[^0-9A-Z]/g, ""); }
+// Ingreso: usuario = correo electrónico de la BD, contraseña = NIT (no todos tienen C.I. en la BD).
+// Las páginas viejas (sin «correo») siguen entrando con NIT + C.I.
+function portalCorreos_(t) { return String(t || "").toLowerCase().split(/[\s,;\/]+/).filter(function (x) { return /@/.test(x); }); }
+function portalLogin_(nitIn, ciIn, correoIn) {
+  var nit = String(nitIn || "").replace(/\D/g, ""), ci = portalLimpiaCi_(ciIn), correo = String(correoIn || "").trim().toLowerCase(), conCorreo = correoIn != null;
+  if (conCorreo ? (!/@/.test(correo) || nit.length < 5) : (nit.length < 5 || !ci)) return { ok: false, error: conCorreo ? "Escribe tu correo y tu NIT." : "Escribe tu NIT y tu C.I." };
+  // Máximo 6 intentos fallidos cada 15 minutos por NIT
+  var kInt = "pli_" + nit, intentos = Number(pasCache_(kInt) || 0);
+  if (intentos >= 6) return { ok: false, error: "Demasiados intentos. Espera 15 minutos o escríbenos por WhatsApp." };
+  var cli = pasClienteCache_(nit);
+  var fallo = function () { pasCachePut_(kInt, intentos + 1, 900); return { ok: false, error: (conCorreo ? "Correo o NIT incorrectos." : "NIT o C.I. incorrectos.") + " Si no recuerdas tus datos, escríbenos por WhatsApp." }; };
+  if (!cli) return fallo();
+  var ok = false;
+  if (conCorreo) ok = portalCorreos_(cli.correo).indexOf(correo) >= 0;
+  else {
+    var ciBD = portalLimpiaCi_(cli.ci), ciNum = ci.replace(/\D/g, "");
+    if (ciBD) ok = ci === ciBD || (ciNum.length >= 5 && ciNum === ciBD.replace(/\D/g, ""));
+    // Persona natural sin C.I. registrado: el NIT es el C.I. más 3 dígitos
+    else ok = nit.length >= 8 && ciNum.length >= 5 && nit.slice(0, -3) === ciNum;
+  }
+  if (!ok) return fallo();
+  if (pasGrupoEstado_(cli.estado) !== "activo") return { ok: false, inactivo: true, error: "¡Ups! El Portal de CONTAX es exclusivo para clientes activos. Si no realizaste el pago de tu suscripción mensual, no podrás acceder. Paga en nuestra pasarela o escríbenos por WhatsApp para reactivar tu servicio." };
+  pasCacheDel_(kInt);
+  var token = Utilities.getUuid() + Utilities.getUuid().slice(0, 8);
+  pasCachePut_("ps_" + token, { nit: nit, t: Date.now() }, PORTAL_SESION_SEG);
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "portal_ingreso", nombre: cli.nombre, detalle: "Ingresó al Portal del Cliente (NIT " + nit + ")", porUid: "portal", porNombre: "Portal del Cliente" }); } catch (e) {}
+  var datos = portalDatos_(nit);
+  datos.token = token;
+  return datos;
+}
+function portalRecepciones_(nit) {
+  var docs = fsQuery_("recepciones", [["nit", "EQUAL", nit]], 400);
+  if (/^\d+$/.test(nit)) { try { docs = docs.concat(fsQuery_("recepciones", [["nit", "EQUAL", Number(nit)]], 400)); } catch (e) {} }
+  var vistos = {};
+  return docs.filter(function (x) { if (vistos[x.id]) return false; vistos[x.id] = 1; var r = x.data; var pe = r.pasarela && r.pasarela.estado; return !r.eliminado && pe !== "rechazado"; })
+    .map(function (x) { var r = x.data; r.id = x.id; return r; });
+}
+// Antigüedad del cliente: cantidad de MESES DISTINTOS con declaración o facturación pagada (no hace falta que sean
+// seguidos: si un mes no pagó y al siguiente pagó los dos, cuentan los dos) y el período de su primera declaración.
+var PAS_CUMPLE_MIN_PAGOS = 12;   // 1 año: 12 pagos acumulados para el mes de cumpleaños sin cobro
+function pasAntiguedad_(nit, recs) {
+  recs = recs || portalRecepciones_(nit);
+  var meses = {}, primera = "", primeraFecha = "";
+  recs.forEach(function (r) {
+    var cat = portalCat_(r); if (cat !== "declaracion" && cat !== "facturacion") return;
+    if ((r.pasarela && r.pasarela.estado === "revision") || r.tipoPago === "DEUDOR" || r.estadoDeuda === "con_deuda") return;
+    var k = portalPeriodoKey_(r) || String(r.fechaISO || "").slice(0, 7); if (!/^\d{4}-\d{2}$/.test(k)) return;
+    meses[k] = 1;
+    if (cat === "declaracion" && (!primera || k < primera)) primera = k;
+    var f = String(r.fechaISO || "").slice(0, 10); if (f && (!primeraFecha || f < primeraFecha)) primeraFecha = f;
+  });
+  if (!primera) primera = Object.keys(meses).sort()[0] || "";
+  var n = Object.keys(meses).length;
+  return { pagos: n, requeridos: PAS_CUMPLE_MIN_PAGOS, cumple: n >= PAS_CUMPLE_MIN_PAGOS, desde: primera,
+           desdeTxt: primera ? PAS_MESES[Number(primera.slice(5)) - 1] + " " + primera.slice(0, 4) : "", primeraRecepcion: primeraFecha };
+}
+function portalCat_(r) {
+  if (r.tipo) return r.tipo;
+  var s = String((r.servicio || r.servicioNombre || "") + " " + (r.detalleServicio || "")).toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  if (/FACTURAC/.test(s)) return "facturacion";
+  if (/BALANCE|EEFF|ESTADO FINANC|SERVICIOS CONTABLES/.test(s)) return "eeff";
+  if (/TRAMITE|MATRICULA|ROE|SEPREC|ACTUALIZ/.test(s)) return "tramite";
+  if (/DECLARAC|MENSUAL|DDJJ|FORM 110|RC IVA/.test(s)) return "declaracion";
+  return "otro";
+}
+function portalEstadoDJ_(r) {
+  var e = r.dj_estado;
+  if (!e) e = (r.dj_fechaDeclaracion || r.dj_declaradoPor) ? "terminado" : r.dj_rcvFinalizado ? "falta_declarar" : (r.dj_rcvIniciado || r.dj_rcvPor) ? "rcv" : "pendiente";
+  if (r.pasarela && r.pasarela.estado === "revision") e = "revision";
+  return e;
+}
+function portalEstadoGen_(r) {
+  if (r.pasarela && r.pasarela.estado === "revision") return "revision";
+  var e = String(r.estado || "pendiente").toLowerCase();
+  if (/termin|entreg|listo|complet/.test(e)) return "terminado";
+  if (/proceso|curso|trabaj/.test(e)) return "proceso";
+  return "pendiente";
+}
+// Igual que recPeriodoKey del Panel. La mayoría de las recepciones dice solo el mes («OCTUBRE», «OCTUBRE>») o un año
+// corto («OCTUBRE/25»): sin año se toma el que deja el período más cerca de la fecha de recepción (hasta 1 mes adelantado).
+function portalPeriodoKey_(r) {
+  var m = Number(r.periodoMes) || 0, y = Number(r.periodoAnio || r.anio) || 0;
+  if (m && y) return y + "-" + ("0" + m).slice(-2);
+  var t = String(r.mesRecepcion || "").toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace("SETIEMBRE", "SEPTIEMBRE");
+  var mm = PAS_MESES.map(function (x) { return x.toUpperCase(); }), mi = -1;
+  for (var i = 0; i < 12; i++) if (t.indexOf(mm[i]) >= 0) { mi = i; break; }
+  if (mi < 0) return "";
+  var yy = (t.match(/20\d{2}/) || [])[0];
+  if (!yy) { var c2 = t.match(/[.\/>\-\s](\d{2})\b/); if (c2) yy = "20" + c2[1]; }
+  if (!yy) {
+    var f = String(r.fechaISO || ""), fy = Number(f.slice(0, 4)), fm = Number(f.slice(5, 7));
+    if (!fy) return "";
+    var ref = fy * 12 + (fm - 1);
+    yy = [fy + 1, fy, fy - 1].filter(function (c) { return c * 12 + mi <= ref + 1; })[0];
+    if (!yy) return "";
+  }
+  return yy + "-" + ("0" + (mi + 1)).slice(-2);
+}
+function portalDatos_(nit) {
+  var cli = pasClienteCache_(nit);
+  if (!cli) return { ok: false, error: "No encontramos tus datos." };
+  var recs = portalRecepciones_(nit), hoy = pasHoy_();
+  var decl = [], tram = [], eeff = [], fact = [], otros = [], archDe = portalDjArchivos_(nit);
+  recs.forEach(function (r) {
+    var cat = portalCat_(r);
+    var base = { id: r.id, fecha: r.fecha || String(r.fechaISO || "").slice(0, 10), fechaISO: r.fechaISO || "", nro: r.nroRecepcion || "", servicio: r.servicio || r.servicioNombre || "",
+                 detalle: r.detalleServicio || "", periodo: r.mesRecepcion || "", importe: Number(r.importe) || 0, deuda: r.tipoPago === "DEUDOR" || r.estadoDeuda === "con_deuda" };
+    if (cat === "declaracion") {
+      base.key = portalPeriodoKey_(r); base.estado = portalEstadoDJ_(r);
+      base.ventas = pasNum_(r.dj_totalVentas); base.compras = pasNum_(r.dj_totalCompras); base.iva = pasNum_(r.dj_ivaPagar); base.it = pasNum_(r.dj_itPagar);
+      base.fechaDecl = r.dj_fechaDeclaracion || ""; base.pagoImp = r.dj_pagoImpuestos || "";
+      base.archivos = archDe[r.id] || [];
+      decl.push(base);
+    } else {
+      base.estado = portalEstadoGen_(r);
+      if (cat === "eeff") { base.gestion = String(r.periodoAnio || r.anio || ""); base.balance = (r.pasarela && r.pasarela.balance) || r.balanceNombre || ""; eeff.push(base); }
+      else if (cat === "facturacion") { base.key = portalPeriodoKey_(r) || String(r.fechaISO || "").slice(0, 7); fact.push(base); }
+      else if (cat === "tramite") tram.push(base); else otros.push(base);
+    }
+  });
+  var ord = function (a, b) { return String(b.key || b.fechaISO).localeCompare(String(a.key || a.fechaISO)); };
+  decl.sort(ord); tram.sort(ord); eeff.sort(ord); fact.sort(ord); otros.sort(ord);
+  var mesAct = hoy.anio + "-" + ("0" + hoy.mes).slice(-2);
+  var susc = fact.some(function (f) { return f.key === mesAct; });
+  var c = pasCfg();
+  return {
+    ok: true,
+    cliente: { suscriptor: cli.suscriptor || "", nombre: cli.nombre, nit: nit, id: cli.codigoId, celular: cli.celular, correo: cli.correo, tipo: cli.tipo, actividad: cli.actP, brinda: cli.brinda,
+               aperturaNit: pasFechaISO_(cli.fechaNit), matricula: cli.estMat, estado: cli.estado, grupo: pasGrupoEstado_(cli.estado), repartidor: pasEsRepartidor_(cli),
+               diaVence: 13 + Number(nit.slice(-1)), antig: pasAntiguedad_(nit, recs) },
+    billetera: (function () { try { return refResumen_(nit, cli, true); } catch (e) { console.error(e); return null; } })(),
+    declaraciones: decl, tramites: tram, eeff: eeff, facturacion: fact, otros: otros,
+    suscripcion: { activa: susc, mes: PAS_MESES[hoy.mes - 1] + " " + hoy.anio, estadoBD: cli.estado },
+    config: { precios: c.precios, lanzamiento: c.lanzamiento || "", eeffGestion: c.eeffGestion || PAS_DEF.eeffGestion, diaDesde: c.diaDesde || 25 },
+    documentos: portalListarDocs_(nit, cli.nombre, false),
+    yango: ygIds_(nit).length > 0,
+    hoy: hoy.iso
+  };
+}
+// Archivos de las declaraciones que sube el equipo en Panel → Declaraciones (colección djArchivos de Firestore,
+// el contenido en trozos en djArchivos/{id}/p/{n}; se guardan 3 meses). Devuelve { recId: [archivos] } sin el contenido.
+function portalDjArchivos_(nit) {
+  var out = {}, orden = { rcv: 1, f200: 2, f400: 3, compras: 4, qr: 5 };
+  try {
+    fsQuery_("djArchivos", [["nit", "EQUAL", String(nit)]], 300).forEach(function (x) {
+      var a = x.data; if (!a.recId) return;
+      (out[a.recId] = out[a.recId] || []).push({ id: x.id, tipo: a.tipo, nombre: a.nombre, kb: a.kb, mime: a.mime, subido: a.subidoISO || "",
+        qrMonto: a.qrMonto || "", qrVence: a.qrVence || "", qrFormulario: a.qrFormulario || "" });
+    });
+    Object.keys(out).forEach(function (k) { out[k].sort(function (a, b) { return (orden[a.tipo] || 9) - (orden[b.tipo] || 9); }); });
+  } catch (e) { console.warn("djArchivos: " + e); }
+  return out;
+}
+function portalDjArchivo_(nit, id) {
+  id = String(id || "");
+  if (!/^[A-Za-z0-9_-]{3,120}$/.test(id)) return { ok: false, error: "Archivo no válido." };
+  var m = fsGet_("djArchivos/" + id);
+  if (!m || String(m.nit) !== String(nit)) return { ok: false, error: "Ese archivo ya no está disponible. Pídelo por WhatsApp." };
+  var b64 = "";
+  for (var i = 0; i < (Number(m.partes) || 1); i++) { var p = fsGet_("djArchivos/" + id + "/p/" + i); b64 += p && p.d ? p.d : ""; }
+  if (!b64) return { ok: false, error: "Ese archivo ya no está disponible. Pídelo por WhatsApp." };
+  return { ok: true, nombre: m.nombre, dataUrl: "data:" + m.mime + ";base64," + b64 };
+}
+// Informe de pagos MTG-YANGO para clientes que también son repartidores. Los datos están en el Portal de
+// repartidores (proyecto portal-nummeros, los escribe CONTROL): perfiles/{uid}.nit une al cliente con su ID de Yango;
+// «semanas» trae lo pendiente y lo pagado, y «historialRider/{uid}» los pagos anteriores (HistPagosMTG).
+var YG_PROY = "portal-nummeros";
+function ygBase_() { return "https://firestore.googleapis.com/v1/projects/" + YG_PROY + "/databases/(default)/documents"; }
+function ygQuery_(coll, filtros, lim) {
+  var res = fsReq_(ygBase_() + ":runQuery", "post", { structuredQuery: { from: [{ collectionId: coll }], where: fsFiltros_(filtros), limit: lim } }) || [];
+  return res.filter(function (x) { return x.document; }).map(function (x) { return { id: x.document.name.split("/").pop(), data: fsDec_(x.document.fields || {}) }; });
+}
+function ygGet_(path) { var d = fsReq_(ygBase_() + "/" + path); return d ? fsDec_(d.fields || {}) : null; }
+// NIT y C.I. → IDs de Yango según BDYango (planilla de activaciones de Yango); se guarda 6 horas
+function ygMapaBDY_() {
+  var k = "yg_bdy", m = pasCache_(k);
+  if (m) return m;
+  var h = CTRL_HOJAS.bdyango, token = ScriptApp.getOAuthToken(); m = {};
+  h.hojas.forEach(function (hj) {
+    var s = UrlFetchApp.fetch("https://docs.google.com/spreadsheets/d/" + h.id + "/export?format=csv&gid=" + hj[1], { headers: { Authorization: "Bearer " + token }, muteHttpExceptions: true });
+    if (s.getResponseCode() !== 200) return;
+    var f = Utilities.parseCsv(s.getContentText("UTF-8")), enc = (f[0] || []).map(function (x) { return String(x).trim().toUpperCase(); });
+    var col = function (re) { for (var i = 0; i < enc.length; i++) if (re.test(enc[i])) return i; return -1; };
+    var cId = col(/^ID\b/), cNit = col(/^NIT$/), cCi = col(/^CI$/);
+    if (cId < 0) return;
+    f.slice(1).forEach(function (r) {
+      var id = String(r[cId] || "").trim().replace(/\.0+$/, "");
+      if (!/^\d{4,}$/.test(id)) return;
+      var pon = function (c) { if (c.length >= 5) { var l = m[c] || (m[c] = []); if (l.indexOf(id) < 0) l.push(id); } };
+      if (cNit >= 0) pon(String(r[cNit] || "").replace(/\D/g, ""));
+      if (cCi >= 0) pon(String(r[cCi] || "").replace(/\.0+$/, "").replace(/\D/g, ""));
+    });
+  });
+  pasCachePut_(k, m, 21600);
+  return m;
+}
+// IDs de Yango del cliente: por su NIT en el Portal de repartidores, y por su NIT o C.I. en BDYango; se guarda 6 horas
+function ygIds_(nit) {
+  nit = String(nit || "").replace(/\D/g, "");
+  if (!/^\d{5,15}$/.test(nit)) return [];
+  var k = "yg_" + nit, c = CacheService.getScriptCache(), v = c.get(k);
+  if (v) return JSON.parse(v);
+  var ids = [], pon = function (id) { if (id && ids.indexOf(id) < 0) ids.push(id); };
+  try { ygQuery_("perfiles", [["nit", "EQUAL", nit]], 5).forEach(function (x) { pon(x.id); }); } catch (e) { console.warn("Yango perfiles: " + e); }
+  try {
+    var m = ygMapaBDY_(), cli = pasClienteCache_(nit), ci = cli ? String(cli.ci || "").replace(/\D/g, "") : "";
+    (m[nit] || []).concat(ci.length >= 5 ? m[ci] || [] : []).forEach(pon);
+  } catch (e) { console.warn("Yango BDYango: " + e); }
+  ids = ids.slice(0, 3);
+  c.put(k, JSON.stringify(ids), 21600);
+  return ids;
+}
+function ygOrden_(t) {
+  var x = String(t || ""), m = x.match(/G\s*(\d{2,4})\s*$/i), a = m ? Number(m[1].length === 2 ? "20" + m[1] : m[1]) : Number((x.match(/20\d\d/) || [0])[0]);
+  var n = Number((x.replace(/G\s*\d{2,4}\s*$/i, "").match(/(\d{1,2})/) || [0, 0])[1]);
+  return (a || 0) * 100 + n;
+}
+function portalYango_(nit) {
+  var uids = ygIds_(nit);
+  if (!uids.length) return { ok: false, error: "No encontramos pagos de Yango con tu NIT." };
+  var reps = uids.map(function (uid) {
+    var rep = ygGet_("repartidores/" + uid) || {}, hr = ygGet_("historialRider/" + uid), l = [], ya = {};
+    ygQuery_("semanas", [["uid", "EQUAL", uid]], 1000).forEach(function (x) {
+      var s = x.data, o = s.orden || ygOrden_(s.semana);
+      if (s.estado === "pagado") ya[o + "|" + Math.round((Number(s.importe) || 0) * 100)] = 1;
+      l.push({ semana: s.semana || "", rango: s.rango || "", importe: Number(s.importe) || 0, estado: s.estado || "", fechaPago: String(s.fechaPago || "").slice(0, 10), orden: o,
+               factura: s.factura && s.factura.numero ? String(s.factura.numero) : "", rebote: !!s.rebote, fuera: s.fueraDePlanilla ? String(s.fueraDePlanilla.motivo || "") : "" });
+    });
+    var filas = []; try { filas = hr ? JSON.parse(hr.filas || "[]") : []; } catch (e) {}
+    filas.forEach(function (f) {
+      var o = ygOrden_(f[0]), k = o + "|" + Math.round((Number(f[2]) || 0) * 100);
+      if (ya[k]) return; ya[k] = 1;
+      l.push({ semana: f[0], rango: f[1] || "", importe: Number(f[2]) || 0, estado: "pagado", fechaPago: String(f[3] || "").slice(0, 10), orden: o, factura: String(f[4] || ""), rebote: false, fuera: "" });
+    });
+    l.sort(function (a, b) { return (b.orden || 0) - (a.orden || 0); });
+    var ult = l.filter(function (s) { return s.importe > 0 || s.estado === "no_habilitado"; })[0];
+    return { id: String(rep.id || (hr && hr.id) || uid), nombre: rep.nombre || "", poliza: !!rep.poliza, habilitado: !(ult && ult.estado === "no_habilitado"), semanas: l, hay: !!rep.id || l.length > 0 };
+  }).filter(function (r) { return r.hay; });
+  if (!reps.length) return { ok: false, error: "Todavía no hay pagos de Yango registrados con tu NIT." };
+  return { ok: true, repartidores: reps };
+}
+// Carpeta de Drive del cliente: "Subidos por el cliente" y "Entregados por CONTAX"
+function portalCarpetas_(nit, nombre, crear) {
+  var raiz = DriveApp.getFoldersByName(PORTAL_CARPETA);
+  var r = raiz.hasNext() ? raiz.next() : (crear ? DriveApp.createFolder(PORTAL_CARPETA) : null);
+  if (!r) return null;
+  var it = r.searchFolders("title contains '" + nit + "'"), f = null;
+  while (it.hasNext()) { var x = it.next(); if (x.getName().indexOf(nit) === 0) { f = x; break; } }
+  if (!f && crear) f = r.createFolder(nit + " · " + String(nombre || "").slice(0, 60));
+  if (!f) return null;
+  var sub = function (n) { var i = f.getFoldersByName(n); return i.hasNext() ? i.next() : (crear ? f.createFolder(n) : null); };
+  return { cliente: f, subidos: sub("Subidos por el cliente"), contax: sub("Entregados por CONTAX") };
+}
+function portalListarDocs_(nit, nombre, crear) {
+  var out = [];
+  try {
+    var cs = portalCarpetas_(nit, nombre, crear); if (!cs) return out;
+    [["contax", cs.contax], ["cliente", cs.subidos]].forEach(function (p) {
+      if (!p[1]) return;
+      var it = p[1].getFiles();
+      while (it.hasNext() && out.length < 200) { var f = it.next(); out.push({ id: f.getId(), nombre: f.getName(), origen: p[0], fecha: f.getDateCreated().toISOString(), kb: Math.round(f.getSize() / 1024), tipo: f.getMimeType() }); }
+    });
+  } catch (e) { console.warn("portal docs: " + e); }
+  out.sort(function (a, b) { return b.fecha.localeCompare(a.fecha); });
+  return out;
+}
+function portalSubir_(nit, d) {
+  var data = String(d.dataUrl || ""), m = data.match(/^data:([^;]+);base64,/);
+  if (!m) return { ok: false, error: "Elige un archivo." };
+  if (data.length > 14000000) return { ok: false, error: "El archivo es muy pesado (máximo 10 MB)." };
+  var mime = m[1];
+  if (!/^(image\/|application\/pdf|application\/vnd\.openxmlformats|application\/msword|application\/vnd\.ms-excel)/.test(mime)) return { ok: false, error: "Sube una foto, PDF, Word o Excel." };
+  var cli = pasClienteCache_(nit);
+  var cs = portalCarpetas_(nit, cli && cli.nombre, true);
+  var tipo = String(d.tipo || "Documento").replace(/[\\\/:*?"<>|]/g, "").slice(0, 40);
+  var nombre = String(d.nombre || "archivo").replace(/[\\\/:*?"<>|]/g, "_").slice(-80);
+  var f = cs.subidos.createFile(Utilities.newBlob(Utilities.base64Decode(data.replace(/^data:[^;]+;base64,/, "")), mime, tipo + " - " + nombre));
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "portal_documento", nombre: cli ? cli.nombre : nit, detalle: "Subió " + tipo + ": " + nombre, porUid: "portal", porNombre: "Portal del Cliente" }); } catch (e) {}
+  return { ok: true, documentos: portalListarDocs_(nit, cli && cli.nombre, false), id: f.getId() };
+}
+function portalArchivo_(nit, id) {
+  try {
+    var f = DriveApp.getFileById(String(id || "")), cs = portalCarpetas_(nit, "", false), ok = false;
+    if (cs) { var ps = f.getParents(); while (ps.hasNext()) { var p = ps.next().getId(); if ((cs.subidos && p === cs.subidos.getId()) || (cs.contax && p === cs.contax.getId())) ok = true; } }
+    if (!ok) return { ok: false, error: "No tienes acceso a ese archivo." };
+    if (f.getSize() > 15000000) return { ok: false, error: "El archivo es muy grande para descargarlo aquí. Pídelo por WhatsApp." };
+    var b = f.getBlob();
+    return { ok: true, nombre: f.getName(), dataUrl: "data:" + b.getContentType() + ";base64," + Utilities.base64Encode(b.getBytes()) };
+  } catch (e) { return { ok: false, error: "No se pudo abrir el archivo." }; }
+}
+// Asistente del portal: responde dudas con la información de CONTAX y del propio cliente
+function portalChat_(nit, d) {
+  var kLim = "pch_" + nit, n = Number(pasCache_(kLim) || 0);
+  if (n >= 40) return { ok: false, error: "Llegaste al límite de preguntas por hora. Escríbenos por WhatsApp." };
+  pasCachePut_(kLim, n + 1, 3600);
+  var app = pasCfgApp(), key = String(app.visionKey || app.aiKey || app.geminiKey || "").trim();
+  if (!key) return { ok: false, error: "El asistente no está disponible. Escríbenos por WhatsApp." };
+  var datos = portalDatos_(nit), c = pasCfg(), pr = c.precios;
+  var pend = (datos.declaraciones || []).filter(function (x) { return x.estado !== "terminado"; }).map(function (x) { return x.periodo; }).slice(0, 6);
+  var ctx = "Eres el asistente virtual del Portal de Clientes de CONTAX (consultora contable en Santa Cruz, Bolivia; sistema NUMMEROS by CONTAX). " +
+    "Responde en español, breve (máximo 6 líneas), amable y claro, para personas sin conocimientos contables. No inventes datos; si no sabes algo o el tema requiere a una persona, sugiere escribir por WhatsApp. " +
+    "No des asesoría para evadir impuestos. Servicios y precios: Declaración mensual Plan Básico (sin movimiento) Bs " + pr.sinMov + "; Plan Estándar (repartidores, hasta 100 facturas) Bs " + pr.enFecha +
+    " si se paga hasta el último día del mes que se declara, Bs " + pr.fueraFecha + " después; Plan Premium (101 a 200 facturas) Bs " + pr.premium + "; Suscripción de facturación Bs " + pr.fact + " al mes. " +
+    "Los estados financieros (balances) de la gestión " + (c.eeffGestion || "") + " se venden por fases con cupos y precios que suben. Los pagos se hacen en la pasarela con QR. " +
+    "El vencimiento de la declaración depende del último dígito del NIT (día 13 + último dígito del mes siguiente). " +
+    "Datos del cliente: nombre " + datos.cliente.nombre + ", NIT " + nit + ", vence el día " + datos.cliente.diaVence + " de cada mes, estado " + (datos.cliente.estado || "—") +
+    ", suscripción de facturación del mes " + (datos.suscripcion.activa ? "activa" : "no pagada") + ", declaraciones recepcionadas aún en proceso: " + (pend.length ? pend.join(", ") : "ninguna") + ".";
+  var hist = (Array.isArray(d.historial) ? d.historial : []).slice(-8).map(function (h) { return { role: h.de === "yo" ? "user" : "model", parts: [{ text: String(h.t || "").slice(0, 800) }] }; });
+  hist.push({ role: "user", parts: [{ text: String(d.mensaje || "").slice(0, 800) }] });
+  var modelos = pasModelosIA_(key, app.visionModel);
+  for (var i = 0; i < modelos.length; i++) {
+    var r = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models/" + modelos[i] + ":generateContent?key=" + encodeURIComponent(key), {
+      method: "post", contentType: "application/json", muteHttpExceptions: true,
+      payload: JSON.stringify({ systemInstruction: { parts: [{ text: ctx }] }, contents: hist, generationConfig: { temperature: 0.4, maxOutputTokens: 500 } }) });
+    if (r.getResponseCode() === 200) {
+      var j = JSON.parse(r.getContentText());
+      var txt = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map(function (p) { return p.text || ""; }).join("").trim();
+      if (txt) return { ok: true, respuesta: txt };
+    }
+  }
+  return { ok: false, error: "El asistente está ocupado. Intenta de nuevo o escríbenos por WhatsApp." };
+}
+// Para el panel (Ficha del cliente): documentos del portal y enlace a la carpeta de Drive
+function admDocsCliente_(nit) {
+  nit = String(nit || "").replace(/\D/g, ""); if (!nit) return { ok: false, error: "Falta el NIT." };
+  var cli = pasClienteCache_(nit), cs = portalCarpetas_(nit, cli && cli.nombre, true);
+  return { ok: true, carpeta: cs.cliente.getUrl(), carpetaContax: cs.contax.getUrl(), documentos: portalListarDocs_(nit, cli && cli.nombre, false).map(function (x) { x.url = "https://drive.google.com/file/d/" + x.id + "/view"; return x; }) };
+}
+
+// PDF con formato NUMMEROS: orden de recepción, resumen de una declaración o reporte anual
+function portalPdf_(nit, d) {
+  var recs = portalRecepciones_(nit), cli = pasClienteCache_(nit) || {}, html = "", nombre = "";
+  if (d.tipo === "recibo" || d.tipo === "declaracion") {
+    var r = recs.filter(function (x) { return x.id === d.id; })[0];
+    if (!r) return { ok: false, error: "No encontramos ese registro." };
+    if (d.tipo === "recibo") {
+      html = buildOrdenHTML({ nombre: r.clienteNombre || cli.nombre, nit: r.nit || nit, idCliente: r.clienteId || cli.codigoId, celular: r.clienteCelular || "", correo: r.clienteCorreo || "",
+        tipoContribuyente: r.tipoContribuyente || "", rubro: r.rubro || "", actividad: r.actividad || "", aperturaNit: r.aperturaNit || "", matricula: r.matriculaComercio || "",
+        nroRecepcion: r.nroRecepcion || "", nroRecibo: r.nroComprobante || "", dia: r.dia || "", fecha: r.fecha || "", hora: r.hora || "", mes: r.mesRecepcion || "",
+        tipoServicio: r.servicio || r.servicioNombre || "", detalleServicio: r.detalleServicio || "", importe: r.importe, formaPago: r.tipoPago || "", atencion: r.atencion || "", comentarios: "" }, "CONTAX - Contabilidad e Impuestos");
+      nombre = "Orden-Recepcion-" + (r.nroRecepcion || r.id) + ".pdf";
+    } else {
+      var filas = [["Período", r.mesRecepcion], ["Detalle", r.detalleServicio], ["Estado", ({ terminado: "Presentada", falta_declarar: "En revisión final", rcv: "En proceso", pendiente: "Recibida", revision: "Pago en revisión" })[portalEstadoDJ_(r)]],
+        ["Fecha de presentación", String(r.dj_fechaDeclaracion || "").slice(0, 10)], ["Cantidad de facturas", r.dj_cantFacturas], ["Total ventas", pasNum_(r.dj_totalVentas) ? "Bs " + pasFmt_(pasNum_(r.dj_totalVentas)) : ""],
+        ["Total compras", pasNum_(r.dj_totalCompras) ? "Bs " + pasFmt_(pasNum_(r.dj_totalCompras)) : ""], ["Crédito fiscal", r.dj_creditoFiscal ? "Bs " + pasFmt_(pasNum_(r.dj_creditoFiscal)) : ""],
+        ["IVA por pagar", pasNum_(r.dj_ivaPagar) ? "Bs " + pasFmt_(pasNum_(r.dj_ivaPagar)) : "Bs 0,00"], ["IT por pagar", pasNum_(r.dj_itPagar) ? "Bs " + pasFmt_(pasNum_(r.dj_itPagar)) : "Bs 0,00"],
+        ["Crédito para el mes siguiente", r.dj_creditoSigMes ? "Bs " + pasFmt_(pasNum_(r.dj_creditoSigMes)) : ""], ["Pago de impuestos", r.dj_pagoImpuestos], ["Orden de recepción", r.nroRecepcion]];
+      html = portalHojaNummeros_("Resumen de declaración mensual", r.mesRecepcion || "", cli, '<table class="kv">' + filas.filter(function (f) { return f[1]; }).map(function (f) { return "<tr><td class=\"k\">" + esc(f[0]) + "</td><td><b>" + esc(f[1]) + "</b></td></tr>"; }).join("") + "</table>" +
+        '<p class="nota">Resumen preparado por CONTAX con la información registrada en el sistema NUMMEROS. Los formularios oficiales presentados ante Impuestos Nacionales están en tu Portal del Cliente.</p>');
+      nombre = "Declaracion-" + String(r.mesRecepcion || "").replace(/\s+/g, "-") + ".pdf";
+    }
+  } else if (d.tipo === "reporte") {
+    var anio = String(d.anio || pasHoy_().anio), datos = portalDatos_(nit), tv = 0, tc = 0, ti = 0, tt = 0, rows = "";
+    for (var m = 1; m <= 12; m++) {
+      var k = anio + "-" + ("0" + m).slice(-2), xs = datos.declaraciones.filter(function (x) { return x.key === k; });
+      if (!xs.length) { rows += "<tr><td>" + PAS_MESES[m - 1] + '</td><td class="mut">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td></tr>'; continue; }
+      xs.forEach(function (x) { tv += x.ventas; tc += x.compras; ti += x.iva; tt += x.it;
+        rows += "<tr><td>" + PAS_MESES[m - 1] + "</td><td>" + esc(({ terminado: "Presentada", falta_declarar: "En revisión final", rcv: "En proceso", pendiente: "Recibida", revision: "En revisión" })[x.estado] || x.estado) + '</td><td class="r">' + pasFmt_(x.ventas) + '</td><td class="r">' + pasFmt_(x.compras) + '</td><td class="r">' + pasFmt_(x.iva) + '</td><td class="r">' + pasFmt_(x.it) + "</td></tr>"; });
+    }
+    var util = tv - tc;
+    html = portalHojaNummeros_("Reporte anual de declaraciones", "Gestión " + anio, cli,
+      '<table class="tab"><tr><th>Mes</th><th>Estado</th><th class="r">Ventas (Bs)</th><th class="r">Compras (Bs)</th><th class="r">IVA (Bs)</th><th class="r">IT (Bs)</th></tr>' + rows +
+      '<tr class="tot"><td>Total</td><td></td><td class="r">' + pasFmt_(tv) + '</td><td class="r">' + pasFmt_(tc) + '</td><td class="r">' + pasFmt_(ti) + '</td><td class="r">' + pasFmt_(tt) + "</td></tr></table>" +
+      '<table class="kv" style="margin-top:14px;width:auto"><tr><td class="k">Utilidad estimada</td><td><b>Bs ' + pasFmt_(util) + "</b></td></tr>" + (util > 0 ? '<tr><td class="k">IUE estimado (25%)</td><td><b>Bs ' + pasFmt_(util * 0.25) + "</b></td></tr>" : "") + "</table>" +
+      '<p class="nota">La utilidad es un estimado con las ventas y compras registradas; el cálculo oficial se realiza en los estados financieros.</p>');
+    nombre = "Reporte-Declaraciones-" + anio + ".pdf";
+  } else return { ok: false, error: "Tipo no válido." };
+  var pdf = Utilities.newBlob(html, "text/html", "x.html").getAs("application/pdf");
+  return { ok: true, nombre: nombre, dataUrl: "data:application/pdf;base64," + Utilities.base64Encode(pdf.getBytes()) };
+}
+function portalHojaNummeros_(titulo, sub, cli, cuerpo) {
+  var logoN = logoB64_("nummeros-firma.png"), logoC = logoB64_("contax-logo.png"), isoN = logoB64_("nummeros-isotipo-blanco.png"), hoy = pasHoy_();
+  return '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:0}*{box-sizing:border-box;font-family:Helvetica,Arial,sans-serif;color:#163832}body{margin:0}' +
+    '.f1{height:10px;background:#235347}.f2{height:3px;background:#8EB69B}table.cab{width:100%;border-collapse:collapse}table.cab td{padding:18px 36px 10px;vertical-align:middle}' +
+    '.t{font-size:22px;font-weight:700;color:#0B2B26}.s{font-size:12px;color:#557363;margin-top:3px}.w{padding:0 36px}' +
+    '.cli{background:#F4FAF5;border:1px solid #DAF1DE;padding:10px 14px;font-size:12px;margin:6px 0 14px}.cli b{color:#0B2B26}' +
+    'table.kv{width:100%;border-collapse:collapse}table.kv td{padding:7px 8px;font-size:12.5px;border-bottom:1px solid #DAF1DE}table.kv td.k{color:#557363;width:42%}' +
+    'table.tab{width:100%;border-collapse:collapse}table.tab th{background:#235347;color:#fff;font-size:11px;padding:8px;text-align:left}table.tab td{font-size:11.5px;padding:7px 8px;border-bottom:1px solid #DAF1DE}' +
+    '.r{text-align:right}.mut{color:#9DB4A8}tr.tot td{background:#DAF1DE;font-weight:700}.nota{font-size:10px;color:#557363;font-style:italic;margin-top:14px;line-height:1.5}' +
+    'table.pie{width:100%;border-collapse:collapse;margin-top:28px;background:#0B2B26}table.pie td{color:#DAF1DE;font-size:9.5px;padding:9px 36px}</style></head><body>' +
+    '<div class="f1"></div><div class="f2"></div><table class="cab"><tr><td style="width:34%">' + (logoN ? '<img src="data:image/png;base64,' + logoN + '" style="height:44px">' : "<b>NUMMEROS</b>") + '</td>' +
+    '<td style="text-align:center">' + (logoC ? '<img src="data:image/png;base64,' + logoC + '" style="height:40px">' : "<b>CONTAX</b>") + '</td><td style="width:34%;text-align:right"><div class="t">' + esc(titulo) + '</div><div class="s">' + esc(sub) + "</div></td></tr></table>" +
+    '<div class="w"><div class="cli"><b>' + esc(cli.nombre || "") + "</b> · NIT " + esc(cli.nitBuscado || "") + (cli.codigoId ? " · Cliente N° " + esc(cli.codigoId) : "") + " · Generado el " + esc(hoy.fecha) + "</div>" + cuerpo + "</div>" +
+    '<table class="pie"><tr><td>' + (isoN ? '<img src="data:image/png;base64,' + isoN + '" style="height:14px;vertical-align:middle;margin-right:8px">' : "") + 'NUMMEROS by CONTAX · Sistema de gestión contable</td><td style="text-align:right">Santa Cruz - Bolivia · 690-21969 · info@contaxbolivia.com</td></tr></table></body></html>';
+}
+
+
+// =====================================================================
+//  SISTEMA CONTABLE (sistema.contaxbolivia.com): lee la lista de Estados Financieros
+//  del panel y puede cambiar su estado de trabajo. Protegido con la clave de conexión
+//  que se genera en el panel (Configuración → Conexiones).
+// =====================================================================
+var SIS_ESTADOS = [["pendiente", "Pendiente"], ["en_proceso", "En proceso"], ["entregado", "Entregado"]];
+function sistemaHandle_(d) {
+  var clave = String(pasCfgApp().sistemaKey || "");
+  if (!clave || String(d.key || "") !== clave) return { ok: false, error: "Clave de conexión incorrecta. Cópiala del panel NUMMEROS (Configuración → Conexiones)." };
+  if (d.action === "sis_eeff") return sistemaEeff_();
+  if (d.action === "sis_estado") return sistemaEstado_(d);
+  return { ok: false, error: "accion_desconocida" };
+}
+function sistemaEeff_() {
+  var docs = fsQuery_("recepciones", [["tipo", "EQUAL", "eeff"]], 1500), out = [];
+  docs.forEach(function (x) {
+    var r = x.data;
+    if (r.eliminado) return;
+    var pe = r.pasarela && r.pasarela.estado; if (pe === "rechazado") return;
+    var g = (r.periodoTipo === "gestion" && r.periodoAnio) ? String(r.periodoAnio) : ((String(r.mesRecepcion || "").match(/(20\d{2})/) || [])[1] || "");
+    var f = String(r.fechaISO || "").slice(0, 10);
+    var nuevo = r.origen !== "importado" || f >= "2026-10-23";
+    if (!(nuevo || (g && g >= "2026"))) return;     // mismo criterio que la lista del panel
+    out.push({ id: x.id, fecha: r.fecha || f, fechaISO: r.fechaISO || "", nro: r.nroRecepcion || "", cliente: r.clienteNombre || "", nit: String(r.nit || ""),
+      rubro: r.rubro || "", celular: r.clienteCelular || "", correo: r.clienteCorreo || "", detalle: r.detalleServicio || r.servicio || "", gestion: g,
+      importe: Number(r.importe) || 0, balance: (r.pasarela && r.pasarela.balance) || r.balanceNombre || "", estado: r.estadoTrabajo || "pendiente",
+      revision: pe === "revision", deuda: r.tipoPago === "DEUDOR" || r.estadoDeuda === "con_deuda",
+      resp: r.ee_resp || "", resultado: r.ee_resultado || "", utilidad: r.ee_importe === "" || r.ee_importe == null ? null : Number(r.ee_importe), iue: Number(r.ee_iue) || 0,
+      avance: ["iniciado", "rcv", "comp", "ajustes", "pdf", "arch605", "f500", "f605", "finalizado"].filter(function (k) { var v = r["ee_" + k]; return !!v && v !== "NO"; }).length, etapas: 9, coment: r.ee_coment || "" });
+  });
+  out.sort(function (a, b) { return String(b.fechaISO).localeCompare(String(a.fechaISO)); });
+  return { ok: true, filas: out, estados: SIS_ESTADOS, ahora: new Date().toISOString() };
+}
+function sistemaEstado_(d) {
+  var id = String(d.id || ""), est = String(d.estado || "");
+  if (!id || !SIS_ESTADOS.some(function (e) { return e[0] === est; })) return { ok: false, error: "Datos no válidos." };
+  var doc = fsGet_("recepciones/" + id);
+  if (!doc) return { ok: false, error: "No existe ese registro." };
+  var campos = { estadoTrabajo: est, estadoTrabajoPor: "Sistema contable: " + String(d.por || "").slice(0, 60), estadoTrabajoDesde: "sistema", _upd: Date.now() };
+  var mask = Object.keys(campos).map(function (k) { return "updateMask.fieldPaths=" + k; }).join("&");
+  fsReq_(fsBase_() + "/recepciones/" + id + "?" + mask, "patch", { fields: fsEnc_(campos).mapValue.fields });
+  return { ok: true };
+}
+
+// =====================================================================
+//  ACCESOS ÚNICOS — el Panel es la fuente de usuarios de todos los sistemas
+//  CONTROL (control--nummeros) y el Portal de repartidores (portal-nummeros)
+//  están en otros proyectos de Firebase. Aquí se crea, en cada uno, una
+//  "cuenta espejo" con el mismo correo del panel y el rol de CONTROL como
+//  permiso (custom claims). La contraseña de la cuenta espejo es una llave
+//  al azar que cambia en cada inicio de sesión: nadie la conoce ni la usa.
+//  El rol se toma de users/{uid}.sistemas.control; si no está, del rol del panel.
+// =====================================================================
+var CTRL_PROYECTOS = ["control--nummeros", "portal-nummeros"];
+var CTRL_ROL_DEF = { admin: "admin", supervisor: "admin", editor: "operador", cajero: "lectura", lector: "lectura" };
+function ctrlRolDe_(perfil) {
+  if (!perfil || perfil.active !== true) return "";
+  var s = perfil.sistemas && perfil.sistemas.control;
+  if (s === "ninguno") return "";
+  if (s === "admin" || s === "operador" || s === "lectura") return s;
+  return CTRL_ROL_DEF[perfil.role] || "";
+}
+function ctrlItk_(proyecto, metodo, cuerpo) {
+  var r = UrlFetchApp.fetch("https://identitytoolkit.googleapis.com/v1/projects/" + proyecto + "/" + metodo, {
+    method: "post", contentType: "application/json", muteHttpExceptions: true,
+    headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken(), "x-goog-user-project": proyecto },
+    payload: JSON.stringify(cuerpo)
+  });
+  var code = r.getResponseCode(), txt = r.getContentText();
+  if (code >= 300) throw new Error("Firebase (" + proyecto + ") respondió " + code + ": " + txt.slice(0, 200));
+  return JSON.parse(txt || "{}");
+}
+function ctrlLlaveNueva_() { return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, "").slice(0, 40); }
+/** La llave de cada usuario se guarda en ctrlLlaves/{uid} (las reglas del panel no dejan leerla a nadie; solo este script) */
+function ctrlLlave_(uid) {
+  var d = fsGet_("ctrlLlaves/" + uid);
+  if (d && d.llave) return { llave: d.llave, nueva: false };
+  var llave = ctrlLlaveNueva_();
+  fsReq_(fsBase_() + "/ctrlLlaves/" + uid, "patch", { fields: fsEnc_({ llave: llave, creadoMs: Date.now() }).mapValue.fields });
+  return { llave: llave, nueva: true };
+}
+/** Crea o actualiza la cuenta espejo. rol vacío = la desactiva. */
+function ctrlEspejo_(proyecto, uidPanel, correo, nombre, rol, llave, forzar) {
+  var claims = JSON.stringify({ nm: !!rol, rol: rol || "", panelUid: uidPanel });
+  var u = (ctrlItk_(proyecto, "accounts:lookup", { email: [correo] }).users || [])[0];
+  if (u) {
+    var cambio = { localId: u.localId, customAttributes: claims, displayName: nombre, emailVerified: true, disableUser: !rol };
+    // La contraseña solo se pone si la cuenta todavía no la tiene (cambiarla cerraría sus otras sesiones)
+    if (llave && rol && (forzar || !u.passwordHash && !(u.providerUserInfo || []).some(function (x) { return x.providerId === "password"; }))) cambio.password = llave;
+    ctrlItk_(proyecto, "accounts:update", cambio);
+    return u.localId;
+  }
+  if (!rol) return "";
+  var n = ctrlItk_(proyecto, "accounts", { localId: uidPanel, email: correo, password: llave, displayName: nombre, emailVerified: true });
+  ctrlItk_(proyecto, "accounts:update", { localId: n.localId || uidPanel, customAttributes: claims });
+  return n.localId || uidPanel;
+}
+/** CONTROL: quien ya entró al panel (idToken de crm-contax) recibe su llave para los otros proyectos */
+function ctrlSesion_(idToken, reponer) {
+  if (!idToken) throw new Error("Falta la sesión del panel.");
+  var r = UrlFetchApp.fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + ADM_API_KEY,
+    { method: "post", contentType: "application/json", payload: JSON.stringify({ idToken: idToken }), muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error("Tu sesión venció. Vuelve a entrar.");
+  var u = (JSON.parse(r.getContentText()).users || [])[0];
+  if (!u || !u.email) throw new Error("Sesión no válida.");
+  var perfil = fsGet_("users/" + u.localId);
+  if (!perfil) return { ok: false, error: "Tu cuenta no tiene perfil en el Panel. Pide al administrador que te dé de alta en Usuarios." };
+  if (perfil.active !== true) return { ok: false, error: "Tu usuario está inactivo en el Panel." };
+  var rol = ctrlRolDe_(perfil), correo = String(u.email).toLowerCase(), nombre = String(perfil.name || correo).slice(0, 100);
+  if (!rol) {
+    CTRL_PROYECTOS.forEach(function (p) { try { ctrlEspejo_(p, u.localId, correo, nombre, "", ""); } catch (e) {} });
+    return { ok: false, error: "Tu usuario no tiene acceso a CONTROL. Pide al administrador que te lo dé en Panel → Usuarios." };
+  }
+  var llave = ctrlLlave_(u.localId).llave;
+  // reponer = el navegador no pudo entrar con la llave: se vuelve a poner (cierra otras sesiones de CONTROL de esa persona)
+  CTRL_PROYECTOS.forEach(function (p) { ctrlEspejo_(p, u.localId, correo, nombre, rol, llave, reponer); });
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "control_entrada", nombre: correo, detalle: nombre + " entró a CONTROL (" + rol + ")", porUid: u.localId, porNombre: nombre }); } catch (e) {}
+  return { ok: true, correo: correo, nombre: nombre, rol: rol, rolPanel: perfil.role, llave: llave };
+}
+/** CONTROL: lee en vivo hojas de Google Sheets (las abre la cuenta dueña de este script; se exportan como CSV).
+ *  "bdyango" = BOL Registro Activación (cualquier rol de CONTROL); "pagos" = HistPagosMTG + PPendientes (solo admin). */
+var CTRL_HOJAS = {
+  bdyango: { id: "18LUKvNl6FwiKap8j2HOpA8LsgCHuPXgqi5ZY6QALgBU", cols: 39, desde: 0, conId: 1,
+    hojas: [["Activation/Deactivation SCZ", 0], ["Activation/Desactivation CBBA", 959986509], ["Activation/Desactivation LPZ", 1800018432]] },
+  pagos: { id: "16msr7Jhd0gmsUkzk-lIEmJyhgI-J03Rf9ah7Mmq0K_0", cols: 14, desde: 2, admin: true,
+    hojas: [["HistPagosMTG", 2090002887], ["PPendientes", 252827038]] }
+};
+function ctrlHoja_(idToken, hoja) {
+  var h = CTRL_HOJAS[hoja];
+  if (!h) return { ok: false, error: "Hoja desconocida." };
+  if (!idToken) throw new Error("Falta la sesión del panel.");
+  var r = UrlFetchApp.fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + ADM_API_KEY,
+    { method: "post", contentType: "application/json", payload: JSON.stringify({ idToken: idToken }), muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error("Tu sesión venció. Vuelve a entrar.");
+  var u = (JSON.parse(r.getContentText()).users || [])[0];
+  var rol = u ? ctrlRolDe_(fsGet_("users/" + u.localId)) : "";
+  if (!rol) return { ok: false, error: "Tu usuario no tiene acceso a CONTROL." };
+  if (h.admin && rol !== "admin") return { ok: false, error: "Solo un administrador de CONTROL puede leer estas hojas." };
+  var token = ScriptApp.getOAuthToken(), hojas = [];
+  for (var i = 0; i < h.hojas.length; i++) {
+    var s = UrlFetchApp.fetch("https://docs.google.com/spreadsheets/d/" + h.id + "/export?format=csv&gid=" + h.hojas[i][1],
+      { headers: { Authorization: "Bearer " + token }, muteHttpExceptions: true });
+    if (s.getResponseCode() !== 200) return { ok: false, error: "No se pudo leer «" + h.hojas[i][0] + "» (" + s.getResponseCode() + ")." };
+    var filas = Utilities.parseCsv(s.getContentText("UTF-8")).slice(h.desde).map(function (f) { return f.slice(0, h.cols); })
+      .filter(function (f, j) { return h.conId != null ? (j === 0 || /\d{4,}/.test(f[h.conId])) : f.some(function (c) { return c !== ""; }); });
+    hojas.push({ nombre: h.hojas[i][0], filas: filas });
+  }
+  return { ok: true, hojas: hojas, leido: new Date().toISOString() };
+}
+/** Panel → Usuarios: al cambiar rol, estado o acceso a CONTROL se actualizan los permisos al instante */
+function ctrlSync_(uid) {
+  if (!uid) throw new Error("Falta el usuario.");
+  var perfil = fsGet_("users/" + uid);
+  if (!perfil || !perfil.email) return { ok: true, rol: "" };
+  var rol = ctrlRolDe_(perfil), correo = String(perfil.email).toLowerCase(), nombre = String(perfil.name || correo).slice(0, 100);
+  CTRL_PROYECTOS.forEach(function (p) {
+    // Si nunca entró a CONTROL y no tiene acceso, no hay nada que actualizar
+    try { ctrlEspejo_(p, uid, correo, nombre, rol, rol ? ctrlLlave_(uid).llave : ""); } catch (e) { if (rol) throw e; }
+  });
+  return { ok: true, rol: rol };
+}
+/** Prueba (se corre a mano desde el editor): confirma que este script puede administrar las cuentas de CONTROL y del Portal */
+function probarAccesosControl() {
+  CTRL_PROYECTOS.forEach(function (p) {
+    var r = ctrlItk_(p, "accounts:lookup", { email: ["info@contaxbolivia.com"] });
+    Logger.log(p + ": acceso correcto (" + ((r.users || []).length) + " cuenta con ese correo)");
+  });
+}
