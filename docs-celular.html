@@ -2,9 +2,12 @@
 <!-- ============================================================ -->
 <!--  NUMMEROS by CONTAX — Subir documentos personales con el      -->
 <!--  celular. Se abre con el QR de «📎 Documentos personales» del  -->
-<!--  Panel (v139). No pide iniciar sesión: el código del QR vale   -->
-<!--  2 horas y solo deja subir documentos de ESA persona. Los      -->
-<!--  archivos van directo al Drive de CONTAX por el puente.        -->
+<!--  Panel. No pide iniciar sesión. Dos formas:                    -->
+<!--  · ?t=  enlace de UNA persona (vale 2 horas, v139).            -->
+<!--  · ?v=  celular VINCULADO al usuario del Panel (30 días, v140):-->
+<!--    se guarda en el celular y muestra sola la persona que el    -->
+<!--    usuario tiene abierta en «📎 Documentos» del Panel.         -->
+<!--  Los archivos van directo al Drive de CONTAX por el puente.    -->
 <!-- ============================================================ -->
 <html lang="es">
 <head>
@@ -40,6 +43,11 @@ main{padding:14px 16px;max-width:560px;margin:0 auto}
 .btn input{display:none}
 .err-box{background:var(--panel);border:1px solid var(--danger);color:var(--danger);border-radius:12px;padding:16px;text-align:center}
 .cont{text-align:center;color:var(--muted);font-size:13px}
+.vin{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-bottom:10px}
+.vin i{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block;flex:none}
+.espera{background:var(--panel);border:1px dashed #8EB69B;border-radius:12px;padding:22px 16px;text-align:center}
+.espera b{display:block;font-size:17px;margin-bottom:6px}
+.salir{display:block;margin:14px auto 0;background:none;border:0;color:var(--danger);font:inherit;font-size:13px;text-decoration:underline;cursor:pointer}
 </style>
 </head>
 <body>
@@ -50,8 +58,15 @@ main{padding:14px 16px;max-width:560px;margin:0 auto}
 (function () {
   var URL_P = window.PASARELA_URL, $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (m) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]; }); };
-  var tk = (new URLSearchParams(location.search).get("t") || "").replace(/[^a-fA-F0-9]/g, "");
-  var app = $("app"), S = { nombre: "", clave: "", docs: [], estado: {} };
+  var qs = new URLSearchParams(location.search), LS = "docpcel_v";
+  var tk = (qs.get("t") || "").replace(/[^a-fA-F0-9]/g, "");
+  var vk = (qs.get("v") || "").replace(/[^a-fA-F0-9]/g, "");
+  // Celular vinculado: el código se guarda en el celular y se quita de la dirección
+  if (vk) { try { localStorage.setItem(LS, vk); } catch (e) {} try { history.replaceState(null, "", location.pathname); } catch (e) {} }
+  if (!tk && !vk) { try { vk = localStorage.getItem(LS) || ""; } catch (e) {} }
+  var modoV = !tk && vk.length >= 40;
+  var equipo = (function () { var u = navigator.userAgent; return /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : (u.match(/Android[^;)]*;\s*([^;)]+)/) || [])[1] || (/Android/.test(u) ? "Android" : "Celular"); })();
+  var app = $("app"), S = { nombre: "", clave: "", docs: [], estado: {}, por: "", vence: 0, esperando: false, firma: "" }, subiendo = 0;
   var SLOTS = [
     ["ci_anverso", "C.I. anverso", "Foto del frente del carnet"], ["ci_reverso", "C.I. reverso", "Foto de atrás del carnet"],
     ["ci_selfie", "Foto con su C.I.", "La persona sosteniendo su carnet junto a su cara"],
@@ -59,7 +74,7 @@ main{padding:14px 16px;max-width:560px;margin:0 auto}
   ];
   function fallo(t) { app.innerHTML = '<div class="err-box">' + esc(t) + "</div>"; }
   function api(datos) {
-    datos.t = tk;
+    if (modoV) { datos.v = vk; datos.equipo = equipo; } else datos.t = tk;
     return fetch(URL_P, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(datos) }).then(function (r) { return r.json(); });
   }
   // Foto: lado mayor 1800 px en JPEG (se lee bien y pesa poco)
@@ -84,8 +99,26 @@ main{padding:14px 16px;max-width:560px;margin:0 auto}
     });
   }
   function leer(file) { return new Promise(function (res, rej) { var fr = new FileReader(); fr.onload = function () { res(fr.result); }; fr.onerror = rej; fr.readAsDataURL(file); }); }
+  function olvidar(msg) { try { localStorage.removeItem(LS); } catch (e) {} fallo(msg); }
+  function fechaCorta(ms) { try { return new Date(ms).toLocaleDateString("es-BO", { day: "2-digit", month: "2-digit", year: "numeric" }); } catch (e) { return ""; } }
+  function cabeceraV() { return modoV ? '<div class="vin"><i></i>Celular vinculado a <b>' + esc(S.por || "tu usuario") + "</b></div>" : ""; }
+  function pieV() {
+    return modoV ? '<p class="cont">Vinculado hasta el ' + esc(fechaCorta(S.vence)) + '. Cuando abras «📎 Documentos» de otra persona en el Panel, aquí cambia solo.</p><button class="salir" id="salir">Desvincular este celular</button>'
+      : '<p class="cont">Este enlace vence en 2 horas. Puedes cerrar esta página cuando termines.</p>';
+  }
+  function conectarSalir() {
+    var b = $("salir"); if (!b) return;
+    b.onclick = function () {
+      if (!confirm("¿Desvincular este celular? Para volver a usarlo tendrás que escanear el QR otra vez.")) return;
+      api({ action: "docpcel_salir" }).catch(function () {}).then(function () { olvidar("Este celular se desvinculó. Para volver a usarlo, en el Panel abre «📎 Documentos» → «📱 Vincular mi celular»."); });
+    };
+  }
+  function pintarEspera() {
+    app.innerHTML = cabeceraV() + '<div class="espera"><b>Listo para recibir fotos 📷</b>En la computadora, abre <b>«📎 Documentos»</b> de un cliente o rider en el Panel. Su nombre aparecerá aquí solo, en unos segundos.</div>' + pieV();
+    conectarSalir();
+  }
   function pintar() {
-    app.innerHTML = '<div class="cli"><b>' + esc(S.nombre || "—") + "</b><span>" + (/^CI-/.test(S.clave) ? "C.I. " + esc(S.clave.slice(3)) : "NIT " + esc(S.clave)) + "</span></div>" +
+    app.innerHTML = cabeceraV() + '<div class="cli"><b>' + esc(S.nombre || "—") + "</b><span>" + (/^CI-/.test(S.clave) ? "C.I. " + esc(S.clave.slice(3)) : "NIT " + esc(S.clave)) + "</span></div>" +
       '<div class="tips">Toca <b>📷 Tomar foto</b> en cada documento. Pon el carnet sobre una mesa, con buena luz y sin reflejos, y que se lean todas las letras. Las fotos llegan solas al Panel.</div>' +
       SLOTS.map(function (s) {
         var hay = S.docs.filter(function (d) { return d.tipo === s[0]; }), e = S.estado[s[0]];
@@ -94,34 +127,60 @@ main{padding:14px 16px;max-width:560px;margin:0 auto}
           (e ? '<div class="est' + (e.err ? " err" : "") + '">' + esc(e.t) + "</div>" : hay.length ? '<div class="est">Ya está guardado' + (s[0] === "otro" ? " (" + hay.length + ")" : "") + "</div>" : "") +
           '<div class="bt"><label class="btn p">📷 Tomar foto<input type="file" accept="image/*" capture="environment" data-t="' + s[0] + '"></label>' +
           '<label class="btn">🖼 Galería o PDF<input type="file" accept="image/*,application/pdf" data-t="' + s[0] + '"></label></div></div>';
-      }).join("") + '<p class="cont">Este enlace vence en 2 horas. Puedes cerrar esta página cuando termines.</p>';
+      }).join("") + pieV();
+    conectarSalir();
     app.querySelectorAll("input[data-t]").forEach(function (inp) {
       inp.onchange = function () {
         var f = inp.files && inp.files[0], t = inp.dataset.t; inp.value = ""; if (!f) return;
         var lbl = SLOTS.filter(function (s) { return s[0] === t; })[0][1];
         if (t !== "otro" && S.docs.some(function (d) { return d.tipo === t; }) && !confirm("Ya hay un «" + lbl + "». ¿Cambiarlo por esta foto?")) return;
         var detalle = t === "otro" ? (prompt("¿Qué documento es? (ej. Licencia de conducir)") || "").trim() : "";
-        S.estado[t] = { t: "Enviando…" }; pintar();
+        S.estado[t] = { t: "Enviando…" }; pintar(); subiendo++;
+        var claveEnvio = S.clave;
         var esPdf = f.type === "application/pdf" || /\.pdf$/i.test(f.name);
         if (esPdf && f.size > 10 * 1024 * 1024) { S.estado[t] = { t: "El PDF pesa más de 10 MB.", err: true }; pintar(); return; }
         (esPdf ? leer(f).then(function (u) { return u.replace(/^data:[^;]*;/, "data:application/pdf;"); }) : achicar(f))
-          .then(function (du) { return api({ action: "docpcel_subir", tipo: t, detalle: detalle, dataUrl: du }); })
+          .then(function (du) { return api({ action: "docpcel_subir", tipo: t, detalle: detalle, dataUrl: du, clave: claveEnvio }); })
           .then(function (r) {
-            if (r.ok) { S.docs = r.documentos || S.docs; S.estado[t] = { t: "✓ Enviado al Panel" }; }
-            else S.estado[t] = { t: r.error || "No se pudo enviar.", err: true };
+            subiendo--;
+            if (r.desvinculado) { olvidar(r.error); return; }
             if (r.vencido) { fallo(r.error); return; }
+            if (r.cambio) { alert(r.error); S.estado = {}; S.firma = ""; consultar(); return; }
+            if (r.ok) { S.docs = r.documentos || S.docs; S.estado[t] = { t: "✓ Enviado al Panel" }; S.firma = firmaDe(); }
+            else S.estado[t] = { t: r.error || "No se pudo enviar.", err: true };
             pintar();
           })
-          .catch(function () { S.estado[t] = { t: "No se pudo enviar. Revisa tu internet e inténtalo de nuevo.", err: true }; pintar(); });
+          .catch(function () { subiendo--; S.estado[t] = { t: "No se pudo enviar. Revisa tu internet e inténtalo de nuevo.", err: true }; pintar(); });
       };
     });
   }
-  if (tk.length < 40) { fallo("Este enlace no es válido. Escanea el QR que aparece en el Panel."); return; }
+  function firmaDe() { return S.esperando ? "-" : S.clave + "|" + S.docs.map(function (d) { return d.tipo + d.fecha; }).join(","); }
+  var primera = true;
+  // Pregunta al puente qué persona está abierta (celular vinculado: cada 4 segundos)
+  function consultar() {
+    return api({ action: "docpcel_info" }).then(function (r) {
+      if (r.desvinculado) { olvidar(r.error); return false; }
+      if (!r.ok) { fallo(r.error || "No se pudo abrir."); return false; }
+      if (modoV) { S.por = r.por; S.vence = r.venceVin; S.esperando = !!r.esperando; }
+      if (!S.esperando) {
+        if (r.clave !== S.clave) S.estado = {};
+        S.nombre = r.nombre; S.clave = r.clave; S.docs = r.documentos || [];
+      } else { S.clave = ""; S.nombre = ""; S.docs = []; S.estado = {}; }
+      var f = firmaDe();
+      if (f !== S.firma || primera) { S.firma = f; primera = false; if (S.esperando) pintarEspera(); else pintar(); }
+      return true;
+    }, function () { if (primera) fallo("No se pudo conectar. Revisa tu internet y vuelve a abrir esta página."); return !primera; });
+  }
   if (!URL_P) { fallo("Falta la dirección del sistema."); return; }
-  api({ action: "docpcel_info" }).then(function (r) {
-    if (!r.ok) { fallo(r.error || "No se pudo abrir."); return; }
-    S.nombre = r.nombre; S.clave = r.clave; S.docs = r.documentos || []; pintar();
-  }).catch(function () { fallo("No se pudo conectar. Revisa tu internet y vuelve a escanear el QR."); });
+  if (!modoV && tk.length < 40) { fallo("Este enlace no es válido. Escanea el QR que aparece en el Panel."); return; }
+  consultar().then(function (seguir) {
+    if (!seguir || !modoV) return;
+    var reloj = setInterval(function () {
+      if (document.hidden || subiendo) return;
+      consultar().then(function (ok) { if (ok === false) clearInterval(reloj); });
+    }, 4000);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden && !subiendo) consultar(); });
+  });
 })();
 </script>
 </body>

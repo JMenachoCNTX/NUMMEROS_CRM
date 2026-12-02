@@ -2260,6 +2260,7 @@ function docpUnirCi_(ci, nit, nombre) {
 }
 function docpHandle_(yo, d) {
   if (["admin", "supervisor", "editor", "cajero"].indexOf(yo.role) < 0) return { ok: false, error: "Tu rol no puede ver los documentos personales." };
+  if (/^admin_docv_/.test(d.action)) return docvHandle_(yo, d);
   var clave = docpClave_(d.clave);
   if (!clave) return { ok: false, error: "Falta el NIT o el C.I. de la persona." };
   var nombre = String(d.nombre || "").slice(0, 60);
@@ -2312,6 +2313,7 @@ function docpGuardar_(yo, clave, nombre, d) {
 // ----- Subir desde el celular con el QR del Panel (sin iniciar sesión; el código vence en 2 horas) -----
 var DOCP_QR_SEG = 7200, DOCP_QR_MAX = 40;
 function docpCelHandle_(d) {
+  if (d.v) return docvCelHandle_(d);
   var tk = String(d.t || "").replace(/[^a-f0-9]/gi, "");
   var ses = tk.length >= 40 ? pasCache_("dpc_" + tk) : null;
   if (!ses) return { ok: false, vencido: true, error: "Este QR ya venció o no es válido. Pide en el Panel que te muestren uno nuevo." };
@@ -2323,6 +2325,84 @@ function docpCelHandle_(d) {
     try {
       var r = docpGuardar_(yo, ses.clave, ses.nombre, d);
       if (r.ok) { var s2 = pasCache_("dpc_" + tk) || ses; s2.n = (s2.n || 0) + 1; var resta = Math.max(60, DOCP_QR_SEG - Math.round((Date.now() - (s2.t || Date.now())) / 1000)); pasCachePut_("dpc_" + tk, s2, resta); }
+      if (r.ok) r.documentos = (r.documentos || []).map(function (x) { return { tipo: x.tipo, tipoTxt: x.tipoTxt, fecha: x.fecha, nombre: x.nombre }; });
+      return r;
+    } finally { lock.releaseLock(); }
+  }
+  return { ok: false, error: "accion_desconocida" };
+}
+
+// ----- Celular vinculado (puente 64 · Panel v140) -----
+// Se escanea UNA vez («📱 Vincular mi celular»): el celular queda unido al usuario del Panel por 30 días.
+// Cuando ese usuario abre «📎 Documentos» de alguien en el Panel, el celular cambia solo a esa persona.
+// Se guarda en las propiedades del script: "dpv_<código>" = vínculo, "dpa_<uid>" = persona abierta en el Panel.
+var DOCV_DIAS = 30, DOCV_ACTIVO_MIN = 180;
+function docvProps_() { return PropertiesService.getScriptProperties(); }
+function docvGet_(k) { try { var v = docvProps_().getProperty(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+function docvSet_(k, o) { docvProps_().setProperty(k, JSON.stringify(o)); }
+function docvLista_(uid) {
+  var all = docvProps_().getProperties(), out = [], ahora = Date.now();
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf("dpv_") !== 0) return;
+    var o; try { o = JSON.parse(all[k]); } catch (e) { return; }
+    if (!o || o.vence < ahora) { docvProps_().deleteProperty(k); return; }
+    if (uid && o.uid !== uid) return;
+    out.push({ id: k.slice(4, 12), nombre: o.nombre, equipo: o.equipo || "", creado: o.creado, vence: o.vence, ultimo: o.ultimo || 0, usado: !!o.ultimo });
+  });
+  out.sort(function (a, b) { return b.creado - a.creado; });
+  return out;
+}
+function docvHandle_(yo, d) {
+  if (d.action === "admin_docv_qr") {
+    // Un QR anterior que nunca se escaneó ya no sirve: se borra para no juntar códigos sueltos
+    var prev = docvProps_().getProperties();
+    Object.keys(prev).forEach(function (k) { if (k.indexOf("dpv_") !== 0) return; try { var o = JSON.parse(prev[k]); if (o.uid === yo.uid && !o.ultimo) docvProps_().deleteProperty(k); } catch (e) {} });
+    var tk = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, "");
+    docvSet_("dpv_" + tk, { uid: yo.uid, nombre: yo.nombre, creado: Date.now(), vence: Date.now() + DOCV_DIAS * 86400000, ultimo: 0, equipo: "" });
+    try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "celular_vinculado", nombre: yo.nombre, detalle: "Creó un QR para vincular su celular (documentos personales)", porUid: yo.uid, porNombre: yo.nombre }); } catch (e) {}
+    return { ok: true, token: tk, dias: DOCV_DIAS, celulares: docvLista_(yo.uid) };
+  }
+  if (d.action === "admin_docv_lista") return { ok: true, celulares: docvLista_(yo.role === "admin" && d.todos ? "" : yo.uid) };
+  if (d.action === "admin_docv_quitar") {
+    var id = String(d.id || "").replace(/[^a-f0-9]/gi, ""), all = docvProps_().getProperties(), n = 0;
+    if (id.length < 8) return { ok: false, error: "Falta el celular." };
+    Object.keys(all).forEach(function (k) {
+      if (k.indexOf("dpv_" + id) !== 0) return;
+      var o = null; try { o = JSON.parse(all[k]); } catch (e) {}
+      if (o && (o.uid === yo.uid || yo.role === "admin")) { docvProps_().deleteProperty(k); n++; }
+    });
+    if (n) try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "celular_desvinculado", nombre: yo.nombre, detalle: "Desvinculó un celular de documentos personales", porUid: yo.uid, porNombre: yo.nombre }); } catch (e) {}
+    return { ok: true, quitados: n, celulares: docvLista_(yo.uid) };
+  }
+  if (d.action === "admin_docv_activo") {
+    var clave = docpClave_(d.clave);
+    if (clave) docvSet_("dpa_" + yo.uid, { clave: clave, nombre: String(d.nombre || "").slice(0, 60), ts: Date.now() });
+    else docvProps_().deleteProperty("dpa_" + yo.uid);
+    return { ok: true, vinculados: docvLista_(yo.uid).filter(function (c) { return c.usado; }).length };
+  }
+  return { ok: false, error: "accion_desconocida" };
+}
+function docvCelHandle_(d) {
+  var tk = String(d.v || "").replace(/[^a-f0-9]/gi, ""), k = "dpv_" + tk;
+  var vin = tk.length >= 40 ? docvGet_(k) : null;
+  if (!vin || vin.vence < Date.now()) { if (vin) docvProps_().deleteProperty(k); return { ok: false, desvinculado: true, error: "Este celular ya no está vinculado. En el Panel, abre «📎 Documentos» → «📱 Vincular mi celular» y escanea el QR otra vez." }; }
+  if (d.action === "docpcel_salir") { docvProps_().deleteProperty(k); return { ok: true, desvinculado: true }; }
+  // Marca de uso (como mucho cada 10 minutos, para no escribir de más)
+  if (!vin.ultimo || Date.now() - vin.ultimo > 600000) { vin.ultimo = Date.now(); vin.equipo = String(d.equipo || vin.equipo || "").slice(0, 60); docvSet_(k, vin); }
+  var act = docvGet_("dpa_" + vin.uid);
+  var base = { ok: true, vinculado: true, por: vin.nombre, venceVin: vin.vence };
+  if (!act || !act.clave || Date.now() - act.ts > DOCV_ACTIVO_MIN * 60000) { base.esperando = true; return base; }
+  var yo = { uid: vin.uid, nombre: (vin.nombre || "Equipo") + " (celular)" };
+  if (d.action === "docpcel_info") {
+    base.nombre = act.nombre; base.clave = act.clave; base.tipos = DOCP_TIPOS;
+    base.documentos = docpListar_(act.clave, false).map(function (x) { return { tipo: x.tipo, tipoTxt: x.tipoTxt, fecha: x.fecha, nombre: x.nombre }; });
+    return base;
+  }
+  if (d.action === "docpcel_subir") {
+    if (docpClave_(d.clave) !== act.clave) return { ok: false, cambio: true, error: "En el Panel ya abrieron los documentos de otra persona. Revisa el nombre arriba y vuelve a sacar la foto." };
+    var lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      var r = docpGuardar_(yo, act.clave, act.nombre, d);
       if (r.ok) r.documentos = (r.documentos || []).map(function (x) { return { tipo: x.tipo, tipoTxt: x.tipoTxt, fecha: x.fecha, nombre: x.nombre }; });
       return r;
     } finally { lock.releaseLock(); }
