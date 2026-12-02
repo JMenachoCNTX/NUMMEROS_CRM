@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v148; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v149; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -227,3 +227,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - `ridRecepcionar(r)`: rider desde nov-2026, con NIT, ficha y Bs 50 pagados → UNA recepción `DECLARACIÓN MENSUAL` / «Activación en Yango (Trámites + Declaración 50 Bs.)», Bs 50, período = mes de su fecha de recepción (noviembre → declaración de noviembre que se hace en diciembre), `origen: "riders"`, `riderId`, atención = usuario del panel (o «RIDERS NUEVOS»), y envía la Orden al correo (espera máx. 60 s). Si ya tenía la declaración de ese mes recepcionada, no crea otra: guarda `recepcionPrevia`, agrega el aviso en Observaciones y la fila sale en amarillo. Corre al guardar un rider y al abrir Riders (`ridAutoRecepciones`). Nueva columna «Pago».
 - `recCategoria` trata «ACTIVACION EN YANGO» como declaración (su texto dice «Trámites»). El detalle se agregó a `REC_SEED.detallesDeclaracion`.
 - 02/12/2026: se puso monto/pagado 50 (EFECTIVO) a los riders desde noviembre (no a octubre; sin pago los marcados «PENDIENTE DE PAGO/SERVICIO» y el «Hermano» Orihuela) y se crearon 37 recepciones (N° 7323–7359, Bs 1.850; 36 correos) + 17 marcados «ya tenía recepción». Copia previa: `respaldos-datos/2026-12-02-riders-antes-de-v148.json` (local).
+
+### v149 · Riders: Pago fijo de Bs 50 (Pagado / Pendiente)
+- Se quitó «Monto acordado» y las columnas «Cobro» y «Saldo». El formulario tiene «Pago (importe fijo Bs 50)»: Pagado (`pagado: 50`) o Pendiente (`pagado: 0`); `monto` queda siempre 50. Forma de pago (y cuenta si es QR) solo si está Pagado. Una sola columna «Pago» con filtro Pagado / Pendiente / «Sin cobro (octubre)» (`ridPagoTxt`, `ridCobra`: a los recepcionados antes de nov-2026 no se les cobró). Tarjeta y filtro «Pendientes de pago».
+- Observaciones en una sola línea (`.rid-obs`, con «…»); al pasar el cursor se ve completa encima, sin agrandar la fila. El 👁 de la ficha rápida pasó del NIT al nombre.
