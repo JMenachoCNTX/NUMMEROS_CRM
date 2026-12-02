@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v140; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v141; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -193,3 +193,9 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - Al abrir «📎 Documentos» de alguien, el Panel avisa `admin_docv_activo {clave, nombre}` (`dpa_<uid>`); al cerrar la ventana manda clave vacía (con 1,2 s de espera por si se abre otra persona enseguida). El celular pregunta cada 4 s (`docpcel_info` con `v`) y muestra sola la persona abierta, o «Listo para recibir fotos» si no hay ninguna (o si pasaron más de 3 horas). Al subir manda la `clave` que está viendo; si en el Panel ya cambiaron de persona responde `cambio` y no guarda.
 - Lista «Mis celulares vinculados» con «Desvincular» (`admin_docv_quitar`, el dueño o el admin); el celular también tiene «Desvincular este celular» (`docpcel_salir`). `bdlog`: `celular_vinculado` / `celular_desvinculado`.
 - El QR por persona de v139 sigue, renombrado «🔗 Enlace para el cliente» (2 horas, para mandarlo por WhatsApp). El puente 65 solo corrige la ruta en `adminHandle` (`/^admin_doc[pv]_/`).
+
+### v141 · Lista de Riders rediseñada (todos son clientes)
+- N.º automático (posición en la lista; el orden base es por fecha de recepción). Se quitó «Plataforma» del formulario (el dato viejo queda guardado). La fecha de recepción se pone sola (hoy) y se puede cambiar.
+- Una columna por dato; títulos oscuros (#0B2B26, fijos al bajar); clic en el título ordena A-Z / Z-A; fila de filtros por columna (texto o lista); filtro por mes de recepción; «⛶ Ampliar lista» (pantalla completa, Esc para salir); tarjetas de resumen más chicas.
+- Se quitaron «⬇ Excel», «📥 Importar Excel del Sheets» y «Pasar a cliente» (y sus funciones). La columna «Estado en la BD» sale siempre de `bdclientes` (`ridFicha` = ficha unida o mismo NIT/C.I.): si allí lo desactivan, aquí se ve igual.
+- «Desvincular» (`ridDesvincular`): pasa su ficha de la BD a «INACTIVO» (`bdlog` `cambio_estado`) y marca `desvinculadoISO` en el rider; no borra nada. Sin ficha: solo queda marcado «Desvinculado».
