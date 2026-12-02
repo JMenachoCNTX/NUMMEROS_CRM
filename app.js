@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "146";
+const APP_VERSION = "147";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -8914,7 +8914,10 @@ function paintRiders() {
   const meses = [...new Set(filas.map(f => f.mes))].sort().reverse();
   const kpi = (n, l, attr, val, color) => `<div class="rid-kpi" data-rk="${attr}" data-rv="${val}" title="Ver en la lista"><div class="n"${color ? ` style="color:${color}"` : ""}>${n}</div><div class="l">${l}</div></div>`;
   const opcSel = col => [...new Set(filas.map(f => String(col.v(f))))].sort().map(o => `<option ${RID.colF[col.k] === o ? "selected" : ""}>${escape(o)}</option>`).join("");
-  const rows = vis.map((f, i) => `<tr>${COLS.map(col => `<td>${col.k === "num" ? `<span class="mono">${i + 1}</span>` : col.h(f)}</td>`).join("")}
+  // v147 · «📌 Fijar nombre»: N.º y Nombre quedan fijos a la izquierda al mover la tabla de costado (se recuerda en este equipo)
+  if (RID.fijo === undefined) { try { RID.fijo = localStorage.getItem("rid_fijo") !== "0"; } catch (e) { RID.fijo = true; } }
+  const fx = col => RID.fijo && (col.k === "num" || col.k === "nombre") ? ` class="rid-fx rid-fx-${col.k}"` : "";
+  const rows = vis.map((f, i) => `<tr>${COLS.map(col => `<td${fx(col)}>${col.k === "num" ? `<span class="mono">${i + 1}</span>` : col.h(f)}</td>`).join("")}
       <td style="white-space:nowrap;text-align:right">${docpPuede() ? `<button class="mini" data-rdoc="${escape(f.r.id)}" title="C.I., foto con C.I., NIT, matrícula, ROE">📎 Docs</button> ` : ""}${canEdit ? `<button class="mini" data-red="${escape(f.r.id)}">✎ Editar</button>${f.activo || (!f.c && !f.r.desvinculadoISO) ? ` <button class="mini" data-rdes="${escape(f.r.id)}" style="color:var(--danger)" title="Deja de ser cliente: su ficha de la BD pasa a INACTIVO. El registro queda en esta lista.">Desvincular</button>` : ""}` : ""}</td></tr>`).join("");
   const flecha = col => RID.sort.k === col.k ? (RID.sort.dir > 0 ? " ▲" : " ▼") : "";
   v.innerHTML = `<style>
@@ -8926,6 +8929,9 @@ function paintRiders() {
     .main .rid-tabla thead tr.flt th{background:#163832;top:35px;padding:5px 6px}
     .rid-tabla tr.flt input,.rid-tabla tr.flt select{width:100%;min-width:70px;padding:4px 6px;font-size:12px;border-radius:6px;border:1px solid #235347;background:#0B2B26;color:#fff;text-transform:none;letter-spacing:0;font-weight:400}
     .rid-tabla td{padding:8px 10px;vertical-align:top}
+    .rid-tabla .rid-fx{position:sticky;z-index:2;background:var(--panel)}
+    .rid-tabla .rid-fx-num{left:0}.rid-tabla .rid-fx-nombre{left:var(--rid-fx-l,40px);box-shadow:2px 0 0 var(--line)}
+    .main .rid-tabla thead th.rid-fx{z-index:5}.main .rid-tabla thead tr:first-child th.rid-fx{background:#0B2B26}.main .rid-tabla thead tr.flt th.rid-fx{background:#163832}
     .rid-wrap{overflow:auto;max-height:70vh;border:1px solid var(--line);border-radius:10px}
     .rid-full{position:fixed;inset:0;z-index:90;background:var(--bg);padding:12px 16px;display:flex;flex-direction:column;gap:8px}
     .rid-full .rid-wrap{max-height:none;flex:1}
@@ -8951,14 +8957,15 @@ function paintRiders() {
       <select id="rid_cli"><option value="">Activos e inactivos</option><option value="activo" ${RID.cli === "activo" ? "selected" : ""}>Clientes activos</option><option value="inactivo" ${RID.cli === "inactivo" ? "selected" : ""}>Inactivos o desvinculados</option><option value="sinficha" ${RID.cli === "sinficha" ? "selected" : ""}>Sin ficha en la BD</option><option value="debe" ${RID.cli === "debe" ? "selected" : ""}>Deben dinero</option></select>
       <label style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="rid_rev" style="width:auto" ${RID.rev ? "checked" : ""}> Solo por revisar</label>
       <button class="btn sec" id="rid_limpiar" style="border:1px solid var(--line)" title="Quitar todos los filtros">✕ Filtros</button>
+      <button class="btn sec" id="rid_fijo" style="border:1px solid ${RID.fijo ? "#235347" : "var(--line)"}${RID.fijo ? ";background:rgba(142,182,155,.22)" : ""}" title="Deja fija la columna Nombre al mover la tabla hacia los costados">📌 ${RID.fijo ? "Nombre fijo ✓" : "Fijar nombre"}</button>
       <button class="btn sec" id="rid_full" style="border:1px solid var(--line)">${RID.full ? "↙ Reducir" : "⛶ Ampliar lista"}</button>
       ${canEdit ? `<button class="btn" id="rid_nuevo">+ Nuevo rider</button>` : ""}
     </div>
     <div class="msg" id="rid_msg"></div>
     <div class="note" style="margin:0 0 4px">${vis.length} de ${filas.length} riders · toca un título para ordenar (A-Z / Z-A)</div>
     <div class="rid-wrap"><table class="rid-tabla"><thead>
-      <tr>${COLS.map(col => `<th class="ord" data-ord="${col.k}">${escape(col.t)}${flecha(col)}</th>`).join("")}<th></th></tr>
-      <tr class="flt">${COLS.map(col => `<th>${col.k === "num" ? "" : col.sel ? `<select data-cf="${col.k}"><option value="">Todos</option>${opcSel(col)}</select>` : `<input data-cf="${col.k}" value="${escape(RID.colF[col.k] || "")}" placeholder="Filtrar">`}</th>`).join("")}<th></th></tr>
+      <tr>${COLS.map(col => `<th class="ord${RID.fijo && (col.k === "num" || col.k === "nombre") ? " rid-fx rid-fx-" + col.k : ""}" data-ord="${col.k}">${escape(col.t)}${flecha(col)}</th>`).join("")}<th></th></tr>
+      <tr class="flt">${COLS.map(col => `<th${fx(col)}>${col.k === "num" ? "" : col.sel ? `<select data-cf="${col.k}"><option value="">Todos</option>${opcSel(col)}</select>` : `<input data-cf="${col.k}" value="${escape(RID.colF[col.k] || "")}" placeholder="Filtrar">`}</th>`).join("")}<th></th></tr>
     </thead>
     <tbody>${rows || `<tr><td colspan="${COLS.length + 1}" style="color:var(--muted)">${L.length ? "Ninguno coincide con los filtros." : "Todavía no hay riders. Usa «+ Nuevo rider»."}</td></tr>`}</tbody></table></div>
     </div>`;
@@ -8972,6 +8979,8 @@ function paintRiders() {
   el("rid_rev").onchange = () => { RID.rev = el("rid_rev").checked; re(); };
   el("rid_limpiar").onclick = () => { RID.q = ""; RID.mes = ""; RID.est = ""; RID.cli = ""; RID.rev = false; RID.colF = {}; re(); };
   el("rid_full").onclick = () => { RID.full = !RID.full; re(); };
+  el("rid_fijo").onclick = () => { RID.fijo = !RID.fijo; try { localStorage.setItem("rid_fijo", RID.fijo ? "1" : "0"); } catch (e) {} re(); };
+  { const t0 = v.querySelector(".rid-tabla thead th.rid-fx-num"); if (t0) v.querySelector(".rid-tabla").style.setProperty("--rid-fx-l", t0.getBoundingClientRect().width + "px"); }
   if (!RID.escOk) { RID.escOk = true; document.addEventListener("keydown", ev => { if (ev.key === "Escape" && RID.full && el("rid_zona")) { RID.full = false; paintRiders(); } }); }
   v.querySelectorAll("[data-ord]").forEach(th => th.onclick = () => { const kk = th.dataset.ord; RID.sort = RID.sort.k === kk ? { k: kk, dir: -RID.sort.dir } : { k: kk, dir: 1 }; re(); });
   v.querySelectorAll("[data-cf]").forEach(inp => {
