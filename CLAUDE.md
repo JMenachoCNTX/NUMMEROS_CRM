@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v139; puente versión 63). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v140; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -186,3 +186,10 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - En la ventana «📎 Documentos personales», «📱 Usar el celular (QR)» pide al puente `admin_docp_qr`: un código al azar (64 letras) guardado 2 horas en la caché del script (`dpc_<código>`: clave, nombre, quién lo abrió). El QR abre `docs-celular.html?t=<código>` (sin iniciar sesión, sin Firebase): muestra la persona y un botón «📷 Tomar foto» / «🖼 Galería o PDF» por documento, achica la foto a 1800 px y la manda al puente (`docpcel_info`, `docpcel_subir` → `docpCelHandle_` → `docpGuardar_`, máximo 40 archivos por código). No se cambiaron las reglas de Firestore.
 - Mientras el QR está a la vista, el Panel revisa cada 6 s (`admin_docp_listar`) y muestra «📱 Llegó del celular: …». Botones «Copiar enlace» y «Copiar mensaje para WhatsApp» (para que el mismo cliente saque sus fotos). En Drive queda «<nombre de quien abrió el QR> (celular)» como autor y en `bdlog` `documento_personal_qr`.
 
+
+
+### v140 · Celular vinculado (se escanea una sola vez) (puente 64 + 65, publicados el 01/12/2026; copia de la 63 en `respaldo-puente-63-2026-12-01.gs`)
+- «📱 Vincular mi celular» en «📎 Documentos personales» pide `admin_docv_qr`: código de 64 letras guardado **30 días** en las propiedades del script (`dpv_<código>` = uid, nombre, creado, vence, último uso, equipo). Al crear uno nuevo se borran los QR del mismo usuario que nunca se escanearon. El QR abre `docs-celular.html?v=<código>`; la página guarda el código en el celular (`localStorage` «docpcel_v») y lo quita de la dirección.
+- Al abrir «📎 Documentos» de alguien, el Panel avisa `admin_docv_activo {clave, nombre}` (`dpa_<uid>`); al cerrar la ventana manda clave vacía (con 1,2 s de espera por si se abre otra persona enseguida). El celular pregunta cada 4 s (`docpcel_info` con `v`) y muestra sola la persona abierta, o «Listo para recibir fotos» si no hay ninguna (o si pasaron más de 3 horas). Al subir manda la `clave` que está viendo; si en el Panel ya cambiaron de persona responde `cambio` y no guarda.
+- Lista «Mis celulares vinculados» con «Desvincular» (`admin_docv_quitar`, el dueño o el admin); el celular también tiene «Desvincular este celular» (`docpcel_salir`). `bdlog`: `celular_vinculado` / `celular_desvinculado`.
+- El QR por persona de v139 sigue, renombrado «🔗 Enlace para el cliente» (2 horas, para mandarlo por WhatsApp). El puente 65 solo corrige la ruta en `adminHandle` (`/^admin_doc[pv]_/`).

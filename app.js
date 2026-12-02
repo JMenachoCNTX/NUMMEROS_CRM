@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "139";
+const APP_VERSION = "140";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -9138,11 +9138,15 @@ async function docpApi(datos) {
   const url = await recibosUrlGet(); if (!url) throw new Error("Falta la URL del puente en Configuración.");
   const idToken = await auth.currentUser.getIdToken();
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ idToken }, datos)) }).then(x => x.json());
-  if (!r.ok) throw new Error(/accion_desconocida/.test(r.error || "") ? "El puente todavía no tiene la versión 62 (documentos personales). Hay que publicarlo en Apps Script." : (r.error || "No se pudo completar."));
+  if (!r.ok) throw new Error(/accion_desconocida/.test(r.error || "") ? "El puente todavía no tiene la versión 64 (documentos personales y celular vinculado). Hay que publicarlo en Apps Script." : (r.error || "No se pudo completar."));
   return r;
 }
 function docpDataUrlBlob(du) { const m = du.match(/^data:([^;]+);base64,(.*)$/); const b = atob(m[2]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], { type: m[1] }); }
 function docpLeerPdf(f) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); }); }
+// v140 · Celular vinculado: se escanea UNA vez (30 días). El puente guarda qué persona tiene abierta
+// cada usuario (admin_docv_activo) y el celular muestra sola esa persona. docpVentana = ventana abierta ahora.
+let docpVentana = null;
+function docpActivo(clave, nombre) { return docpApi({ action: "admin_docv_activo", clave, nombre }).catch(() => ({ vinculados: 0 })); }
 // p = { nit, ci, nombre }  (clientes: NIT de la BD; riders: su NIT o su C.I.)
 function docpAbrir(p) {
   if (!docpPuede()) { alert("Tu rol no puede ver los documentos personales."); return; }
@@ -9153,15 +9157,57 @@ function docpAbrir(p) {
   const bg = document.createElement("div");
   bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:130;display:flex;align-items:center;justify-content:center;padding:16px";
   bg.innerHTML = `<div class="formcard" style="max-width:820px;width:100%;max-height:94vh;overflow:auto;margin:0">
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="margin:0 auto 0 0">📎 Documentos personales</h3><button class="mini" id="dp_qr" style="background:#235347;color:#fff;border-color:#235347">📱 Usar el celular (QR)</button><button class="mini" id="dp_x">✕ Cerrar</button></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 style="margin:0 auto 0 0">📎 Documentos personales</h3><button class="mini" id="dp_vin" style="background:#235347;color:#fff;border-color:#235347">📱 Vincular mi celular</button><button class="mini" id="dp_qr" title="QR o enlace que vale 2 horas y sirve solo para esta persona (para mandarle al cliente por WhatsApp)">🔗 Enlace para el cliente</button><button class="mini" id="dp_x">✕ Cerrar</button></div>
+    <div id="dp_vinest" class="note" style="margin:6px 0 0;display:none"></div>
     <div id="dp_qrbox" style="display:none;border:1px dashed #8EB69B;border-radius:10px;padding:12px;margin:8px 0"></div>
     <p class="note" style="margin:4px 0 10px"><b>${escape(nombre || "—")}</b> · ${nit.length >= 5 ? "NIT " + escape(nit) : "C.I. " + escape(ci) + " (todavía sin NIT)"}. Se guardan en el Drive de CONTAX${nit.length >= 5 ? " y el cliente los ve y descarga en su Portal (pestaña Documentos)" : "; cuando tenga NIT pasan solos a su carpeta"}. Fotos JPG/PNG o PDF, máximo 10 MB.</p>
     <div id="dp_box"><p class="note"><span class="cx-spin"></span> Cargando documentos…</p></div><div class="msg" id="dp_msg"></div></div>`;
   document.body.appendChild(bg);
   let docs = null, ocupado = false;
   let sondeo = null;
-  const close = () => { if (ocupado && !confirm("Todavía se está subiendo un archivo. ¿Cerrar de todas formas?")) return; clearInterval(sondeo); bg.remove(); };
-  // QR para subir con la cámara de cualquier celular: el puente da un código que vale 2 horas solo para esta persona
+  const yoVentana = {}; docpVentana = yoVentana;
+  const close = () => {
+    if (ocupado && !confirm("Todavía se está subiendo un archivo. ¿Cerrar de todas formas?")) return;
+    clearInterval(sondeo); bg.remove();
+    // El celular vinculado vuelve a «esperando», salvo que ya se haya abierto la ventana de otra persona
+    if (docpVentana === yoVentana) { docpVentana = null; setTimeout(() => { if (!docpVentana) docpActivo("", ""); }, 1200); }
+  };
+  // Revisa cada 6 s si llegó algo nuevo desde un celular (vinculado o con el enlace de 2 horas)
+  const empezarSondeo = () => {
+    if (sondeo) return;
+    sondeo = setInterval(async () => {
+      if (!document.body.contains(bg)) { clearInterval(sondeo); return; }
+      if (ocupado || docs === null) return;
+      try { const l = await docpApi({ action: "admin_docp_listar", clave, nombre }); const antes = (docs || []).map(d => d.id).join(), ahora = (l.documentos || []).map(d => d.id).join(); if (antes !== ahora) { const nuevos = (l.documentos || []).filter(d => !(docs || []).some(x => x.id === d.id)); docs = l.documentos || []; pintar(); if (nuevos.length) msg("📱 Llegó del celular: " + nuevos.map(d => d.tipoTxt).join(", ")); } } catch (e) {}
+    }, 6000);
+  };
+  const vinEst = n => { const e = bg.querySelector("#dp_vinest"); if (!e) return; if (n > 0) { e.style.display = ""; e.innerHTML = "📱 <b>Tu celular vinculado ya muestra a " + escape(nombre || "esta persona") + "</b>. Saca las fotos desde ahí y aparecerán aquí solas."; } else e.style.display = "none"; };
+  docpActivo(clave, nombre).then(r => { if (r.vinculados > 0 && document.body.contains(bg)) { vinEst(r.vinculados); empezarSondeo(); } });
+  // Vincular el celular UNA vez: QR que vale 30 días y queda unido a mi usuario
+  bg.querySelector("#dp_vin").onclick = async () => {
+    const qb = bg.querySelector("#dp_qrbox"), b = bg.querySelector("#dp_vin");
+    b.disabled = true; bg.querySelector("#dp_qr").disabled = false; qb.style.display = ""; qb.innerHTML = '<p class="note"><span class="cx-spin"></span> Preparando el QR…</p>';
+    const fch = ms => ms ? new Date(ms).toLocaleDateString("es-BO") : "";
+    const lista = cel => !cel.length ? "" : `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><b style="font-size:12px">Mis celulares vinculados</b>${cel.map(c => `<div style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:5px"><span>${c.usado ? "📱 " + escape(c.equipo || "Celular") : "⏳ QR todavía sin escanear"}</span><span style="color:var(--muted)">${c.usado ? "último uso " + escape(fch(c.ultimo)) + " · " : ""}vence ${escape(fch(c.vence))}</span><button class="mini" data-dvq="${escape(c.id)}" style="margin-left:auto;color:var(--danger)">Desvincular</button></div>`).join("")}</div>`;
+    const conectarLista = () => qb.querySelectorAll("[data-dvq]").forEach(x => x.onclick = async () => {
+      if (!confirm("¿Desvincular este celular? Dejará de recibir las personas que abras aquí.")) return;
+      try { const r = await docpApi({ action: "admin_docv_quitar", id: x.dataset.dvq }); const l = qb.querySelector("#dp_vlista"); l.innerHTML = lista(r.celulares || []); conectarLista(); } catch (e) { msg(e.message, true); }
+    });
+    try {
+      const r = await docpApi({ action: "admin_docv_qr" });
+      const url = location.origin + "/docs-celular.html?v=" + r.token;
+      qb.innerHTML = `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div id="dp_qrimg" style="background:#fff;padding:8px;border-radius:8px;line-height:0"></div>
+        <div style="flex:1;min-width:220px"><b>Escanea este QR con TU celular (solo una vez)</b><p class="note" style="margin:4px 0 8px">Tu celular queda vinculado a tu usuario por <b>${escape(String(r.dias || 30))} días</b>. Desde ahí, cada vez que abras «📎 Documentos» de un cliente o rider, el celular cambia solo a esa persona: no hay que volver a escanear. Deja la página abierta en el celular (o guárdala en favoritos).</p>
+        <button class="mini" id="dp_qrno">Ocultar QR</button></div></div><div id="dp_vlista">${lista(r.celulares || [])}</div>`;
+      try { const QR = await escCargarQR(); new QR(qb.querySelector("#dp_qrimg"), { text: url, width: 190, height: 190, correctLevel: QR.CorrectLevel.M }); }
+      catch (e) { qb.querySelector("#dp_qrimg").innerHTML = '<p class="note" style="line-height:1.4">No se pudo dibujar el QR.</p>'; }
+      qb.querySelector("#dp_qrno").onclick = () => { qb.style.display = "none"; b.disabled = false; };
+      conectarLista();
+      docpActivo(clave, nombre); empezarSondeo();
+    } catch (e) { qb.innerHTML = `<p class="msg err">${escape(e.message || String(e))}</p>`; }
+    b.disabled = false;
+  };
+  // Enlace para el cliente: el puente da un código que vale 2 horas solo para esta persona (para mandarlo por WhatsApp)
   bg.querySelector("#dp_qr").onclick = async () => {
     const qb = bg.querySelector("#dp_qrbox"), b = bg.querySelector("#dp_qr");
     b.disabled = true; qb.style.display = ""; qb.innerHTML = '<p class="note"><span class="cx-spin"></span> Preparando el QR…</p>';
@@ -9170,21 +9216,15 @@ function docpAbrir(p) {
       const url = location.origin + "/docs-celular.html?t=" + r.token;
       const hasta = new Date(Date.now() + (r.venceSeg || 7200) * 1000).toLocaleTimeString("es-BO", { hour: "2-digit", minute: "2-digit" });
       qb.innerHTML = `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div id="dp_qrimg" style="background:#fff;padding:8px;border-radius:8px;line-height:0"></div>
-        <div style="flex:1;min-width:220px"><b>Escanea este QR con la cámara del celular</b><p class="note" style="margin:4px 0 8px">Se abre una página para sacar las fotos del C.I., la foto con el C.I., la matrícula, el ROE, etc. <b>No pide contraseña</b> y solo sirve para ${escape(nombre || "esta persona")}. Lo que suban aparece aquí solo. Vale hasta las <b>${escape(hasta)}</b>.</p>
+        <div style="flex:1;min-width:220px"><b>Enlace de un solo uso para ${escape(nombre || "esta persona")}</b><p class="note" style="margin:4px 0 8px">Para mandárselo al cliente por WhatsApp (o escanearlo con un celular que no es el tuyo). Se abre una página para sacar las fotos del C.I., la foto con el C.I., la matrícula, el ROE, etc. <b>No pide contraseña</b> y solo sirve para ${escape(nombre || "esta persona")}. Lo que suban aparece aquí solo. Vale hasta las <b>${escape(hasta)}</b>.</p>
         <button class="mini" id="dp_qrcopy">Copiar enlace</button> <button class="mini" id="dp_qrwa">Copiar mensaje para WhatsApp</button> <button class="mini" id="dp_qrno">Ocultar QR</button></div></div>`;
       try { const QR = await escCargarQR(); new QR(qb.querySelector("#dp_qrimg"), { text: url, width: 190, height: 190, correctLevel: QR.CorrectLevel.M }); }
       catch (e) { qb.querySelector("#dp_qrimg").innerHTML = '<p class="note" style="line-height:1.4">No se pudo dibujar el QR. Usa «Copiar enlace».</p>'; }
       const cp = (t, bt) => { try { navigator.clipboard.writeText(t); bt.textContent = "✓ Copiado"; } catch (e) { prompt("Copia este enlace:", t); } };
       qb.querySelector("#dp_qrcopy").onclick = e => cp(url, e.target);
       qb.querySelector("#dp_qrwa").onclick = e => cp(`Hola${nombre ? " " + nombre.split(" ")[0] : ""}, para completar tus documentos en CONTAX abre este enlace en tu celular y saca las fotos que pide (vale 2 horas):\n${url}`, e.target);
-      qb.querySelector("#dp_qrno").onclick = () => { qb.style.display = "none"; clearInterval(sondeo); b.disabled = false; };
-      // Mientras el QR está a la vista, revisa cada 6 s si llegó algo nuevo
-      clearInterval(sondeo);
-      sondeo = setInterval(async () => {
-        if (!document.body.contains(bg)) { clearInterval(sondeo); return; }
-        if (ocupado) return;
-        try { const l = await docpApi({ action: "admin_docp_listar", clave, nombre }); const antes = (docs || []).map(d => d.id).join(), ahora = (l.documentos || []).map(d => d.id).join(); if (antes !== ahora) { const nuevos = (l.documentos || []).filter(d => !(docs || []).some(x => x.id === d.id)); docs = l.documentos || []; pintar(); if (nuevos.length) msg("📱 Llegó del celular: " + nuevos.map(d => d.tipoTxt).join(", ")); } } catch (e) {}
-      }, 6000);
+      qb.querySelector("#dp_qrno").onclick = () => { qb.style.display = "none"; b.disabled = false; };
+      empezarSondeo();
     } catch (e) { qb.innerHTML = `<p class="msg err">${escape(e.message || String(e))}</p>`; b.disabled = false; }
   };
   bg.onclick = ev => { if (ev.target === bg) close(); };
