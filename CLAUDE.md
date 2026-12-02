@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v145; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v146; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -215,3 +215,6 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 
 ### v145 · Riders: fichas automáticas, sin botón
 - Se quitó el botón «Crear fichas que faltan» (`ridCrearFaltantes`). Ahora `ridAutoFichas()` corre solo al abrir Riders (`renderRiders`), para quien puede editar clientes: une o crea la ficha de todo rider sin ficha (no desvinculado, con nombre), también sin C.I. ni NIT. Antes de crear, vuelve a leer el rider en Firestore por si otra persona ya le creó la ficha. El mensaje de arriba lista lo creado y marca "⚠️ falta C.I. y NIT".
+
+### v146 · Riders: columnas Correo y Contraseña
+- Tabla de Riders con columnas propias «Correo» y «Contraseña» (después de N.º NIT), siempre visibles, con orden y filtro como las demás. La de Contraseña solo aparece para quien puede editar clientes (`canEditClientes`), igual que en el formulario.

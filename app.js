@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "145";
+const APP_VERSION = "146";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -8862,6 +8862,9 @@ function ridColumnas() {
     { k: "recep", t: "Recepción", v: f => ridISO(f.r.fechaRecepcion) || "", h: f => `<span class="mono">${escape(f.r.fechaRecepcion || "—")}</span>` },
     { k: "nitListo", t: "NIT listo", v: f => si(f.r.nitListo), h: f => ridPaso(f.r.nitListo, f.r.fechaNit, "NIT"), sel: true },
     { k: "nit", t: "N.º NIT", v: f => f.r.nit || "", h: f => `<span class="mono">${escape(f.r.nit || "—")}</span>${f.r.nit ? fichaOjo(f.r.nit) : ""}` },
+    { k: "correo", t: "Correo", v: f => f.r.correo || "", h: f => `<span class="mono" style="font-size:12px">${escape(f.r.correo || "—")}</span>` },
+    // v146 · Contraseña siempre visible en la tabla (solo para quien puede editar clientes, igual que en la ficha)
+    ...(canEditClientes() ? [{ k: "password", t: "Contraseña", v: f => f.r.password || "", h: f => `<span class="mono">${escape(f.r.password || "—")}</span>` }] : []),
     { k: "ciud", t: "Ciud. digital", v: f => si(f.r.ciudadania), h: f => ridPaso(f.r.ciudadania, "", "Ciudadanía Digital"), sel: true },
     { k: "mat", t: "Matrícula", v: f => si(f.r.matListo), h: f => ridPaso(f.r.matListo, f.r.fechaMat, "Matrícula") + (f.r.fechaPago ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">pago ${escape(f.r.fechaPago)}</div>` : ""), sel: true },
     { k: "roe", t: "ROE", v: f => si(f.r.roe), h: f => ridPaso(f.r.roe, f.r.fechaRoe, "ROE"), sel: true },
