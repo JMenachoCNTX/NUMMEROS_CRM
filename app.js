@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "144";
+const APP_VERSION = "145";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -8837,6 +8837,7 @@ async function renderRiders() {
     return;
   }
   paintRiders();
+  ridAutoFichas();
 }
 function ridPaso(ok, fecha, txt) {
   return `<span title="${escape(txt)}${fecha ? " · " + escape(fecha) : ""}" style="display:inline-block;white-space:nowrap;font-size:12px;padding:2px 7px;border-radius:20px;border:1px solid ${ok ? "#8EB69B" : "var(--line)"};background:${ok ? "rgba(142,182,155,.22)" : "transparent"};color:${ok ? "var(--txt)" : "var(--muted)"}">${ok ? "✓" : "—"}${fecha ? " " + escape(fecha.slice(0, 5)) : ""}</span>`;
@@ -8948,7 +8949,6 @@ function paintRiders() {
       <label style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="rid_rev" style="width:auto" ${RID.rev ? "checked" : ""}> Solo por revisar</label>
       <button class="btn sec" id="rid_limpiar" style="border:1px solid var(--line)" title="Quitar todos los filtros">✕ Filtros</button>
       <button class="btn sec" id="rid_full" style="border:1px solid var(--line)">${RID.full ? "↙ Reducir" : "⛶ Ampliar lista"}</button>
-      ${canEdit && k.sinf ? `<button class="btn sec" id="rid_fichas" style="border:1px solid #b7791f;color:#b7791f" title="Une o crea la ficha en la Base de Datos de los riders que todavía no tienen">🔗 Crear fichas que faltan (${k.sinf})</button>` : ""}
       ${canEdit ? `<button class="btn" id="rid_nuevo">+ Nuevo rider</button>` : ""}
     </div>
     <div class="msg" id="rid_msg"></div>
@@ -8982,7 +8982,6 @@ function paintRiders() {
     re();
   });
   if (el("rid_nuevo")) el("rid_nuevo").onclick = () => ridModal(null);
-  if (el("rid_fichas")) el("rid_fichas").onclick = ridCrearFaltantes;
   v.querySelectorAll("[data-red]").forEach(b => b.onclick = () => ridModal(L.find(x => x.id === b.dataset.red)));
   v.querySelectorAll("[data-rdes]").forEach(b => b.onclick = () => ridDesvincular(L.find(x => x.id === b.dataset.rdes)));
   v.querySelectorAll("[data-rdoc]").forEach(b => b.onclick = () => { const r = L.find(x => x.id === b.dataset.rdoc); if (r) docpAbrir({ nit: r.nit, ci: r.ci, nombre: r.nombre }); });
@@ -9082,7 +9081,7 @@ function ridModal(r) {
           if (!c) { const x = await ridAsegurarFicha(nueva); extra = x.tipo === "unido" ? " · unido a su ficha (Código " + x.codigo + ")" : " · ficha creada en la Base de Datos (Código " + x.codigo + ", ACTIVO)"; }
           else if (!nuevo) { const cam = await ridSyncFicha(r, nueva, c); if (cam.length) extra = " · también se actualizó en su ficha (Código " + bdV(c, "codigoId") + "): " + cam.join(", "); }
           const j = RID.list.findIndex(y => y.id === id); if (j >= 0) RID.list[j] = nueva;
-        } catch (e) { extra = " · OJO: no se pudo actualizar su ficha en la Base de Datos (" + (e.message || e) + "). Usa «Crear fichas que faltan» o corrígela en la Base de Datos."; }
+        } catch (e) { extra = " · OJO: no se pudo actualizar su ficha en la Base de Datos (" + (e.message || e) + "). Se volverá a intentar sola al abrir esta pestaña."; }
       }
       const faltan = !ridDig(nueva.ci) && !ridDig(nueva.nit);
       if (faltan) setTimeout(() => alert("⚠️ " + nueva.nombre + " se guardó y tiene su ficha en la Base de Datos, pero FALTA su C.I. y su NIT.\n\nPídeselos y complétalos aquí: se pasarán solos a su ficha."), 50);
@@ -9155,24 +9154,28 @@ async function ridAsegurarFicha(r) {
   if (fiNit(r.nit).length >= 5 && r.ci) docpApi({ action: "admin_docp_listar", clave: fiNit(r.nit), ci: r.ci, nombre: r.nombre }).catch(() => {});
   return { tipo: "creado", codigo };
 }
-// Botón «Crear fichas que faltan»: une o crea la ficha de todos los riders que todavía no tienen (v144: también sin C.I. ni NIT, con aviso)
-async function ridCrearFaltantes() {
-  if (!canEditClientes()) return;
-  await ridBDFresca();
-  const L = (RID.list || []).filter(r => !ridFicha(r) && !r.desvinculadoISO);
-  const ok = L.filter(r => String(r.nombre || "").trim().length >= 3), salta = L.filter(r => String(r.nombre || "").trim().length < 3);
-  const sinDoc = ok.filter(r => !(ridDig(r.ci) || ridDig(r.nit)));
-  if (!ok.length) { alert("Todos los riders ya tienen su ficha en la Base de Datos."); return; }
-  const unir = ok.filter(r => ridProbable(r));
-  if (!confirm("Riders sin ficha en la Base de Datos: " + ok.length + "\n\n" + (unir.length ? "• Se unirán a su ficha existente (" + unir.length + "): " + unir.map(r => r.nombre).join(", ") + "\n" : "") + "• Se crearán como clientes ACTIVOS (" + (ok.length - unir.length) + ") con sus datos de esta lista (nombre, C.I., NIT, celular, correo, contraseña, fecha del NIT, YANGO, delivery)." + (sinDoc.length ? "\n\n⚠️ Se crean aunque les FALTA C.I. y NIT (" + sinDoc.length + "): " + sinDoc.map(r => r.nombre).join(", ") + "." : "") + (salta.length ? "\n\nSe saltan " + salta.length + " sin nombre." : "") + "\n\n¿Continuar?")) return;
-  const mm = el("rid_msg"); let u = 0, c = 0; const errores = [];
-  for (const r of ok) {
-    if (mm) { mm.className = "msg"; mm.innerHTML = '<span class="cx-spin"></span> ' + (u + c + errores.length + 1) + " de " + ok.length + ": " + escape(r.nombre || ""); }
-    try { const x = await ridAsegurarFicha(r); if (x.tipo === "unido") u++; else c++; } catch (e) { errores.push((r.nombre || "") + ": " + (e.code || e.message || e)); }
-  }
-  bdLog({ accion: "riders_fichas", nombre: "Riders nuevos", detalle: c + " fichas creadas y " + u + " unidas desde Riders nuevos" });
+// v145 · Sin botón: al abrir Riders, los que no tienen ficha en la BD se unen o se crean solos (también sin C.I. ni NIT).
+// Antes de crear, se vuelve a leer el rider por si otra persona ya le creó la ficha al mismo tiempo.
+let ridAutoCorriendo = false;
+async function ridAutoFichas() {
+  if (ridAutoCorriendo || !canEditClientes()) return;
+  const L = (RID.list || []).filter(r => !ridFicha(r) && !r.desvinculadoISO && String(r.nombre || "").trim().length >= 3);
+  if (!L.length) return;
+  ridAutoCorriendo = true;
+  const mm = el("rid_msg"); let u = 0, c = 0; const errores = [], hechos = [];
+  try {
+    for (const r of L) {
+      try {
+        const f = await getDoc(doc(db, RID_COLL, r.id));
+        if (f.exists() && f.data().clienteDocId && BD.find(x => x._docid === f.data().clienteDocId)) { Object.assign(r, { clienteDocId: f.data().clienteDocId, clienteCodigo: f.data().clienteCodigo }); continue; }
+        const x = await ridAsegurarFicha(r); if (x.tipo === "unido") u++; else c++;
+        hechos.push(r.nombre + " (Código " + x.codigo + ")" + (!(ridDig(r.ci) || ridDig(r.nit)) ? " ⚠️ falta C.I. y NIT" : ""));
+      } catch (e) { errores.push((r.nombre || "") + ": " + (e.code || e.message || e)); }
+    }
+  } finally { ridAutoCorriendo = false; }
+  if (!hechos.length && !errores.length) return;
   paintRiders();
-  const m2 = el("rid_msg"); if (m2) { m2.className = "msg " + (errores.length ? "err" : "ok"); m2.textContent = "✓ " + c + " fichas creadas como ACTIVO y " + u + " unidas a su ficha." + (errores.length ? " No se pudo con: " + errores.join(" · ") : "") + " Completa en cada ficha el tipo de contribuyente y el costo mensual."; }
+  const m2 = el("rid_msg"); if (m2) { m2.className = "msg " + (errores.length || /⚠️/.test(hechos.join()) ? "err" : "ok"); m2.textContent = (hechos.length ? "✓ Ficha en la Base de Datos (" + c + " creadas como ACTIVO, " + u + " unidas): " + hechos.join(" · ") + "." : "") + (errores.length ? " No se pudo con: " + errores.join(" · ") : ""); }
 }
 // «Desvincular»: deja de ser cliente. Su ficha de la BD pasa a INACTIVO y el registro queda en la lista.
 // Para volver a activarlo se cambia el estado en la Base de Datos (y aquí se ve solo).
