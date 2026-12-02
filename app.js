@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "152";
+const APP_VERSION = "153";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -7319,7 +7319,9 @@ async function yfCargar(forzar) {
       (f.semanas || []).forEach(sm => { const k = String(f.id) + "|" + sm, p = facDe[k]; if (!p || t > (p.subido && p.subido.seconds || 0)) facDe[k] = f; }); });
     // Clientes «Activos» de la Base de Datos (también SUSCRIPCIÓN FACTURACIÓN) → por NIT, celular y nombre
     const act = BD.filter(r => /^(ACTIVO|SUSCRIPCION (DE )?FACTURACION)$/.test(yfNorm(bdV(r, "estado"))));
-    const porCel = {}, porNit = {}; act.forEach(r => { const c = String(bdV(r, "celular")).replace(/\D/g, "").slice(-8); if (c.length === 8) porCel[c] = r; const n = fiNit(bdV(r, "nit")); if (n) porNit[n] = r; });
+    // v153: también los dados de baja (por NIT o celular), porque lo que ya pagaron se les sigue emitiendo. Los activos mandan.
+    const actSet = new Set(act), todosCli = BD.filter(r => !actSet.has(r)).concat(act);
+    const porCel = {}, porNit = {}; todosCli.forEach(r => { const c = String(bdV(r, "celular")).replace(/\D/g, "").slice(-8); if (c.length === 8) porCel[c] = r; const n = fiNit(bdV(r, "nit")); if (n) porNit[n] = r; });
     const nomCli = act.map(r => ({ r, set: new Set(yfPal(bdV(r, "nombre") || bdV(r, "razon"))) }));
     const cacheCli = {};
     const clienteDe = (id, nombre, cel, nit) => {
@@ -7329,19 +7331,39 @@ async function yfCargar(forzar) {
       if (r) cacheCli[id] = r; return r || null;
     };
     YF.cliDe = (id, nombre) => { const y = bdy[id] || {}; return clienteDe(String(id), nombre || y.nombre || "", y.tel, y.nit); };
+    // v153 · Cobertura: un pago cubre las facturas de las semanas cargadas en CONTROL hasta el mes de ese pago.
+    // Mes cubierto = mes en que pagó, y además: facturación del mes M → M; declaración del período P → P+1 (se paga al mes siguiente).
+    // Una semana se emite si el cliente tiene algún mes cubierto ≥ mes en que se cargó la semana (así, si paga hoy, también se emiten las atrasadas).
+    // A los dados de baja solo se les sigue emitiendo si pagaron desde oct-2026 (sistema nuevo); los que dejaron de pagar antes ya no salen.
+    const cubreMax = {};
+    try {
+      const mesBO = iso => { const t = Date.parse(iso || ""); return isNaN(t) ? "" : new Date(t - 4 * 3600e3).toISOString().slice(0, 7); };
+      (await recSync()).forEach(r => {
+        if (r.eliminado || r.tipoPago === "DEUDOR" || r.estadoDeuda === "con_deuda" || r.estado === "rechazado" || (r.pasarela && r.pasarela.estado === "rechazado")) return;
+        const cat = recCatDe(r); if (cat !== "facturacion" && cat !== "declaracion") return;
+        const per = recPeriodoKey(r), meses = [String(r.fechaPago || "").slice(0, 7), mesBO(r.fechaISO), per ? (cat === "facturacion" ? per : cmPerFact(per)) : ""].filter(m => /^\d{4}-\d{2}$/.test(m));
+        const m = meses.sort().pop(); if (!m) return;
+        [fiNit(r.nit), r.clienteId ? "id:" + String(r.clienteId).trim() : ""].filter(Boolean).forEach(k => { if (!cubreMax[k] || cubreMax[k] < m) cubreMax[k] = m; });
+      });
+      YF.sinCob = false;
+    } catch (e) { YF.sinCob = true; }
+    const cubreDe = cli => { if (!cli) return ""; const a = cubreMax[fiNit(bdV(cli, "nit"))] || "", b = cubreMax["id:" + String(bdV(cli, "codigoId") || "").trim()] || ""; return a > b ? a : b; };
+    const mesDeTs = v => { const t = v && v.seconds ? v.seconds * 1000 : Date.parse(v || ""); return t && !isNaN(t) ? new Date(t - 4 * 3600e3).toISOString().slice(0, 7) : ""; };
     const filas = [], ya = {};
     const agregar = (id, nombre, cel, semana, importe, tipo, extra) => {
       id = String(id); const k = id + "|" + semana; if (ya[k] || !(Number(importe) > 0)) return; ya[k] = 1;
       const y = bdy[id] || {}; nombre = nombre || y.nombre || ""; cel = cel || y.tel || "";
       const f = facDe[k] || null, cli = clienteDe(id, nombre, cel, y.nit), emi = emiDe[k] || null;
       const estado = !f ? (cli ? (emi && emi.estado === "noSePudo" ? "noSePudo" : "porEmitir") : "falta") : f.origen === "contax" ? "contax" : f.estado === "aprobada" ? "aprobada" : f.estado === "recibida" ? "subida" : "observada";
+      const mesCarga = (extra && extra.mesCarga) || "", cubre = cubreDe(cli);
       filas.push({ id, nombre: nombre || "", celular: cel || "", semana, importe: Number(importe) || 0, tipo, f, cli, contador: cli ? "CONTAX" : "OTRO", estado, emi,
-        tiene: estado === "aprobada" || estado === "contax" || estado === "subida", ...(extra || {}) });
+        tiene: estado === "aprobada" || estado === "contax" || estado === "subida", mesCarga, cubre, cubierta: YF.sinCob || (!!cubre && cubre >= (mesCarga || "0000-00") && (actSet.has(cli) || cubre >= "2026-10")),
+        desistida: !!(emi && emi.desistida), cliActivo: !!(cli && actSet.has(cli)), ...(extra || {}) });
     };
-    sem.docs.forEach(d => { const x = d.data(); agregar(x.id, x.nombre, x.celular, x.semana, x.importe, x.estado === "en_planilla" ? "enviado" : "pendiente", { rango: x.rango || "", uid: x.uid || yfUid(x.id) }); });
+    sem.docs.forEach(d => { const x = d.data(); agregar(x.id, x.nombre, x.celular, x.semana, x.importe, x.estado === "en_planilla" ? "enviado" : "pendiente", { rango: x.rango || "", uid: x.uid || yfUid(x.id), mesCarga: mesDeTs(x.creado) }); });
     hist.docs.forEach(d => { const x = d.data(); let l = []; try { l = JSON.parse(x.filas || "[]"); } catch (e) {}
       const deHoja = x.origen === "hojaControl";   // semanas que deben factura según la hoja CONTROL, sin pago registrado
-      l.forEach(h => { if (deHoja || yfSinFactura(h[6])) agregar(h[2], h[3], "", h[0], h[4], deHoja ? "hoja" : "retenido", { rango: h[1] || "", fechaPago: deHoja ? "" : (x.fecha || ""), uid: yfUid(h[2]) }); }); });
+      l.forEach(h => { if (deHoja || yfSinFactura(h[6])) agregar(h[2], h[3], "", h[0], h[4], deHoja ? "hoja" : "retenido", { rango: h[1] || "", fechaPago: deHoja ? "" : (x.fecha || ""), uid: yfUid(h[2]), mesCarga: deHoja ? "" : mesDeTs(x.fecha) }); }); });
     filas.sort((a, b) => yfNorm(a.nombre).localeCompare(yfNorm(b.nombre)) || yfSemN(a.semana) - yfSemN(b.semana));
     YF.filas = filas; YF.at = Date.now(); YF.err = "";
     return filas;
@@ -7536,7 +7558,11 @@ function yfMesHTML() {
 }
 function yfHTML() {
   const espera = yfEspera(); if (espera) return espera;
-  const q = FAC_UI.q.toLowerCase(), todas = YF.filas.filter(x => x.contador === "CONTAX"), canEd = canEditClientes();
+  const canEd = canEditClientes(), q = FAC_UI.q.toLowerCase();
+  // v153: solo lo que CONTAX debe emitir = semanas cubiertas por un pago (aunque hoy esté de baja) y no desistidas
+  const contax = YF.filas.filter(x => x.contador === "CONTAX");
+  const todas = contax.filter(x => x.tiene || (x.cubierta && !x.desistida));
+  const sinPago = contax.filter(x => !x.tiene && !x.cubierta && !x.desistida), desist = contax.filter(x => !x.tiene && x.desistida);
   const v = FAC_UI.yver, tp = FAC_UI.ytipo;
   // Portal de Impuestos = solo contraseña del portal; Desktop = tiene contraseña SIAT
   const yfTipo = x => !x.cli ? "" : bdV(x.cli, "passSiat") ? "desktop" : bdV(x.cli, "password") ? "portal" : "";
@@ -7557,8 +7583,9 @@ function yfHTML() {
   const comentario = x => { const e = x.emi; if (!e || (!e.comentario && !e.motivo)) return "";
     return `${e.estado === "noSePudo" && e.motivo ? `<b style="color:#B4453C">${escape(e.motivo)}</b><br>` : ""}${escape(e.comentario || "")}<div style="color:var(--muted);font-size:11px">${escape(yfQuien(e.por))} · ${fmtF(e.fecha || e.fechaISO)}</div>`; };
   return `<div id="yf_caja"${FAC_UI.yfull ? ` class="rec-full"` : ""}>
-    <p class="note" style="margin:0 0 10px">Solo los repartidores que son <b>clientes activos de CONTAX</b> (lista de facturación de CONTROL, mismos importes). Copia los accesos para entrar al SIAT y luego marca la factura como emitida o explica por qué no se pudo; el repartidor verá el motivo en su Portal. Se actualiza cada 10 minutos.</p>
+    <p class="note" style="margin:0 0 10px">Solo las facturas que CONTAX <b>debe emitir</b>: las de semanas cargadas en CONTROL hasta el mes que el cliente pagó (suscripción de facturación o declaración). Si después se dio de baja, lo ya pagado se le sigue emitiendo; las semanas de meses que no pagó no salen${sinPago.length ? ` (<b>${sinPago.length}</b> ahora, de ${nCliG(sinPago)} clientes)` : ""}. Copia los accesos para entrar al SIAT y luego marca la factura como emitida o explica por qué no se pudo; el repartidor verá el motivo en su Portal. Se actualiza cada 10 minutos.</p>
     ${yfPorAnularHTML(canEd, cred, fmtF)}
+    ${yfDesistidasHTML(desist, canEd, fmtF)}
     ${YF.sinEmi ? `<p class="msg err" style="margin:0 0 10px">Los motivos y comentarios todavía no se pueden leer: faltan publicar las reglas del Portal de repartidores.</p>` : ""}
     <div class="kpis">${kpi(emitidas + faltan.length + problema.length, "Total que CONTAX debe emitir", "", nCli((YF.emitidas || []).concat(faltan, problema)))}${kpi(emitidas, "Emitidas · " + hoyN + " hoy", "var(--ok)", nCli(YF.emitidas || []))}${kpi(faltan.length, "Faltan emitir · " + fmtBsY(faltan.reduce((s, x) => s + x.importe, 0)), "", nCli(faltan))}${kpi(problema.length, "Con problema", "#B4453C", nCli(problema))}</div>
     <p class="note" style="margin:0 0 10px">Número grande = facturas; al lado, a cuántos clientes distintos corresponden. Total = Emitidas + Faltan emitir + Con problema. Emitidas cuenta desde que empezó el sistema, también las de semanas ya pagadas. No cuentan las facturas que sube el propio repartidor.</p>
@@ -7572,6 +7599,86 @@ function yfHTML() {
     </div>
     <p style="color:var(--muted);font-size:13px;margin:0 0 6px">${l.length} facturas · ${nCli(l)} clientes · ${fmtBsY(l.reduce((s, x) => s + x.importe, 0))} · toca un título para ordenar</p>
     ${yfTablaGrupos(l, canEd, cred, comentario, fmtF)}</div>`;
+}
+const nCliG = a => new Set(a.map(x => String(x.id))).size;
+// v153 · Desistir: CONTAX deja de intentar emitir esas semanas (el cliente no responde, no da acceso o no pagó el mes siguiente).
+// Se guarda en emisionContax como «noSePudo» con desistida: true → el repartidor ve el motivo en su Portal; aquí salen en «Desistidas».
+const YF_DESISTIR = ["No responde", "No nos da acceso / no manda el código", "No pagó el mes siguiente", "Pidió que no se emita", "Otro"];
+function yfDesistidasHTML(l, canEd, fmtF) {
+  if (!l.length) return "";
+  const g = {}; l.forEach(x => (g[x.id] = g[x.id] || { id: x.id, nombre: x.nombre, l: [] }).l.push(x));
+  const rep = l.filter(x => x.emi && x.emi.reportadoYango).length;
+  return `<details style="margin:0 0 12px;border:1px solid var(--line);border-radius:10px;padding:8px 12px"><summary style="cursor:pointer;font-weight:600">🚫 Desistidas: ${l.length} facturas de ${Object.keys(g).length} clientes${rep ? ` · ${rep} ya reportadas a Yango` : ""}</summary>
+    <p class="note" style="margin:8px 0">CONTAX dejó de intentar emitirlas. En enero, los que no nos dejaron trabajar se reportan a Yango con «📤 Reportar a Yango» (descarga la lista y los marca como reportados).</p>
+    ${canEd ? `<div style="display:flex;gap:8px;margin:0 0 8px"><button class="btn" id="yf_repY" style="background:#B4453C;border-color:#B4453C;padding:6px 12px">📤 Reportar a Yango (marcados)</button></div>` : ""}
+    <div style="overflow:auto;max-height:360px"><table style="font-size:12.5px"><thead><tr>${canEd ? '<th><input type="checkbox" id="yf_dsAll"></th>' : ""}<th>Repartidor</th><th>Semanas</th><th>Motivo</th><th>Quién / cuándo</th><th></th></tr></thead><tbody>
+    ${Object.values(g).map(G => { const e = G.l[0].emi || {}; return `<tr>${canEd ? `<td><input type="checkbox" class="yf-ds" value="${escape(G.id)}"></td>` : ""}<td><b>${escape(G.nombre || "—")}</b><div style="color:var(--muted)">ID ${escape(G.id)}</div></td>
+      <td>${G.l.map(x => escape(String(x.semana).replace(/G\d+$/, "")) + " · " + fmtBsY(x.importe)).join("<br>")}</td><td>${escape(String(e.motivo || "").replace(/^CONTAX desistió: /, ""))}${e.comentario ? `<div style="color:var(--muted)">${escape(e.comentario)}</div>` : ""}${e.reportadoYango ? `<div style="color:#B4453C;font-weight:600">Reportado a Yango ${escape(String(e.reportadoYango).slice(0, 10))}</div>` : ""}</td>
+      <td style="color:var(--muted)">${escape(yfQuien(e.por))}<br>${fmtF(e.fecha || e.fechaISO)}</td><td>${canEd ? `<button class="mini" data-yfvol="${escape(G.id)}" title="Vuelve a la lista para emitir">↶ Volver</button>` : ""}</td></tr>`; }).join("")}
+    </tbody></table></div></details>`;
+}
+function yfDesistir(clave) {
+  const x0 = (YF.filas || []).find(x => x.id + "|" + x.semana === clave); if (!x0) return;
+  const otras = YF.filas.filter(x => x.id === x0.id && !x.f && !x.desistida && x.cubierta);
+  const bg = document.createElement("div");
+  bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:110;display:flex;align-items:center;justify-content:center;padding:20px";
+  bg.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;width:520px;max-width:96vw;max-height:94vh;overflow:auto">
+    <h3 style="margin:0 0 4px">Desistir de emitir</h3>
+    <p style="color:var(--muted);margin:0 0 12px">${escape(x0.nombre)} · ID ${escape(x0.id)}. Estas facturas salen de la lista; el repartidor verá el motivo en su Portal.</p>
+    <label>Motivo</label><select id="yd_mot">${YF_DESISTIR.map(m => `<option>${escape(m)}</option>`).join("")}</select>
+    <label style="margin-top:10px">Comentario</label><textarea id="yd_com" rows="3" maxlength="300" placeholder="Ej.: le escribimos 3 veces por WhatsApp (05/12, 10/12, 15/12) y no respondió"></textarea>
+    <label style="margin-top:10px">Semanas</label>
+    <div id="yd_sem" style="display:grid;gap:4px;margin:4px 0 8px">${otras.map(x => `<label style="font-weight:400;display:flex;gap:8px;align-items:center;margin:0"><input type="checkbox" value="${escape(x.semana)}" checked> ${escape(String(x.semana).replace(/G\d+$/, ""))} · ${fmtBsY(x.importe)}</label>`).join("")}</div>
+    <p class="msg" id="yd_msg" style="min-height:18px"></p>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" id="yd_no">Cancelar</button><button class="btn" id="yd_ok" style="background:#B4453C;border-color:#B4453C">Desistir</button></div></div>`;
+  document.body.appendChild(bg);
+  const $ = id => bg.querySelector("#" + id), msg = $("yd_msg");
+  $("yd_no").onclick = () => bg.remove();
+  $("yd_ok").onclick = async () => {
+    const mot = $("yd_mot").value, comentario = $("yd_com").value.trim().slice(0, 300);
+    const sem = [...bg.querySelectorAll("#yd_sem input:checked")].map(c => c.value);
+    if (!sem.length) { msg.className = "msg err"; msg.textContent = "Marca al menos una semana."; return; }
+    if (mot === "Otro" && !comentario) { msg.className = "msg err"; msg.textContent = "Escribe el motivo en el comentario."; return; }
+    $("yd_ok").disabled = true; msg.className = "msg"; msg.innerHTML = `<span class="cx-spin"></span> Guardando…`;
+    try {
+      await yfConectar();
+      const quien = String(auth.currentUser.email || ""), fechaISO = new Date().toISOString(), motivo = "CONTAX desistió: " + mot;
+      for (const x of otras.filter(x => sem.includes(x.semana))) {
+        const e = x.emi || {}, hist = (e.historial || []).concat([{ motivo, comentario, por: quien, fechaISO }]).slice(-20);
+        const datos = { uid: x.uid || yfUid(x.id), id: x.id, nombre: x.nombre, semana: x.semana, estado: "noSePudo", desistida: true,
+          motivo, comentario, por: quien, porNombre: (ME && ME.name) || quien, fecha: serverTimestamp(), fechaISO, historial: hist };
+        const idDoc = e._id || yfUid(x.id + "_" + x.semana);
+        await setDoc(doc(YF.db, "emisionContax", idDoc), datos);
+        x.emi = { _id: idDoc, ...datos }; x.estado = "noSePudo"; x.desistida = true;
+      }
+      try { await setDoc(doc(collection(db, "bdlog")), { fechaISO, accion: "factura_yango_desistida", nombre: x0.nombre, detalle: mot + " · " + sem.join(", ") + (comentario ? " · " + comentario : ""), porUid: auth.currentUser.uid, porNombre: (ME && ME.name) || quien }); } catch (e) {}
+      bg.remove(); paintFacturacion();
+    } catch (e) { $("yd_ok").disabled = false; msg.className = "msg err"; msg.textContent = /permission|insufficient/i.test(e.message || "") ? "Tu usuario de CONTROL no es operador/admin." : (e.message || String(e)); }
+  };
+}
+async function yfDesistidaVolver(id) {
+  const l = (YF.filas || []).filter(x => x.id === id && x.desistida && x.emi && x.emi._id); if (!l.length) return;
+  if (!confirm("¿Volver a poner en la lista para emitir las " + l.length + " facturas de " + (l[0].nombre || id) + "?")) return;
+  await yfConectar();
+  const quien = String(auth.currentUser.email || ""), fechaISO = new Date().toISOString();
+  for (const x of l) { const up = { estado: "comentario", desistida: false, motivo: "", comentario: "Volvió a la lista para emitir", por: quien, fecha: serverTimestamp(), fechaISO, historial: (x.emi.historial || []).concat([{ motivo: "Volvió a la lista", comentario: "", por: quien, fechaISO }]).slice(-20) };
+    await setDoc(doc(YF.db, "emisionContax", x.emi._id), up, { merge: true }); Object.assign(x.emi, up); x.desistida = false; x.estado = "porEmitir"; }
+  try { await setDoc(doc(collection(db, "bdlog")), { fechaISO, accion: "factura_yango_desistida_vuelve", nombre: l[0].nombre, detalle: l.map(x => x.semana).join(", "), porUid: auth.currentUser.uid, porNombre: (ME && ME.name) || quien }); } catch (e) {}
+  paintFacturacion();
+}
+async function yfReportarYango(ids) {
+  const l = (YF.filas || []).filter(x => ids.includes(x.id) && x.desistida && x.emi && x.emi._id);
+  if (!l.length) { alert("Marca al menos un repartidor de la lista de desistidas."); return; }
+  const g = {}; l.forEach(x => (g[x.id] = g[x.id] || { id: x.id, nombre: x.nombre, cel: x.celular, nit: x.cli ? bdV(x.cli, "nit") : "", l: [] }).l.push(x));
+  if (!confirm("Se descargará la lista de " + Object.keys(g).length + " repartidores para enviar a Yango y quedarán marcados como «Reportado a Yango».\n\n¿Continuar?")) return;
+  const filas = [["ID Yango", "Nombre", "Celular", "NIT", "Semanas sin factura", "Importe total (Bs)", "Motivo", "Comentario"]]
+    .concat(Object.values(g).map(G => [G.id, G.nombre, String(G.cel || "").replace(/^591/, ""), G.nit, G.l.map(x => String(x.semana).replace(/G\d+$/, "")).join(" "), G.l.reduce((s, x) => s + x.importe, 0).toFixed(2), String((G.l[0].emi || {}).motivo || "").replace(/^CONTAX desistió: /, ""), (G.l[0].emi || {}).comentario || ""]));
+  const csv = "\ufeff" + filas.map(r => r.map(v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"').join(";")).join("\r\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = "Reporte_a_Yango_" + todayISO() + ".csv"; a.click();
+  await yfConectar(); const fechaISO = new Date().toISOString();
+  for (const x of l) { await setDoc(doc(YF.db, "emisionContax", x.emi._id), { reportadoYango: fechaISO }, { merge: true }); x.emi.reportadoYango = fechaISO; }
+  try { await setDoc(doc(collection(db, "bdlog")), { fechaISO, accion: "reporte_yango", nombre: "Facturación", detalle: Object.keys(g).length + " repartidores reportados a Yango: " + Object.values(g).map(G => G.nombre).join(", "), porUid: auth.currentUser.uid, porNombre: (ME && ME.name) || "" }); } catch (e) {}
+  paintFacturacion();
 }
 // Lista agrupada: todas las facturas de un mismo cliente juntas (nombre y accesos una sola vez). Se ordena por los títulos.
 const YF_ORD_EST = { porEmitir: 1, noSePudo: 2, observada: 3, revision: 4, preaprobada: 5, contax: 6, aprobada: 7 };
@@ -7595,7 +7702,7 @@ function yfTablaGrupos(l, canEd, cred, comentario, fmtF) {
       <td class="mono" style="text-align:right;white-space:nowrap"><b>${fmtBsY(x.importe)}</b></td>
       <td>${yfChip(x.estado)}${x.f ? `<div class="mono" style="font-size:12px;margin-top:3px">${x.f.numero ? "N.º " + escape(String(x.f.numero)) + " · " : ""}${fmtF(x.f.fechaEmision)}${x.f.origen === "contax" ? `<br><span style="color:var(--muted)">por ${escape(yfQuien(x.f.registradoPor))}</span>` : ""}</div>` : ""}</td>
       <td style="font-size:13px;min-width:140px">${comentario(x)}</td>
-      <td>${!x.f && canEd ? `<div style="display:flex;gap:6px;flex-wrap:nowrap"><button class="btn" style="padding:5px 10px;font-size:12px;white-space:nowrap" data-yfem="${escape(x.id + "|" + x.semana)}">Marcar emitida</button><button class="btn ghost" style="padding:5px 10px;font-size:12px;white-space:nowrap" data-yfno="${escape(x.id + "|" + x.semana)}">No se pudo ▾</button></div>` : x.f && x.f.origen === "contax" && x.f._id && canEd ? `<button class="btn ghost" style="padding:5px 10px;font-size:12px;white-space:nowrap" data-yfdes="${escape(x.id + "|" + x.semana)}" title="Se marcó por error: vuelve a «Por emitir»">↶ Deshacer emitida</button>` : ""}</td></tr>`;
+      <td>${!x.f && canEd ? `<div style="display:flex;gap:6px;flex-wrap:nowrap"><button class="btn" style="padding:5px 10px;font-size:12px;white-space:nowrap" data-yfem="${escape(x.id + "|" + x.semana)}">Marcar emitida</button><button class="btn ghost" style="padding:5px 10px;font-size:12px;white-space:nowrap" data-yfno="${escape(x.id + "|" + x.semana)}">No se pudo ▾</button><button class="btn ghost" style="padding:5px 10px;font-size:12px;white-space:nowrap;color:#B4453C" data-yfdst="${escape(x.id + "|" + x.semana)}" title="Dejar de intentar emitir (no responde, no da acceso, no pagó el mes siguiente)">Desistir</button></div>${x.cli && !x.cliActivo ? `<div style="font-size:11px;color:#b7791f;margin-top:3px">De baja hoy: pagó hasta ${escape(recPeriodoTxt(x.cubre))}</div>` : ""}` : x.f && x.f.origen === "contax" && x.f._id && canEd ? `<button class="btn ghost" style="padding:5px 10px;font-size:12px;white-space:nowrap" data-yfdes="${escape(x.id + "|" + x.semana)}" title="Se marcó por error: vuelve a «Por emitir»">↶ Deshacer emitida</button>` : ""}</td></tr>`;
   };
   const css = `<style>
     .yf-tab{border-collapse:collapse;width:100%}
@@ -7683,6 +7790,10 @@ function paintFacturacion() {
   el("v-facturacion").querySelectorAll("[data-yfem]").forEach(b => b.onclick = () => yfMarcarEmitida(b.dataset.yfem, b));
   el("v-facturacion").querySelectorAll("[data-yfdes]").forEach(b => b.onclick = () => yfDeshacerEmitida(b.dataset.yfdes, b));
   el("v-facturacion").querySelectorAll("[data-yfno]").forEach(b => b.onclick = () => yfNoEmitida(b.dataset.yfno));
+  el("v-facturacion").querySelectorAll("[data-yfdst]").forEach(b => b.onclick = () => yfDesistir(b.dataset.yfdst));
+  el("v-facturacion").querySelectorAll("[data-yfvol]").forEach(b => b.onclick = () => yfDesistidaVolver(b.dataset.yfvol).catch(e => alert(e.message || e)));
+  if (el("yf_dsAll")) el("yf_dsAll").onchange = e => el("v-facturacion").querySelectorAll(".yf-ds").forEach(c => c.checked = e.target.checked);
+  if (el("yf_repY")) el("yf_repY").onclick = () => yfReportarYango([...el("v-facturacion").querySelectorAll(".yf-ds:checked")].map(c => c.value)).catch(e => alert(e.message || e));
   el("v-facturacion").querySelectorAll("[data-yfanu]").forEach(b => b.onclick = () => yfYaAnulada(b.dataset.yfanu, b));
   el("v-facturacion").querySelectorAll(".yf-cp").forEach(b => b.onclick = () => { try { navigator.clipboard.writeText(b.dataset.v); b.textContent = "✓"; setTimeout(() => { b.textContent = "📋"; }, 1200); } catch (e) {} });
   if (el("yf_rec")) el("yf_rec").onclick = () => { YF.err = ""; YF.filas = null; paintFacturacion(); yfCargar(true).then(() => paintFacturacion(), () => paintFacturacion()); };

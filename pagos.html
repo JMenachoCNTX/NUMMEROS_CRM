@@ -705,7 +705,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
         info("¿En qué consiste la declaración mensual?", INFO.decl) +
         '<button class="opc" data-s="eeff"' + (!inaSc && !antesL && rep_ && !balCli ? " disabled" : "") + '><span class="ic">' + ICON.eeff + '</span><span class="t"><b>Estados financieros</b><span>Gestión ' + esc(e.gestion) + " · " + eeffTxt + "</span></span></button>" +
         info("¿Por qué debo hacer Estados Financieros?", INFO.porque) +
-        '<button class="opc" data-s="fact"><span class="ic">' + ICON.fact + '</span><span class="t"><b>Suscripción de facturación</b><span>Emisión de tus facturas del mes · Bs ' + esc(p.fact) + "</span></span></button>" +
+        '<button class="opc" data-s="fact"><span class="ic">' + ICON.fact + '</span><span class="t"><b>Suscripción de facturación</b><span>Emisión de tus facturas del mes que pagas · Bs ' + esc(p.fact) + "</span></span></button>" +
         info("¿En qué consiste la suscripción de facturación?", INFO.fact) +
         (desdePortal ? '<a class="link" href="cliente.html" style="text-align:center;text-decoration:none;display:block;line-height:40px">Volver a mi Portal del Cliente</a>' : '<button class="link" id="bVolver">Volver</button>') + "</div>";
     } else if ((S.paso === "opcion" || S.paso === "detalle") && S.serv === "decl") {
@@ -788,7 +788,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
           '<button class="link" data-ir="eeff3">Volver</button></div>';
       }
     } else if (S.paso === "opcion" && S.serv === "fact") {
-      h = '<div class="pila"><h2>Suscripción de facturación</h2><div class="card">' + factHtml() + '<div class="fila"><span>Incluye</span><b>Emisión de tus facturas durante todo el mes</b></div>' + (((S.cfg.beneficios || {}).fact || []).length ? '<ul class="ben" style="margin:8px 0 4px">' + S.cfg.beneficios.fact.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") + '' +
+      h = '<div class="pila"><h2>Suscripción de facturación</h2><div class="card">' + factHtml() + '<div class="fila"><span>Incluye</span><b>Emisión de tus facturas durante todo el mes</b></div>' + '<div class="aviso" style="margin-top:8px;font-size:13px;line-height:19px">ℹ️ <b>Qué cubre tu pago:</b> emitimos las facturas de las semanas que Yango o tu empresa carguen <b>hasta el mes que pagas</b> (también las que tengas pendientes de antes). Las facturas que se carguen en un mes que <b>no</b> pagaste no se emiten hasta que pagues ese mes. Ejemplo: si pagas el 30 de noviembre, cubre todo lo cargado hasta noviembre; lo de diciembre se emite si pagas diciembre.</div>' + (((S.cfg.beneficios || {}).fact || []).length ? '<ul class="ben" style="margin:8px 0 4px">' + S.cfg.beneficios.fact.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "") + '' +
         '<div class="fila" style="border-top:1px solid var(--borde);margin-top:6px;padding-top:12px"><span>Total</span><b class="precio" style="font-size:26px">' + (S.cot && S.cot.ok ? bs(S.cot.monto) : "…") + "</b></div></div>" + info("¿Qué incluye?", INFO.fact, true) + errHtml() +
         (S.fp && S.fp.pagado ? "" : terminosHtml() + '<button class="btn" id="bPagar"' + (S.cot && S.cot.ok && S.acepta ? "" : " disabled") + ">Pagar " + (S.cot && S.cot.ok ? bs(S.cot.monto) : "") + "</button>") + '<button class="link" id="bVolver">Volver</button></div>';
     } else if (S.paso === "pago") {

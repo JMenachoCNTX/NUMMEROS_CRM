@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v152; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v153; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -245,3 +245,10 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 ### v152 · Control del mes → No recepcionados: no da de baja a quien ya pagó un mes posterior
 - En `paintControl`, además de la declaración del período y la facturación del mes siguiente, cuenta como al día quien tiene recepcionada una declaración de un período **posterior** o una facturación posterior a `perF` (riders nuevos con «Activación en Yango» del mes siguiente, o adelantados). Se reconoce por NIT o por código de cliente (`clienteId`), porque los riders pueden recepcionarse sin NIT. Esos quedan fuera de «No recepcionados» y de la baja masiva; la nota de la pestaña dice cuántos son y sus nombres al pasar el cursor.
 - Los riders tienen UNA sola recepción automática (`recepcionId`): el mes siguiente pagan normal (30, 50 o 60) por la pasarela o en Recepción.
+
+### v153 · Facturas pendientes según lo pagado (cobertura), Desistir y Reportar a Yango
+- **Regla (Jhonny, 02/12/2026):** un pago cubre las facturas de las semanas **cargadas en CONTROL hasta el mes de ese pago** (fecha `creado` de `semanas`; en historialPagos, la fecha del pago; filas «hoja» sin fecha = cualquier mes). Mes cubierto de cada recepción = mes en que pagó (`fechaPago`/`fechaISO`, hora Bolivia) y además facturación M → M, declaración P → P+1 (`cmPerFact`). Se toma el mayor por NIT y por código (`cubreMax`). Una semana se emite si mes cubierto ≥ mes de carga (pagar hoy cubre también lo atrasado, ej. traspasos con SEM8). Los suscriptores de declaración también tienen emisión.
+- `yfCargar` ahora reconoce por NIT/celular a **toda** la BD (también los dados de baja; los activos mandan; por nombre solo activos). Fila: `mesCarga`, `cubre`, `cubierta`, `desistida`, `cliActivo`. A los dados de baja solo se les sigue emitiendo si pagaron desde oct-2026. `yfHTML` muestra solo `tiene || (cubierta && !desistida)`; la nota dice cuántas quedan fuera por falta de pago. Filas de clientes de baja: «De baja hoy: pagó hasta …».
+- **Desistir** (`yfDesistir`, botón en la fila): motivo (`YF_DESISTIR`) + comentario + semanas → `emisionContax` `estado: "noSePudo"`, `desistida: true`, `motivo: "CONTAX desistió: …"` (el Portal lo muestra como «CONTAX no pudo emitir tu factura» con el motivo). Sección «🚫 Desistidas» (`yfDesistidasHTML`): «↶ Volver» (`yfDesistidaVolver`) y «📤 Reportar a Yango» (`yfReportarYango`: descarga CSV y marca `reportadoYango`). `bdlog`: `factura_yango_desistida`, `factura_yango_desistida_vuelve`, `reporte_yango`.
+- pagos.html: la suscripción de facturación explica qué cubre el pago.
+- Pendiente: CONTROL (otro repo) todavía usa su propia regla (activos).
