@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "143";
+const APP_VERSION = "144";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -9074,12 +9074,20 @@ function ridModal(r) {
       RID.list.sort((a, b) => (Number(a.n) || 0) - (Number(b.n) || 0));
       sucio.v = false; bg.remove();
       let extra = "";
-      if (nuevo && (ridDig(nueva.ci) || ridDig(nueva.nit))) {
-        try { await ridBDFresca(); const x = await ridAsegurarFicha(nueva); const j = RID.list.findIndex(y => y.id === id); if (j >= 0) RID.list[j] = nueva; extra = x.tipo === "unido" ? " · unido a su ficha (Código " + x.codigo + ")" : " · ficha creada en la Base de Datos (Código " + x.codigo + ", ACTIVO)"; }
-        catch (e) { extra = " · OJO: no se pudo crear su ficha en la Base de Datos (" + (e.message || e) + "). Usa «Crear fichas que faltan»."; }
+      // v144 · Siempre: si no tiene ficha se crea (aunque falten C.I. y NIT); si ya tiene, los datos cambiados pasan a la ficha
+      if (!nueva.desvinculadoISO) {
+        try {
+          await ridBDFresca();
+          const c = ridFicha(nueva);
+          if (!c) { const x = await ridAsegurarFicha(nueva); extra = x.tipo === "unido" ? " · unido a su ficha (Código " + x.codigo + ")" : " · ficha creada en la Base de Datos (Código " + x.codigo + ", ACTIVO)"; }
+          else if (!nuevo) { const cam = await ridSyncFicha(r, nueva, c); if (cam.length) extra = " · también se actualizó en su ficha (Código " + bdV(c, "codigoId") + "): " + cam.join(", "); }
+          const j = RID.list.findIndex(y => y.id === id); if (j >= 0) RID.list[j] = nueva;
+        } catch (e) { extra = " · OJO: no se pudo actualizar su ficha en la Base de Datos (" + (e.message || e) + "). Usa «Crear fichas que faltan» o corrígela en la Base de Datos."; }
       }
+      const faltan = !ridDig(nueva.ci) && !ridDig(nueva.nit);
+      if (faltan) setTimeout(() => alert("⚠️ " + nueva.nombre + " se guardó y tiene su ficha en la Base de Datos, pero FALTA su C.I. y su NIT.\n\nPídeselos y complétalos aquí: se pasarán solos a su ficha."), 50);
       paintRiders();
-      const mm = el("rid_msg"); if (mm) { mm.className = "msg ok"; mm.textContent = "✓ Guardado: " + dato.nombre + extra; }
+      const mm = el("rid_msg"); if (mm) { mm.className = "msg " + (faltan || /OJO/.test(extra) ? "err" : "ok"); mm.textContent = "✓ Guardado: " + dato.nombre + extra + (faltan ? " · ⚠️ Falta su C.I. y su NIT." : ""); }
     } catch (e) { $("save").disabled = false; m.className = "msg err"; m.textContent = "No se pudo guardar: " + (e.code || e.message); }
   };
 }
@@ -9096,6 +9104,26 @@ function ridProbable(r) {
     if (hit < Math.min(3, toks.length)) return false;
     return (mail && [bdV(c, "correo"), bdV(c, "usuario")].some(x => String(x).toLowerCase().trim() === mail)) || (cel && ridCel(bdV(c, "celular")) === cel);
   }) || null;
+}
+// v144 · Al editar un rider que ya tiene ficha: los datos que cambiaron en la lista se copian a su ficha de la BD
+async function ridSyncFicha(antes, r, c) {
+  const H = k => (bdKey2Header && bdKey2Header[k]) || BD_KEY2LBL[k];
+  const N = v => String(v == null ? "" : v).trim().toUpperCase();
+  const fila = {}, cam = [];
+  const pon = (k, v) => { if (N(bdV(c, k)) !== N(v)) { fila[H(k)] = v; cam.push(BD_KEY2LBL[k] || k); } };
+  ["nombre", "ci", "nit", "celular", "correo", "password", "fechaNit"].forEach(k => {
+    const v = r[k]; if (v === undefined || String(v).trim() === "" || N(v) === N(antes[k])) return;
+    pon(k, v);
+    // La razón social y el usuario se cambian solo si eran iguales al dato anterior (o estaban vacíos)
+    if (k === "nombre" && (!bdV(c, "razon") || N(bdV(c, "razon")) === N(antes.nombre))) pon("razon", v);
+    if (k === "correo" && (!bdV(c, "usuario") || N(bdV(c, "usuario")) === N(antes.correo))) pon("usuario", v);
+  });
+  if (!cam.length) return [];
+  fila._riderId = r.id;
+  if (!(await bdSave({}, "", fila, c._docid))) throw new Error("No se pudo guardar en la Base de Datos.");
+  Object.assign(c, fila);
+  bdLog({ accion: "rider_actualiza_ficha", nombre: bdV(c, "nombre") || r.nombre, detalle: "Riders nuevos · cambió: " + cam.filter(x => !/contrase/i.test(x)).join(", ") });
+  return cam;
 }
 async function ridAsegurarFicha(r) {
   const H = k => (bdKey2Header && bdKey2Header[k]) || BD_KEY2LBL[k];
@@ -9127,15 +9155,16 @@ async function ridAsegurarFicha(r) {
   if (fiNit(r.nit).length >= 5 && r.ci) docpApi({ action: "admin_docp_listar", clave: fiNit(r.nit), ci: r.ci, nombre: r.nombre }).catch(() => {});
   return { tipo: "creado", codigo };
 }
-// Botón «Crear fichas que faltan»: une o crea la ficha de todos los riders que todavía no tienen (salta los que no tienen C.I. ni NIT)
+// Botón «Crear fichas que faltan»: une o crea la ficha de todos los riders que todavía no tienen (v144: también sin C.I. ni NIT, con aviso)
 async function ridCrearFaltantes() {
   if (!canEditClientes()) return;
   await ridBDFresca();
   const L = (RID.list || []).filter(r => !ridFicha(r) && !r.desvinculadoISO);
-  const ok = L.filter(r => ridDig(r.ci) || ridDig(r.nit)), salta = L.filter(r => !(ridDig(r.ci) || ridDig(r.nit)));
+  const ok = L.filter(r => String(r.nombre || "").trim().length >= 3), salta = L.filter(r => String(r.nombre || "").trim().length < 3);
+  const sinDoc = ok.filter(r => !(ridDig(r.ci) || ridDig(r.nit)));
   if (!ok.length) { alert("Todos los riders ya tienen su ficha en la Base de Datos."); return; }
   const unir = ok.filter(r => ridProbable(r));
-  if (!confirm("Riders sin ficha en la Base de Datos: " + ok.length + "\n\n" + (unir.length ? "• Se unirán a su ficha existente (" + unir.length + "): " + unir.map(r => r.nombre).join(", ") + "\n" : "") + "• Se crearán como clientes ACTIVOS (" + (ok.length - unir.length) + ") con sus datos de esta lista (nombre, C.I., NIT, celular, correo, contraseña, fecha del NIT, YANGO, delivery)." + (salta.length ? "\n\nSe saltan " + salta.length + " sin C.I. ni NIT: " + salta.map(r => r.nombre).join(", ") + "." : "") + "\n\n¿Continuar?")) return;
+  if (!confirm("Riders sin ficha en la Base de Datos: " + ok.length + "\n\n" + (unir.length ? "• Se unirán a su ficha existente (" + unir.length + "): " + unir.map(r => r.nombre).join(", ") + "\n" : "") + "• Se crearán como clientes ACTIVOS (" + (ok.length - unir.length) + ") con sus datos de esta lista (nombre, C.I., NIT, celular, correo, contraseña, fecha del NIT, YANGO, delivery)." + (sinDoc.length ? "\n\n⚠️ Se crean aunque les FALTA C.I. y NIT (" + sinDoc.length + "): " + sinDoc.map(r => r.nombre).join(", ") + "." : "") + (salta.length ? "\n\nSe saltan " + salta.length + " sin nombre." : "") + "\n\n¿Continuar?")) return;
   const mm = el("rid_msg"); let u = 0, c = 0; const errores = [];
   for (const r of ok) {
     if (mm) { mm.className = "msg"; mm.innerHTML = '<span class="cx-spin"></span> ' + (u + c + errores.length + 1) + " de " + ok.length + ": " + escape(r.nombre || ""); }

@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v143; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v144; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -207,3 +207,8 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 ### v143 · Avisos «Revisar» de Riders más precisos
 - «El NIT no empieza con el C.I.» solo para NIT de 10 dígitos o más (los de 9 dígitos, como extranjeros o NIT de 2025, no se basan en el C.I.).
 - Fechas: ya no avisa si el rider llegó con su NIT abierto antes; avisa si la recepción es más de 2 meses ANTES de abrir el NIT (fecha mal escrita, como los «enero» corregidos el 02/12/2026).
+
+### v144 · Riders: ficha en la BD siempre sincronizada
+- Al **guardar** un rider (nuevo o editado) que no tiene ficha → se une o se crea (`ridAsegurarFicha`), **aunque falten C.I. y NIT**; en ese caso sale un aviso "FALTA su C.I. y su NIT".
+- Si ya tiene ficha y se **edita**: `ridSyncFicha(antes, r, c)` copia a la ficha los datos que cambiaron en la lista (nombre, C.I., NIT, celular, correo, contraseña, fecha del NIT). Razón social y usuario solo si eran iguales al dato anterior o estaban vacíos. Registra `rider_actualiza_ficha` en bdlog (sin mencionar la contraseña).
+- Botón «Crear fichas que faltan»: ahora incluye a los que no tienen C.I. ni NIT (con aviso); solo salta los que no tienen nombre.
