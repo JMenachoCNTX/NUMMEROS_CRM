@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v141; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v142; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -199,3 +199,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - Una columna por dato; títulos oscuros (#0B2B26, fijos al bajar); clic en el título ordena A-Z / Z-A; fila de filtros por columna (texto o lista); filtro por mes de recepción; «⛶ Ampliar lista» (pantalla completa, Esc para salir); tarjetas de resumen más chicas.
 - Se quitaron «⬇ Excel», «📥 Importar Excel del Sheets» y «Pasar a cliente» (y sus funciones). La columna «Estado en la BD» sale siempre de `bdclientes` (`ridFicha` = ficha unida o mismo NIT/C.I.): si allí lo desactivan, aquí se ve igual.
 - «Desvincular» (`ridDesvincular`): pasa su ficha de la BD a «INACTIVO» (`bdlog` `cambio_estado`) y marca `desvinculadoISO` en el rider; no borra nada. Sin ficha: solo queda marcado «Desvinculado».
+
+### v142 · Todos los riders tienen ficha en la BD
+- `ridAsegurarFicha(r)`: une al rider con su ficha (mismo NIT/C.I. o `ridProbable`: mismo nombre —3 palabras— y mismo correo o celular), completando solo los datos vacíos; si no existe, la crea ACTIVO (`_altaDesde: "riders"`, código con `bdNextCodigo`). Se llama sola al guardar un **rider nuevo** que tenga C.I. o NIT.
+- Botón «🔗 Crear fichas que faltan (N)» (`ridCrearFaltantes`, roles de edición; solo aparece si faltan). El 02/12/2026 se usó una vez: 39 fichas creadas (códigos 1118 a 1156) y 1 unida (Hugo Paco, código 1097). Quedó sin ficha «HERMANO ORIHUELA CONDORI» (sin C.I. ni NIT).

@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "141";
+const APP_VERSION = "142";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -8948,6 +8948,7 @@ function paintRiders() {
       <label style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="rid_rev" style="width:auto" ${RID.rev ? "checked" : ""}> Solo por revisar</label>
       <button class="btn sec" id="rid_limpiar" style="border:1px solid var(--line)" title="Quitar todos los filtros">✕ Filtros</button>
       <button class="btn sec" id="rid_full" style="border:1px solid var(--line)">${RID.full ? "↙ Reducir" : "⛶ Ampliar lista"}</button>
+      ${canEdit && k.sinf ? `<button class="btn sec" id="rid_fichas" style="border:1px solid #b7791f;color:#b7791f" title="Une o crea la ficha en la Base de Datos de los riders que todavía no tienen">🔗 Crear fichas que faltan (${k.sinf})</button>` : ""}
       ${canEdit ? `<button class="btn" id="rid_nuevo">+ Nuevo rider</button>` : ""}
     </div>
     <div class="msg" id="rid_msg"></div>
@@ -8981,6 +8982,7 @@ function paintRiders() {
     re();
   });
   if (el("rid_nuevo")) el("rid_nuevo").onclick = () => ridModal(null);
+  if (el("rid_fichas")) el("rid_fichas").onclick = ridCrearFaltantes;
   v.querySelectorAll("[data-red]").forEach(b => b.onclick = () => ridModal(L.find(x => x.id === b.dataset.red)));
   v.querySelectorAll("[data-rdes]").forEach(b => b.onclick = () => ridDesvincular(L.find(x => x.id === b.dataset.rdes)));
   v.querySelectorAll("[data-rdoc]").forEach(b => b.onclick = () => { const r = L.find(x => x.id === b.dataset.rdoc); if (r) docpAbrir({ nit: r.nit, ci: r.ci, nombre: r.nombre }); });
@@ -9070,10 +9072,78 @@ function ridModal(r) {
       const i = RID.list.findIndex(x => x.id === id); const nueva = Object.assign({}, r, dato, { id });
       if (i >= 0) RID.list[i] = nueva; else RID.list.push(nueva);
       RID.list.sort((a, b) => (Number(a.n) || 0) - (Number(b.n) || 0));
-      sucio.v = false; bg.remove(); paintRiders();
-      const mm = el("rid_msg"); if (mm) { mm.className = "msg ok"; mm.textContent = "✓ Guardado: " + dato.nombre; }
+      sucio.v = false; bg.remove();
+      let extra = "";
+      if (nuevo && (ridDig(nueva.ci) || ridDig(nueva.nit))) {
+        try { await ridBDFresca(); const x = await ridAsegurarFicha(nueva); const j = RID.list.findIndex(y => y.id === id); if (j >= 0) RID.list[j] = nueva; extra = x.tipo === "unido" ? " · unido a su ficha (Código " + x.codigo + ")" : " · ficha creada en la Base de Datos (Código " + x.codigo + ", ACTIVO)"; }
+        catch (e) { extra = " · OJO: no se pudo crear su ficha en la Base de Datos (" + (e.message || e) + "). Usa «Crear fichas que faltan»."; }
+      }
+      paintRiders();
+      const mm = el("rid_msg"); if (mm) { mm.className = "msg ok"; mm.textContent = "✓ Guardado: " + dato.nombre + extra; }
     } catch (e) { $("save").disabled = false; m.className = "msg err"; m.textContent = "No se pudo guardar: " + (e.code || e.message); }
   };
+}
+// v142 · Todos los riders son clientes: cada rider debe tener su ficha en la BD.
+// Si ya existe (mismo NIT o C.I., o el mismo nombre + mismo correo o celular) se UNE y se completan los datos vacíos;
+// si no existe, se CREA como ACTIVO con los datos del rider. No cambia datos que la ficha ya tiene.
+function ridProbable(r) {
+  const toks = ridNorm(r.nombre).replace(/[^A-Z ]/g, " ").split(" ").filter(t => t.length > 2);
+  const mail = String(r.correo || "").toLowerCase().trim(), cel = ridCel(r.celular);
+  if (toks.length < 2) return null;
+  return BD.find(c => {
+    const bn = ridNorm(bdV(c, "nombre") || bdV(c, "razon")).replace(/[^A-Z ]/g, " ").split(" ");
+    const hit = toks.filter(t => bn.includes(t)).length;
+    if (hit < Math.min(3, toks.length)) return false;
+    return (mail && [bdV(c, "correo"), bdV(c, "usuario")].some(x => String(x).toLowerCase().trim() === mail)) || (cel && ridCel(bdV(c, "celular")) === cel);
+  }) || null;
+}
+async function ridAsegurarFicha(r) {
+  const H = k => (bdKey2Header && bdKey2Header[k]) || BD_KEY2LBL[k];
+  const quien = (ME && (ME.name || ME.email)) || "", ahora = new Date().toISOString();
+  const plat = String(r.plataforma || "MILTHAGOR").toUpperCase();
+  const aporte = { nombre: r.nombre, razon: r.nombre, ci: r.ci, nit: r.nit, celular: r.celular, correo: r.correo, usuario: r.correo, password: r.password, fechaNit: r.fechaNit,
+    brinda: /MILT?H?AGOR|MTG|YANGO/.test(plat) ? "YANGO" : plat, actP: "SERVICIOS DE DELIVERY", tipo: r.matListo ? "Empresa Unipersonal" : "" };
+  const c = ridFicha(r) || ridProbable(r);
+  if (c) {
+    const vacios = Object.keys(aporte).filter(k => aporte[k] && !bdV(c, k));
+    if (vacios.length) { const fila = {}; vacios.forEach(k => fila[H(k)] = aporte[k]); fila._riderId = r.id; if (!(await bdSave({}, "", fila, c._docid))) throw new Error("No se pudo guardar en la Base de Datos."); vacios.forEach(k => c[H(k)] = aporte[k]); }
+    await setDoc(doc(db, RID_COLL, r.id), { clienteDocId: c._docid, clienteCodigo: bdV(c, "codigoId"), pasadoISO: ahora, pasadoPor: quien, _upd: Date.now() }, { merge: true });
+    Object.assign(r, { clienteDocId: c._docid, clienteCodigo: bdV(c, "codigoId") });
+    bdLog({ accion: "rider_unido", nombre: bdV(c, "nombre") || r.nombre, detalle: "Riders nuevos" + (vacios.length ? " · completó: " + vacios.map(k => BD_KEY2LBL[k]).join(", ") : "") });
+    return { tipo: "unido", codigo: bdV(c, "codigoId") };
+  }
+  const fila = {};
+  Object.keys(aporte).forEach(k => { if (aporte[k]) fila[H(k)] = aporte[k]; });
+  fila[H("estado")] = "ACTIVO";
+  const codigo = bdNextCodigo(); fila[H("codigoId")] = codigo;
+  fila._altaISO = ahora; fila._altaDesde = "riders"; fila._riderId = r.id; fila._creadoPor = quien;
+  const docid = "nuevo_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+  if (!(await bdSave({}, "", fila, docid))) throw new Error("No se pudo guardar en la Base de Datos.");
+  if (!BD.find(x => x._docid === docid)) BD.unshift(Object.assign({ _docid: docid }, fila));
+  await setDoc(doc(db, RID_COLL, r.id), { clienteDocId: docid, clienteCodigo: codigo, pasadoISO: ahora, pasadoPor: quien, _upd: Date.now() }, { merge: true });
+  Object.assign(r, { clienteDocId: docid, clienteCodigo: codigo });
+  bdLog({ accion: "alta", nombre: r.nombre, estadoNuevo: "ACTIVO", detalle: "Creado desde Riders nuevos" });
+  // Documentos personales guardados con su C.I.: pasan a la carpeta de su NIT (en segundo plano)
+  if (fiNit(r.nit).length >= 5 && r.ci) docpApi({ action: "admin_docp_listar", clave: fiNit(r.nit), ci: r.ci, nombre: r.nombre }).catch(() => {});
+  return { tipo: "creado", codigo };
+}
+// Botón «Crear fichas que faltan»: une o crea la ficha de todos los riders que todavía no tienen (salta los que no tienen C.I. ni NIT)
+async function ridCrearFaltantes() {
+  if (!canEditClientes()) return;
+  await ridBDFresca();
+  const L = (RID.list || []).filter(r => !ridFicha(r) && !r.desvinculadoISO);
+  const ok = L.filter(r => ridDig(r.ci) || ridDig(r.nit)), salta = L.filter(r => !(ridDig(r.ci) || ridDig(r.nit)));
+  if (!ok.length) { alert("Todos los riders ya tienen su ficha en la Base de Datos."); return; }
+  const unir = ok.filter(r => ridProbable(r));
+  if (!confirm("Riders sin ficha en la Base de Datos: " + ok.length + "\n\n" + (unir.length ? "• Se unirán a su ficha existente (" + unir.length + "): " + unir.map(r => r.nombre).join(", ") + "\n" : "") + "• Se crearán como clientes ACTIVOS (" + (ok.length - unir.length) + ") con sus datos de esta lista (nombre, C.I., NIT, celular, correo, contraseña, fecha del NIT, YANGO, delivery)." + (salta.length ? "\n\nSe saltan " + salta.length + " sin C.I. ni NIT: " + salta.map(r => r.nombre).join(", ") + "." : "") + "\n\n¿Continuar?")) return;
+  const mm = el("rid_msg"); let u = 0, c = 0; const errores = [];
+  for (const r of ok) {
+    if (mm) { mm.className = "msg"; mm.innerHTML = '<span class="cx-spin"></span> ' + (u + c + errores.length + 1) + " de " + ok.length + ": " + escape(r.nombre || ""); }
+    try { const x = await ridAsegurarFicha(r); if (x.tipo === "unido") u++; else c++; } catch (e) { errores.push((r.nombre || "") + ": " + (e.code || e.message || e)); }
+  }
+  bdLog({ accion: "riders_fichas", nombre: "Riders nuevos", detalle: c + " fichas creadas y " + u + " unidas desde Riders nuevos" });
+  paintRiders();
+  const m2 = el("rid_msg"); if (m2) { m2.className = "msg " + (errores.length ? "err" : "ok"); m2.textContent = "✓ " + c + " fichas creadas como ACTIVO y " + u + " unidas a su ficha." + (errores.length ? " No se pudo con: " + errores.join(" · ") : "") + " Completa en cada ficha el tipo de contribuyente y el costo mensual."; }
 }
 // «Desvincular»: deja de ser cliente. Su ficha de la BD pasa a INACTIVO y el registro queda en la lista.
 // Para volver a activarlo se cambia el estado en la Base de Datos (y aquí se ve solo).
