@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "147";
+const APP_VERSION = "148";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -2835,7 +2835,7 @@ async function recibosUrlGet() { const cfg = await loadConfigDoc(); return (cfg.
 const REC_SEED = {
   servicios: ["DECLARACIÓN MENSUAL", "TRÁMITES", "BALANCE", "FACTURACIÓN", "FACTURACIÓN YANGO", "SERVICIOS MTG - YANGO", "Servicios de Emisión de Facturas, Verificaciones de Documentos"],
   // Detalle de servicio AGRUPADO por categoría (se muestra según el servicio elegido)
-  detallesDeclaracion: ["DDJJ - Sin Movimiento", "DDJJ - Con Su Crédito Fiscal Anterior", "DDJJ - Facturas ELECTRÓNICAS", "DDJJ - Facturas MANUALES", "DDJJ - Facturas MIXTAS (Electrónicas y Manuales)", "FORM 110 - RC IVA (Dependientes)"],
+  detallesDeclaracion: ["Activación en Yango (Trámites + Declaración 50 Bs.)", "DDJJ - Sin Movimiento", "DDJJ - Con Su Crédito Fiscal Anterior", "DDJJ - Facturas ELECTRÓNICAS", "DDJJ - Facturas MANUALES", "DDJJ - Facturas MIXTAS (Electrónicas y Manuales)", "FORM 110 - RC IVA (Dependientes)"],
   detallesTramite: ["TRÁMITES RIDERS (Matrícula - ROE)", "TRÁMITE MATRÍCULA (APERTURA)", "TRÁMITE MATRÍCULA (CIERRE)", "TRÁMITE ROE", "TRÁMITE ACTUALIZACION DE ACTIVIDADES ECONOMICAS", "TRÁMITE ACTUALIZACIÓN SEPREC"],
   detallesBalance: ["BALANCE DE APERTURA", "BALANCE GENERAL", "BALANCE DE CIERRE", "INICIO DE SERVICIOS CONTABLES"],
   detallesFacturacion: ["EMISIÓN DE FACTURAS (mes completo)", "EMISIÓN PUNTUAL DE FACTURA", "VERIFICACIÓN DE FACTURAS"],
@@ -2847,6 +2847,7 @@ const REC_SEED = {
 // Categoría de un servicio (para filtrar el detalle y clasificar la lista de trabajo)
 function recCategoria(servicio, detalle) {
   const s = ((servicio || "") + " " + (detalle || "")).toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  if (/ACTIVACION EN YANGO/.test(s)) return "declaracion"; // v148: riders nuevos (trámites + 1.ª declaración) van a la lista de declaraciones
   if (/FACTURAC/.test(s)) return "facturacion";
   if (/BALANCE|EEFF|ESTADO FINANC|SERVICIOS CONTABLES/.test(s)) return "eeff";
   if (/TRAMITE|MATRICULA|ROE|SEPREC|ACTUALIZ/.test(s)) return "tramite";
@@ -8837,7 +8838,7 @@ async function renderRiders() {
     return;
   }
   paintRiders();
-  ridAutoFichas();
+  ridAutoFichas().then(ridAutoRecepciones);
 }
 function ridPaso(ok, fecha, txt) {
   return `<span title="${escape(txt)}${fecha ? " · " + escape(fecha) : ""}" style="display:inline-block;white-space:nowrap;font-size:12px;padding:2px 7px;border-radius:20px;border:1px solid ${ok ? "#8EB69B" : "var(--line)"};background:${ok ? "rgba(142,182,155,.22)" : "transparent"};color:${ok ? "var(--txt)" : "var(--muted)"}">${ok ? "✓" : "—"}${fecha ? " " + escape(fecha.slice(0, 5)) : ""}</span>`;
@@ -8872,6 +8873,8 @@ function ridColumnas() {
     { k: "cliente", t: "Estado en la BD", v: f => f.estTxt, h: f => f.c ? `<span class="badge ${f.ei.cls}">${escape(f.ei.raw || "Sin estado")}</span>${bdV(f.c, "codigoId") ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">Código ${escape(bdV(f.c, "codigoId"))}</div>` : ""}` : `<span class="badge off">${escape(f.estTxt)}</span>`, sel: true },
     { k: "cobro", t: "Cobro (Bs)", v: f => Number(f.r.monto) ? (Number(f.r.pagado) || 0) + " / " + Number(f.r.monto) : "", h: f => Number(f.r.monto) ? `<span class="mono">${Number(f.r.pagado) || 0} / ${Number(f.r.monto)}</span>` : '<span style="color:var(--muted)">—</span>' },
     { k: "saldo", t: "Saldo (Bs)", v: f => f.saldo, h: f => Number(f.r.monto) ? (f.saldo > 0 ? `<b style="color:var(--danger)">${f.saldo}</b>` : `<span style="color:#235347">Pagado</span>`) : '<span style="color:var(--muted)">—</span>', num: true },
+    { k: "pago", t: "Pago", v: f => f.r.recepcionPrevia ? "Ya tenía recepción" : f.r.recepcionNro ? "Recepcionado" : Number(f.r.pagado) >= RID_PAGO ? "Pagado sin recepción" : "Sin pago", sel: true,
+      h: f => `${f.r.formaPago ? `<span style="font-size:12px">${escape(f.r.formaPago)}${f.r.cuentaQR ? " · " + escape(f.r.cuentaQR) : ""}</span>` : ""}${f.r.recepcionNro ? `<div style="font-size:11px;color:#235347">✓ Rec. N° ${escape(String(f.r.recepcionNro))} · ${escape(f.r.recepcionPeriodo || "")}</div>` : ""}${f.r.recepcionPrevia ? `<div style="font-size:11px;color:#b7791f;font-weight:600" title="Ya tenía su declaración recepcionada: revisar si pagó aparte">⚠ Ya tenía Rec. N° ${escape(String(f.r.recepcionPrevia.nro || ""))} (Bs ${escape(String(f.r.recepcionPrevia.importe || ""))})</div>` : ""}` || '<span style="color:var(--muted)">—</span>' },
     { k: "obs", t: "Observaciones", v: f => f.r.obs || "", h: f => `<span style="font-size:12px;color:var(--muted)">${escape(f.r.obs || "")}</span>` }
   ];
 }
@@ -8917,7 +8920,7 @@ function paintRiders() {
   // v147 · «📌 Fijar nombre»: N.º y Nombre quedan fijos a la izquierda al mover la tabla de costado (se recuerda en este equipo)
   if (RID.fijo === undefined) { try { RID.fijo = localStorage.getItem("rid_fijo") !== "0"; } catch (e) { RID.fijo = true; } }
   const fx = col => RID.fijo && (col.k === "num" || col.k === "nombre") ? ` class="rid-fx rid-fx-${col.k}"` : "";
-  const rows = vis.map((f, i) => `<tr>${COLS.map(col => `<td${fx(col)}>${col.k === "num" ? `<span class="mono">${i + 1}</span>` : col.h(f)}</td>`).join("")}
+  const rows = vis.map((f, i) => `<tr${f.r.recepcionPrevia ? ' style="background:rgba(183,121,31,.13)"' : ""}>${COLS.map(col => `<td${fx(col)}>${col.k === "num" ? `<span class="mono">${i + 1}</span>` : col.h(f)}</td>`).join("")}
       <td style="white-space:nowrap;text-align:right">${docpPuede() ? `<button class="mini" data-rdoc="${escape(f.r.id)}" title="C.I., foto con C.I., NIT, matrícula, ROE">📎 Docs</button> ` : ""}${canEdit ? `<button class="mini" data-red="${escape(f.r.id)}">✎ Editar</button>${f.activo || (!f.c && !f.r.desvinculadoISO) ? ` <button class="mini" data-rdes="${escape(f.r.id)}" style="color:var(--danger)" title="Deja de ser cliente: su ficha de la BD pasa a INACTIVO. El registro queda en esta lista.">Desvincular</button>` : ""}` : ""}</td></tr>`).join("");
   const flecha = col => RID.sort.k === col.k ? (RID.sort.dir > 0 ? " ▲" : " ▼") : "";
   v.innerHTML = `<style>
@@ -9000,7 +9003,7 @@ function paintRiders() {
 }
 function ridModal(r) {
   const canEdit = canEditClientes(), nuevo = !r;
-  if (nuevo) r = { n: (RID.list || []).reduce((m, x) => Math.max(m, Number(x.n) || 0), 0) + 1, plataforma: "MILTHAGOR", fechaRecepcion: ridHoy() };
+  if (nuevo) r = { n: (RID.list || []).reduce((m, x) => Math.max(m, Number(x.n) || 0), 0) + 1, plataforma: "MILTHAGOR", fechaRecepcion: ridHoy(), monto: RID_PAGO, pagado: RID_PAGO };
   // Fecha de recepción automática (hoy, o el día en que se registró) pero se puede cambiar
   else if (!r.fechaRecepcion && r.creadoISO && r.origen !== "sheets") r = Object.assign({}, r, { fechaRecepcion: ridDMY(r.creadoISO.slice(0, 10)) });
   const dis = canEdit ? "" : "disabled";
@@ -9012,7 +9015,7 @@ function ridModal(r) {
   bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:100;display:flex;align-items:center;justify-content:center;padding:20px";
   bg.innerHTML = `<div class="formcard" style="max-width:760px;width:100%;max-height:92vh;overflow:auto;margin:0">
     <h3 style="margin:0 0 6px">${nuevo ? "Nuevo rider" : escape(r.nombre || "Rider")} ${nuevo ? "" : ridEstadoPill(ridEstado(r))}</h3>
-    ${!nuevo && ridFicha(r) ? `<p class="note" style="margin:0 0 8px">Ficha en la Base de Datos: Código ${escape(bdV(ridFicha(r), "codigoId"))} · ${escape(bdV(ridFicha(r), "estado") || "sin estado")}. Los cambios de aquí no cambian esa ficha.</p>` : ""}
+    ${!nuevo && ridFicha(r) ? `<p class="note" style="margin:0 0 8px">Ficha en la Base de Datos: Código ${escape(bdV(ridFicha(r), "codigoId"))} · ${escape(bdV(ridFicha(r), "estado") || "sin estado")}. Los cambios de aquí también pasan a esa ficha.</p>` : ""}
     ${av.length ? `<div style="border:1px solid var(--danger);border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:13px"><b style="color:var(--danger)">⚠ Revisar</b><ul style="margin:4px 0 0 18px;padding:0">${av.map(x => `<li>${escape(x)}</li>`).join("")}</ul></div>` : ""}
     <h4 style="margin:8px 0 4px">Datos del rider</h4>
     <div class="grid3">${t("nombre", "Nombre completo", r.nombre)}${t("ci", "Cédula de identidad", r.ci)}${t("celular", "Teléfono / celular", r.celular)}</div>
@@ -9028,8 +9031,12 @@ function ridModal(r) {
     <h4 style="margin:12px 0 4px">ROE</h4>
     ${c("roe", "ROE habilitado", "fechaRoe")}
     <div class="grid3">${f("fechaRoe", "Fecha de habilitación del ROE")}</div>
-    <h4 style="margin:12px 0 4px">Cobro y observaciones</h4>
-    <div class="grid3">${t("monto", "Monto acordado (Bs)", r.monto, 'type="number" step="1" placeholder="Ej. 180"')}${t("pagado", "Pagado (Bs)", r.pagado, 'type="number" step="1"')}<div class="field"><label>Saldo</label><input id="rm_saldo" disabled value=""></div></div>
+    <h4 style="margin:12px 0 4px">Cobro (servicio de CONTAX: Bs ${RID_PAGO}) y observaciones</h4>
+    <div class="grid3">${t("monto", "Monto acordado (Bs)", r.monto, 'type="number" step="1" placeholder="50"')}${t("pagado", "Pagado (Bs)", r.pagado, 'type="number" step="1"')}<div class="field"><label>Saldo</label><input id="rm_saldo" disabled value=""></div></div>
+    <div class="grid3"><div class="field"><label>Forma de pago ${nuevo ? '<b style="color:var(--danger)">*</b>' : ""}</label><select id="rm_formaPago" ${dis}><option value="">— Elegir —</option>${["EFECTIVO", "QR"].map(o => `<option ${r.formaPago === o ? "selected" : ""}>${o}</option>`).join("")}</select></div>
+      <div class="field" id="rm_cuentaBox" style="${r.formaPago === "QR" ? "" : "display:none"}"><label>¿A qué cuenta llegó el QR? <b style="color:var(--danger)">*</b></label><select id="rm_cuentaQR" ${dis}><option value="">— Elegir —</option>${RID_CUENTAS.map(o => `<option ${r.cuentaQR === o ? "selected" : ""}>${o}</option>`).join("")}</select></div></div>
+    <p class="note" style="margin:2px 0 8px">Los Bs ${RID_PAGO} cubren los trámites y su primera declaración. Si pagó también lo de SEPREC (Bs 130), anótalo en Observaciones: no se suma a lo nuestro.
+      ${r.recepcionNro ? `<br><b style="color:#235347">✓ Recepción N° ${escape(String(r.recepcionNro))} registrada: Activación en Yango · declaración de ${escape(r.recepcionPeriodo || "")}.</b>` : r.recepcionPrevia ? `<br><b style="color:#b7791f">⚠ No se le hizo la recepción automática: ya tenía recepcionada su declaración de ${escape(r.recepcionPrevia.periodo || "")} (N° ${escape(String(r.recepcionPrevia.nro || ""))}, Bs ${escape(String(r.recepcionPrevia.importe || ""))}, ${escape(r.recepcionPrevia.tipoPago || "")}). Revisa si pagó aparte.</b>` : `<br>Al guardar con Bs ${RID_PAGO} pagados y su NIT, se registra sola la recepción «${RID_DETALLE}» de la declaración del mes de recepción.`}</p>
     <div class="field"><label>Observaciones</label><textarea id="rm_obs" style="min-height:60px" ${dis}>${escape(r.obs || "")}</textarea></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
       ${canEdit ? `<button class="btn" id="rm_save">Guardar</button>` : ""}
@@ -9048,6 +9055,8 @@ function ridModal(r) {
   bg.querySelectorAll("[data-fecha]").forEach(ch => ch.onchange = () => { sucio.v = true; const fi = bg.querySelector("#" + ch.dataset.fecha); if (ch.checked && fi && !fi.value) fi.value = todayISO(); });
   const saldo = () => { const m = Number($("monto").value) || 0, p = Number($("pagado").value) || 0; $("saldo").value = m ? "Bs " + Math.max(0, m - p) : ""; };
   $("monto").oninput = $("pagado").oninput = () => { sucio.v = true; saldo(); }; saldo();
+  $("formaPago").onchange = () => { sucio.v = true; $("cuentaBox").style.display = $("formaPago").value === "QR" ? "" : "none"; };
+  $("cuentaQR").onchange = () => { sucio.v = true; };
   if ($("del")) $("del").onclick = async () => {
     if (!confirm("¿Eliminar a " + (r.nombre || "este rider") + " de la lista de riders?\n\nNo se puede deshacer. Su ficha de cliente (si tiene) no se borra.")) return;
     try { await deleteDoc(doc(db, RID_COLL, r.id)); bdLog({ accion: "rider_eliminado", nombre: r.nombre || "", detalle: "Riders nuevos · N.º " + (r.n || "") }); RID.list = RID.list.filter(x => x.id !== r.id); bg.remove(); paintRiders(); }
@@ -9062,8 +9071,13 @@ function ridModal(r) {
     };
     ["fechaRecepcion", "fechaNit", "fechaPago", "fechaMat", "fechaRoe"].forEach(k => { const iso = val(k); dato[k] = iso ? ridDMY(iso) : (r[k] && !ridISO(r[k]) ? r[k] : ""); });
     if ($("password")) dato.password = val("password");
+    dato.formaPago = val("formaPago"); dato.cuentaQR = dato.formaPago === "QR" ? val("cuentaQR") : "";
     const m = $("msg");
     if (dato.nombre.length < 3) { m.className = "msg err"; m.textContent = "Escribe el nombre completo."; return; }
+    // v148 · Rider nuevo: el pago de Bs 50 es obligatorio (efectivo o QR, y a qué cuenta llegó el QR)
+    if (nuevo && !(Number(dato.pagado) >= RID_PAGO)) { m.className = "msg err"; m.textContent = "Pon lo que pagó: Bs " + RID_PAGO + " (es obligatorio)."; return; }
+    if ((nuevo || dato.formaPago) && !dato.formaPago) { m.className = "msg err"; m.textContent = "Elige la forma de pago: EFECTIVO o QR."; return; }
+    if (dato.formaPago === "QR" && !dato.cuentaQR) { m.className = "msg err"; m.textContent = "Elige a qué cuenta llegó el QR (Banco Ganadero o cuenta de Sol)."; return; }
     // Avisar si ya existe otro rider o un cliente con el mismo C.I., NIT o celular
     if (nuevo) {
       const prueba = Object.assign({ id: "__nuevo" }, dato);
@@ -9095,6 +9109,8 @@ function ridModal(r) {
           const j = RID.list.findIndex(y => y.id === id); if (j >= 0) RID.list[j] = nueva;
         } catch (e) { extra = " · OJO: no se pudo actualizar su ficha en la Base de Datos (" + (e.message || e) + "). Se volverá a intentar sola al abrir esta pestaña."; }
       }
+      try { const rr = await ridRecepcionar(nueva); if (rr && rr.nro) extra += " · recepción N° " + rr.nro + " (" + RID_DETALLE + ", declaración de " + rr.periodo + ")" + (rr.enviado ? " enviada al correo" : ""); else if (rr && rr.previa) extra += " · ya tenía recepcionada su declaración de " + rr.periodo + ": no se hizo otra"; }
+      catch (e) { extra += " · OJO: no se pudo registrar su recepción (" + (e.message || e) + "). Se volverá a intentar al abrir esta pestaña."; }
       const faltan = !ridDig(nueva.ci) && !ridDig(nueva.nit);
       if (faltan) setTimeout(() => alert("⚠️ " + nueva.nombre + " se guardó y tiene su ficha en la Base de Datos, pero FALTA su C.I. y su NIT.\n\nPídeselos y complétalos aquí: se pasarán solos a su ficha."), 50);
       paintRiders();
@@ -9188,6 +9204,85 @@ async function ridAutoFichas() {
   if (!hechos.length && !errores.length) return;
   paintRiders();
   const m2 = el("rid_msg"); if (m2) { m2.className = "msg " + (errores.length || /⚠️/.test(hechos.join()) ? "err" : "ok"); m2.textContent = (hechos.length ? "✓ Ficha en la Base de Datos (" + c + " creadas como ACTIVO, " + u + " unidas): " + hechos.join(" · ") + "." : "") + (errores.length ? " No se pudo con: " + errores.join(" · ") : ""); }
+}
+// v148 · Pago del rider y recepción automática «Activación en Yango».
+// Cada rider paga Bs 50 (trámites + 1.ª declaración). Desde noviembre 2026, el rider con NIT, ficha y Bs 50 pagados
+// recibe UNA recepción de declaración por el mes en que se recepcionó (noviembre → declaración de noviembre, que se hace en diciembre).
+// Si ya tenía recepcionada la declaración de ese mes, no se hace otra: se marca «Ya tenía recepción» para revisar.
+const RID_PAGO = 50, RID_DESDE = "2026-11", RID_CUENTAS = ["BANCO GANADERO", "CUENTA DE SOL"];
+const RID_DETALLE = "Activación en Yango (Trámites + Declaración 50 Bs.)";
+let ridRecCorriendo = false;
+function ridPeriodoDe(r) { const iso = ridISO(r.fechaRecepcion); return iso ? { key: iso.slice(0, 7), mes: Number(iso.slice(5, 7)), anio: iso.slice(0, 4), texto: REC_MESES_CAP[Number(iso.slice(5, 7)) - 1] + " " + iso.slice(0, 4) } : null; }
+let ridCfgAt = null;
+async function ridAtencion() {
+  if (!ridCfgAt) ridCfgAt = recListas(await loadConfigDoc()).atencion || [];
+  const L = ridCfgAt;
+  const yo = recNormTxt(String((ME && (ME.name || ME.email)) || "").split(/[\s@]/)[0]).replace(/[^A-Z]/g, "");
+  return (yo && L.find(o => { const v = recNormTxt(o).replace(/[^A-Z]/g, ""); return v && (v === yo || v.startsWith(yo) || yo.startsWith(v)); })) || "RIDERS NUEVOS";
+}
+async function ridRecepcionar(r) {
+  if (!r || !canEditClientes() || r.desvinculadoISO || r.recepcionId || r.recepcionPrevia) return null;
+  const per = ridPeriodoDe(r);
+  if (!per || per.key < RID_DESDE || !(Number(r.pagado) >= RID_PAGO) || fiNit(r.nit).length < 5) return null;
+  const c = ridFicha(r); if (!c) return null;
+  // Por si otra persona ya lo hizo al mismo tiempo
+  const f = await getDoc(doc(db, RID_COLL, r.id));
+  if (f.exists() && (f.data().recepcionId || f.data().recepcionPrevia)) { Object.assign(r, { recepcionId: f.data().recepcionId, recepcionNro: f.data().recepcionNro, recepcionPeriodo: f.data().recepcionPeriodo, recepcionPrevia: f.data().recepcionPrevia }); return null; }
+  const todas = await recSync().catch(() => RECEP);
+  const ya = (todas || []).find(x => !x.eliminado && x.estado !== "rechazado" && !(x.pasarela && x.pasarela.estado === "rechazado") && fiNit(x.nit) === fiNit(r.nit) && (x.tipo === "declaracion" || recCategoria(x.servicio, x.detalleServicio) === "declaracion") && recPeriodoKey(x) === per.key);
+  const ahora = new Date(), quien = (ME && (ME.name || ME.email)) || "";
+  if (ya) {
+    const previa = { nro: ya.nroRecepcion || "", importe: Number(ya.importe) || 0, tipoPago: ya.tipoPago || "", periodo: per.texto, id: ya.id || "" };
+    const nota = "⚠ Ya tenía recepcionada su declaración de " + per.texto + " (N° " + previa.nro + ", Bs " + previa.importe + ", " + previa.tipoPago + "): revisar si pagó aparte otros 50 Bs o si es lo que pagó en las oficinas de Yango por los trámites y la primera declaración.";
+    const obs = r.obs && r.obs.indexOf("Ya tenía recepcionada") >= 0 ? r.obs : (r.obs ? r.obs + " · " : "") + nota;
+    await setDoc(doc(db, RID_COLL, r.id), { recepcionPrevia: previa, obs, _upd: Date.now() }, { merge: true });
+    Object.assign(r, { recepcionPrevia: previa, obs });
+    return { previa: true, periodo: per.texto };
+  }
+  const nroRec = await recNextNum("nextRecep", 7048), nroCom = await recNextNum("nextRecibo", 7784);
+  const nit = String(r.nit).trim(), fpISO = ridISO(r.fechaRecepcion) || "";
+  const rec = {
+    nroRecepcion: nroRec, nroComprobante: nroCom,
+    fechaISO: ahora.toISOString(), fecha: ridDMY(todayISO()), hora: ahora.toLocaleTimeString("es-BO", { hour12: false }), dia: recDiaSemana(ahora),
+    clienteId: bdV(c, "codigoId"), clienteNombre: bdV(c, "nombre") || bdV(c, "razon") || r.nombre, nit, ultimoDigitoNit: nit.slice(-1),
+    clienteCelular: bdV(c, "celular") || r.celular || "", clienteCorreo: String(bdV(c, "correo") || r.correo || "").split(/[\s,;]+/)[0],
+    tipoContribuyente: bdV(c, "tipo"), rubro: bdV(c, "brinda") || "YANGO", actividad: bdV(c, "actP"), aperturaNit: bdV(c, "fechaNit") || r.fechaNit || "", matriculaComercio: bdV(c, "estMat"),
+    servicio: "DECLARACIÓN MENSUAL", servicioNombre: "DECLARACIÓN MENSUAL", detalleServicio: RID_DETALLE,
+    mesRecepcion: per.texto, periodoTipo: "mes", periodoMes: per.mes, periodoAnio: per.anio, anio: per.anio,
+    mesPago: fpISO ? REC_MESES_CAP[Number(fpISO.slice(5, 7)) - 1] + " " + fpISO.slice(0, 4) : "", fechaPago: fpISO,
+    importe: RID_PAGO, tipoPago: r.formaPago || "EFECTIVO", atencion: await ridAtencion(),
+    comentarios: "Activación en Yango: trámites + primera declaración (Riders nuevos, recepcionado el " + (r.fechaRecepcion || "") + ")." + (r.cuentaQR ? " QR a " + r.cuentaQR + "." : "") + (/180|130|SEPREC/i.test(r.obs || "") ? " Pagó también Bs 130 para SEPREC (no es ingreso de CONTAX)." : ""),
+    compBanco: r.cuentaQR || "", compNroOperacion: "", compDepositante: "",
+    tipo: "declaracion", estado: "pendiente", estadoDeuda: "sin_deuda", reciboNro: String(nroCom), reciboEnviado: false,
+    riderId: r.id, origen: "riders",
+    registradoPorUid: (ME && ME.uid) || "", registradoPorNombre: quien, createdAt: serverTimestamp(), _upd: Date.now()
+  };
+  const ref = doc(collection(db, "recepciones")); await setDoc(ref, rec); rec.id = ref.id; rcPoner(ref.id, rec); LT_DATA = null;
+  await setDoc(doc(db, RID_COLL, r.id), { recepcionId: ref.id, recepcionNro: nroRec, recepcionPeriodo: per.texto, recepcionISO: rec.fechaISO, formaPago: rec.tipoPago, _upd: Date.now() }, { merge: true });
+  Object.assign(r, { recepcionId: ref.id, recepcionNro: nroRec, recepcionPeriodo: per.texto, formaPago: rec.tipoPago });
+  RECEP.unshift(Object.assign({}, rec));
+  bdSuscActualizar(rec);
+  bdLog({ accion: "rider_recepcion", nombre: rec.clienteNombre, detalle: "Recepción N° " + nroRec + " · " + RID_DETALLE + " · " + per.texto + " · Bs " + RID_PAGO + " " + rec.tipoPago });
+  let enviado = false;
+  if (rec.clienteCorreo) { try { enviado = await Promise.race([postRecibo(rec), new Promise(res => setTimeout(() => res(false), 60000))]); } catch (e) {} if (enviado) { try { await setDoc(doc(db, "recepciones", ref.id), { reciboEnviado: true, _upd: Date.now() }, { merge: true }); } catch (e) {} } }
+  return { nro: nroRec, periodo: per.texto, enviado };
+}
+async function ridAutoRecepciones() {
+  if (ridRecCorriendo || !canEditClientes()) return;
+  const L = (RID.list || []).filter(r => { const p = ridPeriodoDe(r); return p && p.key >= RID_DESDE && !r.recepcionId && !r.recepcionPrevia && !r.desvinculadoISO && Number(r.pagado) >= RID_PAGO && fiNit(r.nit).length >= 5 && ridFicha(r); });
+  if (!L.length) return;
+  ridRecCorriendo = true;
+  const hechas = [], previas = [], errores = [];
+  const mm = () => el("rid_msg");
+  try {
+    for (const r of L) {
+      if (mm()) { mm().className = "msg"; mm().innerHTML = '<span class="cx-spin"></span> Registrando recepciones «Activación en Yango»: ' + (hechas.length + previas.length + errores.length + 1) + " de " + L.length + " · " + escape(r.nombre || ""); }
+      try { const x = await ridRecepcionar(r); if (x && x.nro) hechas.push(r.nombre + " (N° " + x.nro + ")"); else if (x && x.previa) previas.push(r.nombre); }
+      catch (e) { errores.push((r.nombre || "") + ": " + (e.code || e.message || e)); }
+    }
+  } finally { ridRecCorriendo = false; }
+  paintRiders();
+  if (mm()) { mm().className = "msg " + (errores.length || previas.length ? "err" : "ok"); mm().textContent = (hechas.length ? "✓ " + hechas.length + " recepciones «Activación en Yango» registradas: " + hechas.join(", ") + ". " : "") + (previas.length ? "⚠ " + previas.length + " ya tenían su declaración recepcionada (resaltados en amarillo): " + previas.join(", ") + ". " : "") + (errores.length ? "No se pudo con: " + errores.join(" · ") : ""); }
 }
 // «Desvincular»: deja de ser cliente. Su ficha de la BD pasa a INACTIVO y el registro queda en la lista.
 // Para volver a activarlo se cambia el estado en la Base de Datos (y aquí se ve solo).

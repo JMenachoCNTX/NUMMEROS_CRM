@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v147; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v148; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -221,3 +221,9 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 
 ### v147 · Riders: «📌 Fijar nombre»
 - Botón en la barra de Riders (`RID.fijo`, se recuerda en el equipo con `localStorage` «rid_fijo»; viene activado). Con él, las columnas N.º y Nombre quedan fijas a la izquierda (`.rid-fx`, `position: sticky`; el `left` de Nombre se mide del ancho de N.º en `--rid-fx-l`) al mover la tabla hacia los costados.
+
+### v148 · Riders: pago de Bs 50 y recepción automática «Activación en Yango»
+- Cada rider paga **Bs 50** (trámites + 1.ª declaración; lo de SEPREC, Bs 130, va solo en Observaciones). Campos nuevos en `ridersNuevos`: `formaPago` (EFECTIVO / QR), `cuentaQR` (BANCO GANADERO / CUENTA DE SOL), `recepcionId`, `recepcionNro`, `recepcionPeriodo`, `recepcionISO`, `recepcionPrevia` {nro, importe, tipoPago, periodo, id}. Rider **nuevo**: Bs 50 pagados y forma de pago obligatorios (y la cuenta si es QR). Constantes `RID_PAGO`, `RID_DESDE` ("2026-11"), `RID_CUENTAS`, `RID_DETALLE`.
+- `ridRecepcionar(r)`: rider desde nov-2026, con NIT, ficha y Bs 50 pagados → UNA recepción `DECLARACIÓN MENSUAL` / «Activación en Yango (Trámites + Declaración 50 Bs.)», Bs 50, período = mes de su fecha de recepción (noviembre → declaración de noviembre que se hace en diciembre), `origen: "riders"`, `riderId`, atención = usuario del panel (o «RIDERS NUEVOS»), y envía la Orden al correo (espera máx. 60 s). Si ya tenía la declaración de ese mes recepcionada, no crea otra: guarda `recepcionPrevia`, agrega el aviso en Observaciones y la fila sale en amarillo. Corre al guardar un rider y al abrir Riders (`ridAutoRecepciones`). Nueva columna «Pago».
+- `recCategoria` trata «ACTIVACION EN YANGO» como declaración (su texto dice «Trámites»). El detalle se agregó a `REC_SEED.detallesDeclaracion`.
+- 02/12/2026: se puso monto/pagado 50 (EFECTIVO) a los riders desde noviembre (no a octubre; sin pago los marcados «PENDIENTE DE PAGO/SERVICIO» y el «Hermano» Orihuela) y se crearon 37 recepciones (N° 7323–7359, Bs 1.850; 36 correos) + 17 marcados «ya tenía recepción». Copia previa: `respaldos-datos/2026-12-02-riders-antes-de-v148.json` (local).
