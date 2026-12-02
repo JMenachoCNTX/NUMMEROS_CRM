@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v150; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v151; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -236,3 +236,8 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - Los recepcionados antes de nov-2026 salen «Bs 0 · Gratis (octubre)» (etiqueta gris; opción «Gratis» en su formulario).
 - El formulario avisa que el importe es fijo (Bs 50): otro monto (ej. 180 con SEPREC) va en Observaciones. No hay casilla para escribir otro importe.
 - Campo nuevo `fechaCobro` (dd/mm/aaaa; ojo: `fechaPago` es el pago de la matrícula SEPREC): se pone hoy al elegir «Pagado» y se puede cambiar. Columna «Fecha de pago». La recepción automática usa esa fecha como fecha de pago. El 02/12/2026 se puso `fechaCobro` = fecha de recepción a los 56 que ya figuraban pagados.
+
+### v151 · Riders: recepción sin NIT, correo obligatorio y «Mes a declarar»
+- La recepción automática ya **no espera el NIT**: basta Pagado + correo válido (`ridCorreoOk`) + ficha. Sin NIT la recepción queda con `nit` vacío y un comentario; el duplicado se busca por NIT o por código de cliente (`clienteId`). El correo es obligatorio en un rider nuevo y cuando está Pagado (ahí llega la Orden).
+- Campo `mesDeclarar` (AAAA-MM; vacío = mes de la fecha de recepción, `ridMesSug`): «Mes a declarar» en el formulario, lo sugiere el sistema y sigue a la fecha de recepción mientras no lo cambien a mano. `ridPeriodoDe` lo usa para el período.
+- `ridSyncRecepcion(r)` (al guardar un rider con `recepcionId`): pasa a su recepción el NIT que se ponga después (`nit`, `ultimoDigitoNit`) y el cambio de mes a declarar (mismos campos que «Corregir período»: `periodoAntes/Por/At/Motivo`, `bdlog` `corrigio_periodo`). Caso típico: no abrió su NIT en diciembre → cambiar a enero.
