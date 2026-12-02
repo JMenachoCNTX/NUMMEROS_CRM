@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v142; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v143; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -203,3 +203,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 ### v142 · Todos los riders tienen ficha en la BD
 - `ridAsegurarFicha(r)`: une al rider con su ficha (mismo NIT/C.I. o `ridProbable`: mismo nombre —3 palabras— y mismo correo o celular), completando solo los datos vacíos; si no existe, la crea ACTIVO (`_altaDesde: "riders"`, código con `bdNextCodigo`). Se llama sola al guardar un **rider nuevo** que tenga C.I. o NIT.
 - Botón «🔗 Crear fichas que faltan (N)» (`ridCrearFaltantes`, roles de edición; solo aparece si faltan). El 02/12/2026 se usó una vez: 39 fichas creadas (códigos 1118 a 1156) y 1 unida (Hugo Paco, código 1097). Quedó sin ficha «HERMANO ORIHUELA CONDORI» (sin C.I. ni NIT).
+
+### v143 · Avisos «Revisar» de Riders más precisos
+- «El NIT no empieza con el C.I.» solo para NIT de 10 dígitos o más (los de 9 dígitos, como extranjeros o NIT de 2025, no se basan en el C.I.).
+- Fechas: ya no avisa si el rider llegó con su NIT abierto antes; avisa si la recepción es más de 2 meses ANTES de abrir el NIT (fecha mal escrita, como los «enero» corregidos el 02/12/2026).

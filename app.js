@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "142";
+const APP_VERSION = "143";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -8792,14 +8792,14 @@ function ridAvisos(r, todos) {
   if (!ci && !cel) a.push("Registro casi vacío: sin C.I. ni celular");
   else if (!ci) a.push("Falta el C.I.");
   if (r.nitListo && !nit) a.push("Dice «NIT listo» pero no tiene el número de NIT");
-  if (nit && ci && nit.indexOf(ci) !== 0) a.push("El NIT no empieza con el C.I. (¿datos cruzados con otro rider?)");
+  if (nit && ci && nit.length >= 10 && nit.indexOf(ci) !== 0) a.push("El NIT no empieza con el C.I. (¿datos cruzados con otro rider?)");
   if (r.correo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(r.correo).trim())) a.push("Correo con formato raro");
   const hoy = todayISO();
   [["fechaRecepcion", "recepción"], ["fechaNit", "apertura del NIT"], ["fechaPago", "pago de la matrícula"], ["fechaMat", "emisión de la matrícula"], ["fechaRoe", "habilitación del ROE"]].forEach(([k, t]) => {
     const iso = ridISO(r[k]); if (r[k] && !iso) a.push("Fecha de " + t + " mal escrita: " + r[k]); else if (iso && iso > hoy) a.push("Fecha de " + t + " en el futuro: " + r[k]);
   });
   const fr = ridISO(r.fechaRecepcion), fn = ridISO(r.fechaNit);
-  if (fr && fn && Math.abs(new Date(fr) - new Date(fn)) > 60 * 86400000) a.push("La recepción (" + r.fechaRecepcion + ") y la apertura del NIT (" + r.fechaNit + ") están a más de 2 meses");
+  if (fr && fn && new Date(fn) - new Date(fr) > 60 * 86400000) a.push("La recepción (" + r.fechaRecepcion + ") es más de 2 meses antes de la apertura del NIT (" + r.fechaNit + "): ¿fecha mal escrita?");
   (todos || []).forEach(o => {
     if (o.id === r.id) return;
     const rep = [];
