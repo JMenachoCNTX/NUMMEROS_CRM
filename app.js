@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "149";
+const APP_VERSION = "150";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -8789,7 +8789,7 @@ function ridEstado(r) {
 // v149 · El cobro es fijo (Bs 50): o está Pagado (50) o Pendiente (0). A los de octubre 2026 no se les cobró.
 function ridCobra(r) { const iso = ridISO(r.fechaRecepcion); return !iso || iso.slice(0, 7) >= "2026-11"; }
 function ridPagado(r) { return Number(r.pagado) >= 50; }
-function ridPagoTxt(r) { return !ridCobra(r) ? "Sin cobro (octubre)" : ridPagado(r) ? "Pagado" : "Pendiente"; }
+function ridPagoTxt(r) { return !ridCobra(r) ? "Gratis (octubre)" : ridPagado(r) ? "Pagado" : "Pendiente"; }
 function ridSaldo(r) { return ridCobra(r) && !ridPagado(r) ? 50 : 0; }
 // Avisos «Revisar»: datos repetidos o raros. No se corrige nada solo: el equipo decide.
 function ridAvisos(r, todos) {
@@ -8877,7 +8877,8 @@ function ridColumnas() {
     { k: "cliente", t: "Estado en la BD", v: f => f.estTxt, h: f => f.c ? `<span class="badge ${f.ei.cls}">${escape(f.ei.raw || "Sin estado")}</span>${bdV(f.c, "codigoId") ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">Código ${escape(bdV(f.c, "codigoId"))}</div>` : ""}` : `<span class="badge off">${escape(f.estTxt)}</span>`, sel: true },
     { k: "pago", t: "Pago", v: f => ridPagoTxt(f.r), sel: true,
       h: f => { const t = ridPagoTxt(f.r), pg = t === "Pagado";
-        return `${t === "Sin cobro (octubre)" ? '<span style="color:var(--muted);font-size:12px">Sin cobro (octubre)</span>' : `<span style="display:inline-block;white-space:nowrap;font-size:12px;font-weight:600;padding:2px 8px;border-radius:20px;color:#fff;background:${pg ? "#235347" : "var(--danger)"}">Bs ${pg ? RID_PAGO : 0} · ${t}</span>`}${pg && f.r.formaPago ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap">${escape(f.r.formaPago)}${f.r.cuentaQR ? " · " + escape(f.r.cuentaQR) : ""}</div>` : ""}${f.r.recepcionNro ? `<div style="font-size:11px;color:#235347;white-space:nowrap">✓ Rec. N° ${escape(String(f.r.recepcionNro))} · ${escape(f.r.recepcionPeriodo || "")}</div>` : ""}${f.r.recepcionPrevia ? `<div style="font-size:11px;color:#b7791f;font-weight:600;white-space:nowrap" title="Ya tenía su declaración recepcionada: revisar si pagó aparte">⚠ Ya tenía Rec. N° ${escape(String(f.r.recepcionPrevia.nro || ""))} (Bs ${escape(String(f.r.recepcionPrevia.importe || ""))})</div>` : ""}`; } },
+        return `${t === "Gratis (octubre)" ? '<span style="display:inline-block;white-space:nowrap;font-size:12px;font-weight:600;padding:2px 8px;border-radius:20px;color:#fff;background:#8a8f98">Bs 0 · Gratis (octubre)</span>' : `<span style="display:inline-block;white-space:nowrap;font-size:12px;font-weight:600;padding:2px 8px;border-radius:20px;color:#fff;background:${pg ? "#235347" : "var(--danger)"}">Bs ${pg ? RID_PAGO : 0} · ${t}</span>`}${pg && f.r.formaPago ? `<div style="font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap">${escape(f.r.formaPago)}${f.r.cuentaQR ? " · " + escape(f.r.cuentaQR) : ""}</div>` : ""}${f.r.recepcionNro ? `<div style="font-size:11px;color:#235347;white-space:nowrap">✓ Rec. N° ${escape(String(f.r.recepcionNro))} · ${escape(f.r.recepcionPeriodo || "")}</div>` : ""}${f.r.recepcionPrevia ? `<div style="font-size:11px;color:#b7791f;font-weight:600;white-space:nowrap" title="Ya tenía su declaración recepcionada: revisar si pagó aparte">⚠ Ya tenía Rec. N° ${escape(String(f.r.recepcionPrevia.nro || ""))} (Bs ${escape(String(f.r.recepcionPrevia.importe || ""))})</div>` : ""}`; } },
+    { k: "fcobro", t: "Fecha de pago", v: f => ridISO(f.r.fechaCobro) || "", h: f => f.r.fechaCobro ? `<span class="mono">${escape(f.r.fechaCobro)}</span>` : '<span style="color:var(--muted)">—</span>' },
     { k: "obs", t: "Observaciones", v: f => f.r.obs || "", h: f => f.r.obs ? `<div class="rid-obs" title="${escape(f.r.obs)}">${escape(f.r.obs)}</div>` : "" }
   ];
 }
@@ -9037,9 +9038,11 @@ function ridModal(r) {
     ${c("roe", "ROE habilitado", "fechaRoe")}
     <div class="grid3">${f("fechaRoe", "Fecha de habilitación del ROE")}</div>
     <h4 style="margin:12px 0 4px">Cobro (servicio de CONTAX: Bs ${RID_PAGO}) y observaciones</h4>
-    <div class="grid3"><div class="field"><label>Pago (importe fijo Bs ${RID_PAGO}) <b style="color:var(--danger)">*</b></label><select id="rm_pagoEst" ${dis}>${nuevo ? '<option value="">— Elegir —</option>' : ""}<option value="pagado" ${!nuevo && ridPagado(r) ? "selected" : ""}>Pagado · Bs ${RID_PAGO}</option><option value="pendiente" ${!nuevo && !ridPagado(r) ? "selected" : ""}>Pendiente · Bs 0</option></select></div>
+    <div class="grid3"><div class="field"><label>Pago (importe fijo Bs ${RID_PAGO}) <b style="color:var(--danger)">*</b></label><select id="rm_pagoEst" ${dis}>${nuevo ? '<option value="">— Elegir —</option>' : ""}<option value="pagado" ${!nuevo && ridPagado(r) ? "selected" : ""}>Pagado · Bs ${RID_PAGO}</option><option value="pendiente" ${!nuevo && !ridPagado(r) && ridCobra(r) ? "selected" : ""}>Pendiente · Bs 0</option>${!nuevo && !ridCobra(r) ? `<option value="gratis" ${!ridPagado(r) ? "selected" : ""}>Gratis (octubre) · Bs 0</option>` : ""}</select></div>
+      <div class="field" id="rm_fcobroBox" style="${!nuevo && ridPagado(r) ? "" : "display:none"}"><label>Fecha de pago (se pone sola; se puede cambiar)</label><input id="rm_fechaCobro" type="date" value="${escape(ridISO(r.fechaCobro))}" ${dis}></div>
       <div class="field" id="rm_formaBox" style="${!nuevo && ridPagado(r) ? "" : "display:none"}"><label>Forma de pago <b style="color:var(--danger)">*</b></label><select id="rm_formaPago" ${dis}><option value="">— Elegir —</option>${["EFECTIVO", "QR"].map(o => `<option ${r.formaPago === o ? "selected" : ""}>${o}</option>`).join("")}</select></div>
       <div class="field" id="rm_cuentaBox" style="${r.formaPago === "QR" ? "" : "display:none"}"><label>¿A qué cuenta llegó el QR? <b style="color:var(--danger)">*</b></label><select id="rm_cuentaQR" ${dis}><option value="">— Elegir —</option>${RID_CUENTAS.map(o => `<option ${r.cuentaQR === o ? "selected" : ""}>${o}</option>`).join("")}</select></div></div>
+    <div style="border:1px solid #b7791f;background:rgba(183,121,31,.10);border-radius:8px;padding:7px 10px;margin:2px 0 6px;font-size:13px">⚠ <b>El importe es fijo: Bs ${RID_PAGO}.</b> No se puede poner otro. Si pagó otro monto (por ejemplo Bs 180, que incluye Bs 130 de SEPREC), escríbelo en <b>Observaciones</b>.</div>
     <p class="note" style="margin:2px 0 8px">Los Bs ${RID_PAGO} cubren los trámites y su primera declaración. Si pagó también lo de SEPREC (Bs 130), anótalo en Observaciones: no se suma a lo nuestro.
       ${r.recepcionNro ? `<br><b style="color:#235347">✓ Recepción N° ${escape(String(r.recepcionNro))} registrada: Activación en Yango · declaración de ${escape(r.recepcionPeriodo || "")}.</b>` : r.recepcionPrevia ? `<br><b style="color:#b7791f">⚠ No se le hizo la recepción automática: ya tenía recepcionada su declaración de ${escape(r.recepcionPrevia.periodo || "")} (N° ${escape(String(r.recepcionPrevia.nro || ""))}, Bs ${escape(String(r.recepcionPrevia.importe || ""))}, ${escape(r.recepcionPrevia.tipoPago || "")}). Revisa si pagó aparte.</b>` : `<br>Al guardar con Bs ${RID_PAGO} pagados y su NIT, se registra sola la recepción «${RID_DETALLE}» de la declaración del mes de recepción.`}</p>
     <div class="field"><label>Observaciones</label><textarea id="rm_obs" style="min-height:60px" ${dis}>${escape(r.obs || "")}</textarea></div>
@@ -9058,7 +9061,7 @@ function ridModal(r) {
   bg.querySelectorAll("[data-rev]").forEach(s => s.onclick = () => { const i = bg.querySelector("#" + s.dataset.rev); i.type = i.type === "password" ? "text" : "password"; s.textContent = i.type === "password" ? "mostrar" : "ocultar"; });
   // Al marcar un paso sin fecha, se pone la de hoy
   bg.querySelectorAll("[data-fecha]").forEach(ch => ch.onchange = () => { sucio.v = true; const fi = bg.querySelector("#" + ch.dataset.fecha); if (ch.checked && fi && !fi.value) fi.value = todayISO(); });
-  $("pagoEst").onchange = () => { sucio.v = true; const pg = $("pagoEst").value === "pagado"; $("formaBox").style.display = pg ? "" : "none"; $("cuentaBox").style.display = pg && $("formaPago").value === "QR" ? "" : "none"; };
+  $("pagoEst").onchange = () => { sucio.v = true; const pg = $("pagoEst").value === "pagado"; $("formaBox").style.display = pg ? "" : "none"; $("fcobroBox").style.display = pg ? "" : "none"; if (pg && !$("fechaCobro").value) $("fechaCobro").value = todayISO(); $("cuentaBox").style.display = pg && $("formaPago").value === "QR" ? "" : "none"; };
   $("formaPago").onchange = () => { sucio.v = true; $("cuentaBox").style.display = $("formaPago").value === "QR" ? "" : "none"; };
   $("cuentaQR").onchange = () => { sucio.v = true; };
   if ($("del")) $("del").onclick = async () => {
@@ -9075,7 +9078,8 @@ function ridModal(r) {
     };
     ["fechaRecepcion", "fechaNit", "fechaPago", "fechaMat", "fechaRoe"].forEach(k => { const iso = val(k); dato[k] = iso ? ridDMY(iso) : (r[k] && !ridISO(r[k]) ? r[k] : ""); });
     if ($("password")) dato.password = val("password");
-    dato.formaPago = dato.pagado ? val("formaPago") : ""; dato.cuentaQR = dato.formaPago === "QR" ? val("cuentaQR") : "";
+    dato.formaPago = dato.pagado ? val("formaPago") : "";
+    dato.fechaCobro = dato.pagado ? ridDMY(val("fechaCobro") || todayISO()) : ""; dato.cuentaQR = dato.formaPago === "QR" ? val("cuentaQR") : "";
     const m = $("msg");
     if (dato.nombre.length < 3) { m.className = "msg err"; m.textContent = "Escribe el nombre completo."; return; }
     // v148 · Rider nuevo: el pago de Bs 50 es obligatorio (efectivo o QR, y a qué cuenta llegó el QR)
@@ -9244,7 +9248,7 @@ async function ridRecepcionar(r) {
     return { previa: true, periodo: per.texto };
   }
   const nroRec = await recNextNum("nextRecep", 7048), nroCom = await recNextNum("nextRecibo", 7784);
-  const nit = String(r.nit).trim(), fpISO = ridISO(r.fechaRecepcion) || "";
+  const nit = String(r.nit).trim(), fpISO = ridISO(r.fechaCobro) || ridISO(r.fechaRecepcion) || "";
   const rec = {
     nroRecepcion: nroRec, nroComprobante: nroCom,
     fechaISO: ahora.toISOString(), fecha: ridDMY(todayISO()), hora: ahora.toLocaleTimeString("es-BO", { hour12: false }), dia: recDiaSemana(ahora),
