@@ -45,6 +45,13 @@ service cloud.firestore {
       allow write: if isAdmin();
       // Conteo de balances por fase: quien registra recepciones puede sumarlo
       allow create, update: if id.matches('eeffConteo_.*') && (portalEdit() || isAgent());
+      // Contadores de N° de recepción, comprobante y gasto: quien registra puede avanzarlos (solo esos campos, de a uno).
+      // Antes solo el admin podía y las recepciones de editoras/supervisoras repetían el número (16/11 – 03/12/2026).
+      allow update: if id == 'app' && (portalEdit() || isAgent())
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nextRecep', 'nextRecibo', 'nextGasto', 'updatedAt'])
+                    && (!('nextRecep' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.nextRecep == resource.data.nextRecep + 1)
+                    && (!('nextRecibo' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.nextRecibo == resource.data.nextRecibo + 1)
+                    && (!('nextGasto' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.nextGasto == resource.data.nextGasto + 1);
     }
 
     // Respuestas rápidas compartidas

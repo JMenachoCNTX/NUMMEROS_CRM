@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v154; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v155; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -253,3 +253,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - pagos.html: la suscripción de facturación explica qué cubre el pago.
 - Pendiente: CONTROL (otro repo) todavía usa su propia regla (activos).
 - **v154 · Recepción manual crea la ficha del cliente:** al «Registrar recepción» con el cliente escrito a mano (sin elegirlo de la Base de Datos), `recAsegurarFicha` busca su ficha por NIT o por nombre exacto: si existe, se une (`clienteId`) y completa los datos vacíos (NIT, celular, correo, rubro → «Brinda Servicios A»); si no, crea la ficha ACTIVO con los datos de la recepción (`_altaDesde: "recepcion"`, `_datosIncompletos`) y una Tarea pendiente en Calendario para completar el resto. Luego se edita en Base de Datos. Si no se puede crear, pregunta si registrar igual. Caso que lo originó: Yessenia Valencia Huanca (N° 7398, 03/12/2026).
+- **v155 · N° de recepción sin repetir:** desde el 16/11/2026 las recepciones registradas por editoras/supervisoras repetían el N° (la regla de `config/app` solo dejaba escribir al admin y `recNextNum` ignoraba el error). Ahora `recNextNum` usa `runTransaction` y, si no puede avanzar el contador, no registra y avisa. Regla nueva en `config/{id}`: `portalEdit()`/`isAgent()` pueden actualizar `app` solo en `nextRecep`, `nextRecibo`, `nextGasto` (de a +1) y `updatedAt`. Copia de las reglas anteriores: `respaldo-reglas-2026-12-03.txt`. Las recepciones que ya tenían el N° repetido no se renumeraron (sus Órdenes ya se enviaron).

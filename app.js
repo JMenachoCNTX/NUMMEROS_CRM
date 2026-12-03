@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "154";
+const APP_VERSION = "155";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -2885,11 +2885,21 @@ function recListas(cfg) {
   };
 }
 // Numeración automática continua (lee config, usa el número y guarda el siguiente)
+// v155 · El número se toma y se avanza en una sola operación (transacción): dos personas a la vez nunca reciben el mismo.
+// Si no se puede avanzar el contador, NO se registra (antes se seguía con el mismo número y se repetía: 16/11 – 03/12/2026).
 async function recNextNum(field, fallback) {
-  const cfg = await loadConfigDoc();
-  let n = parseInt(cfg[field], 10); if (!Number.isFinite(n)) n = fallback;
-  try { await setDoc(doc(db, "config", "app"), { [field]: n + 1, updatedAt: serverTimestamp() }, { merge: true }); } catch (e) {}
-  return n;
+  const ref = doc(db, "config", "app");
+  try {
+    return await runTransaction(db, async tx => {
+      const s = await tx.get(ref);
+      let n = parseInt(s.exists() ? s.data()[field] : NaN, 10); if (!Number.isFinite(n)) n = fallback;
+      tx.update(ref, { [field]: n + 1, updatedAt: serverTimestamp() });
+      return n;
+    });
+  } catch (e) {
+    const que = { nextRecep: "recepción", nextRecibo: "comprobante", nextGasto: "gasto" }[field] || field;
+    throw new Error("No se pudo tomar el N° de " + que + " (" + (e.code || e.message || e) + "). No se registró para no repetir el número: avisa al administrador.");
+  }
 }
 // Clasifica el servicio/detalle en la lista de trabajo (declaración / trámite / EEFF / facturación)
 function recTipoDe(servicio, detalle) {
