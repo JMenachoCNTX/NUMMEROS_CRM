@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "153";
+const APP_VERSION = "154";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -3530,6 +3530,48 @@ function recNuevoCliente() {
     const rm = el("r_msg"); if (rm) { rm.className = "msg ok"; rm.textContent = "Cliente nuevo creado con el Código de ID " + codigo + " y listo para recepcionar. Se creó una tarea en Calendario > Tareas pendientes para completar sus datos."; }
   };
 }
+// v154 · Al registrar una recepción con el cliente escrito a mano: si ya está en la Base de Datos (mismo NIT o mismo nombre)
+// se une a esa ficha y se completan los datos vacíos; si no, se crea la ficha ACTIVO con los datos de la recepción
+// (nombre, NIT, celular, correo y rubro) y una Tarea pendiente para completar el resto. Después se edita en Base de Datos.
+async function recAsegurarFicha() {
+  const H = k => (bdKey2Header && bdKey2Header[k]) || BD_KEY2LBL[k];
+  const v = id => (el(id) ? el(id).value.trim() : "");
+  const nombre = v("r_nombre").toUpperCase(), nit = v("r_nit"), cel = v("r_cel"), correo = v("r_correo"), rubro = v("r_rubro");
+  if (nombre.length < 3) return null;
+  if (!bdLoaded || !BD.length) await new Promise(res => bdEnsureLoaded(() => res()));
+  const nitD = fiNit(nit), nomN = recNormTxt(nombre).replace(/\s+/g, " ");
+  const c = (nitD.length >= 5 && BD.find(x => fiNit(bdV(x, "nit")) === nitD)) ||
+    BD.find(x => [bdV(x, "nombre"), bdV(x, "razon")].some(n => n && recNormTxt(n).replace(/\s+/g, " ").trim() === nomN));
+  const aporte = { nombre, razon: nombre, nit, celular: cel, correo, brinda: rubro };
+  if (c) {
+    const vacios = Object.keys(aporte).filter(k => aporte[k] && !bdV(c, k) && k !== "nombre" && k !== "razon");
+    if (vacios.length) { const fila = {}; vacios.forEach(k => fila[H(k)] = aporte[k]); if (await bdSave({}, "", fila, c._docid)) vacios.forEach(k => c[H(k)] = aporte[k]); }
+    recCli = c; recFill("r_idcli", bdV(c, "codigoId"));
+    return { tipo: "unido", codigo: bdV(c, "codigoId") };
+  }
+  const fila = {};
+  Object.keys(aporte).forEach(k => { if (aporte[k]) fila[H(k)] = aporte[k]; });
+  fila[H("estado")] = "ACTIVO";
+  const codigo = bdNextCodigo(); fila[H("codigoId")] = codigo;
+  fila._altaISO = new Date().toISOString(); fila._altaDesde = "recepcion"; fila._datosIncompletos = true;
+  fila._creadoPor = (ME && (ME.name || ME.email)) || "";
+  const docid = "nuevo_" + Date.now();
+  if (!(await bdSave({}, "", fila, docid))) throw new Error("no se pudo guardar");
+  const cli = Object.assign({ _docid: docid }, fila);
+  if (!BD.find(x => x._docid === docid)) BD.unshift(cli);
+  bdLog({ accion: "alta", nombre, estadoNuevo: "ACTIVO", detalle: "Creado al registrar una recepción (datos por completar)" });
+  const falta = [nit ? "" : "NIT", "C.I.", "Tipo de contribuyente", "Actividad / rubro", "Fecha de apertura del NIT", cel ? "" : "Celular", correo ? "" : "Correo"].filter(Boolean);
+  try {
+    await setDoc(doc(collection(db, "eventos")), {
+      titulo: "Completar datos del nuevo cliente: " + nombre, fechaISO: todayISO(), hora: "", tipo: "tarea", cliente: nombre, clienteNit: nit, clienteBdId: docid,
+      nota: "Cliente creado al registrar una recepción. Falta: " + falta.join(", ") + ".", origen: "recepcion", bdDocid: docid, done: false,
+      createdByUid: (ME && ME.uid) || "", createdByNombre: (ME && (ME.name || ME.email)) || "", createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+    });
+    evLoaded = false;
+  } catch (e) {}
+  recCli = cli; recFill("r_idcli", codigo);
+  return { tipo: "creado", codigo };
+}
 // Si el cliente de la BD está dado de baja, lo pone ACTIVO (y lo registra en Movimientos)
 async function recReactivarSiInactivo(cli) {
   if (!cli || !cli._docid) return false;
@@ -3669,6 +3711,12 @@ async function registrarRecepcion1() {
   const dup = RECEP.find(x => (opN && String(x.compNroOperacion || "").replace(/\D/g, "") === opN) ||
     (nitN && String(x.nit || "").replace(/\D/g, "") === nitN && x.servicio === servicio && x.detalleServicio === el("r_det").value && Number(x.importe) === total && Date.parse(x.fechaISO || "") > hace));
   if (dup && !confirm(`Parece repetida: ya existe la recepción N° ${dup.nroRecepcion} de ${dup.clienteNombre} por Bs ${dup.importe}${opN && String(dup.compNroOperacion || "").replace(/\D/g, "") === opN ? " con el mismo N° de operación" : ""}.\n\n¿Registrar otra igual de todas formas?`)) return;
+  // v154 · Cliente escrito a mano (sin elegirlo de la Base de Datos): se busca por NIT o nombre; si no está, se le crea la ficha
+  let fichaNueva = null;
+  if (!recCli || !recCli._docid) {
+    try { fichaNueva = await recAsegurarFicha(); }
+    catch (e) { if (!confirm("No se pudo crear la ficha del cliente en la Base de Datos (" + (e.message || e) + ").\n\n¿Registrar la recepción igual? Luego créala a mano en Base de Datos.")) return; }
+  }
   // Cliente dado de baja: preguntar antes de registrar
   let activarAlRegistrar = false;
   if (recCli && esBaja(bdV(recCli, "estado"))) {
@@ -3737,7 +3785,7 @@ async function registrarRecepcion1() {
     if (activarAlRegistrar) { try { reactivado = await recReactivarSiInactivo(recCli); } catch (e) {} }
     // Inserción inmediata en la lista (no dependemos de releer todo)
     RECEP.unshift(Object.assign({}, rec));
-    recFlash = (reactivado ? `✓ Cliente reactivado a ACTIVO. ` : "") + `✓ Recepción N° ${nroRec} registrada` + (rec.clienteCorreo ? (enviado ? " y Orden enviada al correo." : " (no se pudo enviar el PDF; revisa la URL de recibos en Configuración).") : " (el cliente no tiene correo: no se envió PDF).") + ` — míralo en la pestaña "Lista".` + notaRef;
+    recFlash = (reactivado ? `✓ Cliente reactivado a ACTIVO. ` : "") + (fichaNueva && fichaNueva.tipo === "creado" ? `✓ Cliente nuevo creado en la Base de Datos (Código de ID ${fichaNueva.codigo}; se creó una tarea para completar sus datos). ` : fichaNueva && fichaNueva.tipo === "unido" ? `✓ Unido a su ficha de la Base de Datos (Código de ID ${fichaNueva.codigo}). ` : "") + `✓ Recepción N° ${nroRec} registrada` + (rec.clienteCorreo ? (enviado ? " y Orden enviada al correo." : " (no se pudo enviar el PDF; revisa la URL de recibos en Configuración).") : " (el cliente no tiene correo: no se envió PDF).") + ` — míralo en la pestaña "Lista".` + notaRef;
     recLastRec = rec;
     recCli = null; recComprobante = null; recCompData = null;
     paintRecepcion();
