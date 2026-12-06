@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v157; puente versión 66). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v158; puente versión 66). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -261,9 +261,10 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **v157 · Barra de arriba:** el buscador para fijar cliente va a la izquierda, junto al título; los botones de Presencia (pasarela, portal de clientes, equipo; `przIniciar` los pone después de `.topbar .sp`) quedan a la derecha, al lado de «Sistemas».
 
 ### Puente 66 · Baja automática mensual (pedido de Jhonny, 05/12/2026)
-- `bajaAutoMensual()` en `PASARELA.gs` (activador **mensual, día 1, de 00:00 a 01:00**) hace sola la baja de Control del mes: el 1 de cada mes, los clientes ACTIVOS que no pagaron la suscripción del mes que terminó (ej. 1 de diciembre: declaración del período OCTUBRE o facturación de NOVIEMBRE; vale cualquier mes posterior y por NIT o código) pasan a `CLIENTE INACTIVO`. Quien tiene un pago de esos meses **en revisión** en la pasarela no se toca. Guarda en tandas (`:commit`), cada cambio en `bdlog` y el lote `baja_masiva` (grupo `auto`, porNombre «Baja automática»), así funciona «↶ Deshacer última baja».
+- `bajaAutoMensual()` en `PASARELA.gs` (activador **mensual, día 1, de 00:00 a 01:00**) hace sola la baja de Control del mes: el 1 de cada mes, los clientes ACTIVOS que no pagaron la suscripción del mes que terminó (ej. 1 de diciembre: declaración del período OCTUBRE o facturación de NOVIEMBRE; vale cualquier mes posterior, y también cualquier declaración o facturación pagada DURANTE el mes que terminó aunque sea de un período atrasado; por NIT o código) pasan a `CLIENTE INACTIVO`. Quien tiene un pago de esos meses **en revisión** en la pasarela no se toca. Guarda en tandas (`:commit`), cada cambio en `bdlog` y el lote `baja_masiva` (grupo `auto`, porNombre «Baja automática»), así funciona «↶ Deshacer última baja».
 - Los correos de suspensión (mismos textos que `CM_BAJA_TXT` / `CM_BAJA_TXT_FACT`) quedan en `config/bajaAuto.pendientes` y los manda `bajaAutoCorreos()` (activador **cada hora**; sigue si Gmail llega al límite). Al terminar llega un resumen a info@contaxbolivia.com.
 - **Freno:** si saldría de baja más del 40 % de los activos o hay menos de 300 recepciones, no hace nada, avisa por correo y deja `baja_auto_detenida` en `bdlog`. `config/bajaAuto.ultimoMes` evita repetirla; `desactivada: true` la apaga. `bajaAutoSimular()` manda la lista por correo sin cambiar nada.
 - **Instalado el 05/12/2026:** el código está pegado al final de `PUENTE-RECIBOS.gs.gs` en el editor (ese archivo tiene PUENTE + PASARELA juntos) y los 2 activadores creados con la cuenta info@. Los activadores usan el código guardado, no hace falta nueva implementación. Simulación de ese día (período oct-2026 / fact. nov-2026): 6 de 334 activos, igual que Control del mes.
 - Si se cambian las reglas de Control del mes (`paintControl` / `cmBajaMasiva` en app.js), cambiar también `bajaAuto_`.
+- **v158 · Control del mes:** tampoco cuenta como «no recepcionado» quien pagó, durante el mes de pago (el de la facturación), una declaración o facturación de un período atrasado (`cmMesLocal`); sale junto a los adelantados. Misma regla en la baja automática del puente.
 

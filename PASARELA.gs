@@ -2416,8 +2416,9 @@ function docvCelHandle_(d) {
 // El día 1 de cada mes (activador mensual, entre las 00:00 y la 01:00 de Bolivia) da de baja a los clientes ACTIVOS
 // que no pagaron la suscripción del mes que terminó, igual que el botón «⛔ Dar de baja a los no recepcionados»
 // de Control del mes. Ejemplo, el 1 de diciembre: declaración del período OCTUBRE o facturación de NOVIEMBRE.
-//  · Cuenta como pagado: declaración del período, facturación del mes, o cualquier mes POSTERIOR (pagos adelantados),
-//    por NIT o por código de cliente. No da de baja a quien tiene un pago de esos meses EN REVISIÓN en la pasarela.
+//  · Cuenta como pagado: declaración del período, facturación del mes, cualquier mes POSTERIOR (pagos adelantados),
+//    o cualquier pago de declaración/facturación hecho DURANTE el mes que terminó aunque sea de un período atrasado
+//    (ej. en diciembre pagó la declaración de marzo), por NIT o por código de cliente. No da de baja a quien tiene un pago de esos meses EN REVISIÓN en la pasarela.
 //  · Pasa a CLIENTE INACTIVO, deja cada cambio en bdlog y el lote completo (accion «baja_masiva»), así el Panel
 //    puede «↶ Deshacer última baja».
 //  · Los correos de suspensión quedan en config/bajaAuto y los manda bajaAutoCorreos (activador cada hora) por partes.
@@ -2514,7 +2515,10 @@ function bajaAuto_(simular, hoy) {
     var cat = bajaCat_(r); if (cat !== "declaracion" && cat !== "facturacion") return;
     var k = bajaPer_(r); if (!k || r.eliminado === true) return;
     var est = r.pasarela && r.pasarela.estado, n = bajaNit_(r.nit), id = String(r.clienteId || "").trim();
-    var cuenta = (cat === "declaracion" && k >= per) || (cat === "facturacion" && k >= perF);
+    // Cuenta como pagado: el período que toca o uno posterior (adelantado), o CUALQUIER declaración/facturación
+    // pagada durante el mes que terminó, aunque sea de un período atrasado (ej. en diciembre pagó la de marzo)
+    var mesRec = r.fechaISO ? Utilities.formatDate(new Date(r.fechaISO), "America/La_Paz", "yyyy-MM") : "";
+    var cuenta = (cat === "declaracion" && k >= per) || (cat === "facturacion" && k >= perF) || mesRec === perF;
     if (!cuenta || est === "rechazado") return;
     if (est === "revision") { if (n) rev[n] = 1; return; }
     if (n) pagados[n] = 1; if (id) pagados["id:" + id] = 1;

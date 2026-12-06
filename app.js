@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "157";
+const APP_VERSION = "158";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -6568,6 +6568,7 @@ async function cmDeshacerBaja() {
   try { await setDoc(doc(collection(db, "bdlog")), { fechaISO: new Date().toISOString(), accion: "baja_masiva_deshecha", loteId: l.id, nombre: l.nombre, estadoAnterior: CM_BAJA_EST, estadoNuevo: "", detalle: ok + " clientes", porUid: auth.currentUser.uid, porNombre: (ME && ME.name) || ME.email || "" }); } catch (e) {}
   bdLoaded = false; alert(`✓ ${ok} clientes volvieron a su estado anterior.`); paintControl();
 }
+function cmMesLocal(iso) { const d = new Date(new Date(iso).getTime() - 4 * 3600000); return isNaN(d) ? "" : d.toISOString().slice(0, 7); }   // mes en hora de Bolivia
 function paintControl() {
   const decl = LT_DATA.filter(r => recCatDe(r) === "declaracion");
   const periodos = [...new Set(decl.map(recPeriodoKey).filter(Boolean))].sort().reverse();
@@ -6592,6 +6593,9 @@ function paintControl() {
     const n = fiNit(r.nit), id = String(r.clienteId || "").trim();
     if ((cat === "declaracion" && k === CM_UI.per) || (cat === "facturacion" && k === perF)) { if (id) idsRec.add(id); }
     else if ((cat === "declaracion" && k > CM_UI.per) || (cat === "facturacion" && k > perF)) { if (n) posterior.add(n); if (id) posterior.add("id:" + id); }
+    // v158 · También quien pagó DURANTE el mes de pago (el de la facturación) una declaración o facturación atrasada
+    // (ej. en diciembre pagó la de marzo): ese pago lo mantiene activo
+    else if (r.fechaISO && cmMesLocal(r.fechaISO) === perF) { if (n) posterior.add(n); if (id) posterior.add("id:" + id); }
   });
   const alDia = c => { const n = fiNit(bdV(c, "nit")), id = String(bdV(c, "codigoId") || "").trim(); return (n && (nitsRec.has(n) || nitsFact.has(n))) || (id && idsRec.has(id)); };
   const yaPosterior = c => { const n = fiNit(bdV(c, "nit")), id = String(bdV(c, "codigoId") || "").trim(); return (n && posterior.has(n)) || (id && posterior.has("id:" + id)); };
@@ -6629,7 +6633,7 @@ function paintControl() {
       .sort((a, b) => (bdV(a, "nombre") || bdV(a, "razon")).localeCompare(bdV(b, "nombre") || bdV(b, "razon")));
     const wa = cel => { const d = fiNit(cel); return d ? `https://wa.me/${d.length === 8 ? "591" + d : d}` : ""; };
     body = `<div style="display:flex;gap:6px;margin:0 0 8px;flex-wrap:wrap"><button class="mini cm-grp" data-g="decl" style="${esF ? "" : "background:var(--accent);color:#fff"}">Suscriptores de declaración (${noRecDecl.length})</button><button class="mini cm-grp" data-g="fact" style="${esF ? "background:var(--accent);color:#fff" : ""}">Suscriptores de facturación (${noRecFact.length})</button></div>
-      <p class="note" style="margin:0 0 10px">${esF ? `Suscriptores de <b>facturación</b> ACTIVOS que no recepcionaron la facturación de <b>${escape(recPeriodoTxt(perF))}</b> (se paga el mes en curso).` : `Suscriptores de <b>declaración</b> ACTIVOS que no recepcionaron la declaración de <b>${escape(recPeriodoTxt(CM_UI.per))}</b>.`} Toca el celular para escribirles por WhatsApp.${adelantados.length ? `<br>No se incluyen <b>${adelantados.length}</b> que ya tienen recepcionado un mes posterior (riders nuevos con su «Activación en Yango» o pagos por adelantado): <span title="${escape(adelantados.map(c => bdV(c, "nombre") || bdV(c, "razon")).join(", "))}" style="cursor:help;text-decoration:underline dotted">ver nombres</span>.` : ""}</p>
+      <p class="note" style="margin:0 0 10px">${esF ? `Suscriptores de <b>facturación</b> ACTIVOS que no recepcionaron la facturación de <b>${escape(recPeriodoTxt(perF))}</b> (se paga el mes en curso).` : `Suscriptores de <b>declaración</b> ACTIVOS que no recepcionaron la declaración de <b>${escape(recPeriodoTxt(CM_UI.per))}</b>.`} Toca el celular para escribirles por WhatsApp.${adelantados.length ? `<br>No se incluyen <b>${adelantados.length}</b> que ya tienen recepcionado un mes posterior (riders nuevos con su «Activación en Yango» o pagos por adelantado) o que pagaron en ${escape(recPeriodoTxt(perF).toLowerCase())} un mes atrasado: <span title="${escape(adelantados.map(c => bdV(c, "nombre") || bdV(c, "razon")).join(", "))}" style="cursor:help;text-decoration:underline dotted">ver nombres</span>.` : ""}</p>
       <div style="display:flex;gap:8px;margin:0 0 10px;flex-wrap:wrap"><input id="cm_q" placeholder="Buscar…" value="${escape(CM_UI.q)}" style="flex:1;min-width:200px"><button class="mini" id="cm_copycel">📋 Copiar celulares</button>${isAdmin() ? `<button class="btn" id="cm_baja" style="background:var(--danger);border-color:var(--danger);padding:6px 12px" ${grpL.length ? "" : "disabled"}>⛔ Dar de baja a estos ${grpL.length} (${esF ? "facturación" : "declaración"})</button><button class="mini" id="cm_deshacer" title="Vuelve al estado anterior a los de la última baja masiva">↶ Deshacer última baja</button>` : ""}</div>
       <div style="overflow:auto"><table style="font-size:13px"><thead><tr><th>#</th><th>Cliente</th><th>NIT</th><th>Celular</th><th>Brinda servicios a</th><th>Vence</th></tr></thead><tbody>
       ${list.map((c, i) => { const v = cmVencimiento(bdV(c, "nit"), CM_UI.per); const cel = bdV(c, "celular"); return `<tr><td class="mono">${i + 1}</td><td><b>${escape(bdV(c, "nombre") || bdV(c, "razon"))}</b>${fichaOjo(bdV(c, "nit"))}${bdV(c, "codigoId") ? `<div class="note" style="margin:0">ID ${escape(bdV(c, "codigoId"))}</div>` : ""}</td><td class="mono">${escape(bdV(c, "nit"))} <button class="mini cm-pas" type="button" data-v="${escape(pasarelaUrl(bdV(c, "nit")))}" title="Copiar enlace de la pasarela con su NIT">🔗</button></td><td>${cel ? `<a href="${wa(cel)}" target="_blank" rel="noopener">${escape(cel)}</a>` : "—"}</td><td>${escape(bdV(c, "brinda") || "—")}</td><td class="mono">${v ? "día " + v.dia : "—"}</td></tr>`; }).join("") || `<tr><td colspan="6" class="note">¡Todos los activos recepcionaron! 🎉</td></tr>`}
