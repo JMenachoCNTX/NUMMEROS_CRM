@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "155";
+const APP_VERSION = "156";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -284,6 +284,7 @@ onAuthStateChanged(auth, async (user) => {
   }
   // 3) Acceso OK
   el("agentOnly").classList.add("hidden"); el("app").classList.remove("hidden");
+  try { fjPintar(); } catch (e) { console.warn(e); }
   el("who").textContent = `${ME.name || ME.email} · ${ROLE_LABELS[ME.role] || ME.role}`;
   initTheme();
   initSidebar();
@@ -311,6 +312,133 @@ function tablasTitulosFijos(raiz) {
   });
 }
 (() => { let tm = null; const mo = new MutationObserver(() => { clearTimeout(tm); tm = setTimeout(() => tablasTitulosFijos(), 120); }); document.addEventListener("DOMContentLoaded", () => { const m = document.querySelector(".main") || document.body; mo.observe(m, { childList: true, subtree: true }); }); if (document.readyState !== "loading") { const m = document.querySelector(".main") || document.body; mo.observe(m, { childList: true, subtree: true }); } })();
+// ---------- Cliente fijado (buscador de arriba, v156) ----------
+// Se busca un cliente (nombre, NIT, ID, celular, correo, usuario…) y queda «fijado»: las pestañas
+// que tienen clientes muestran solo a ese cliente (por NIT) hasta que se quita con la ✕.
+// Tecla «/» = ir al buscador. Se recuerda al recargar (sessionStorage) y guarda los últimos 5 (localStorage).
+const FJ_K = "panel_fijo", FJ_KR = "panel_fijo_rec";
+const fjLeer = (st, k) => { try { return JSON.parse(st.getItem(k) || "null"); } catch (e) { return null; } };
+const fjGuardar = (st, k, v) => { try { if (v == null) st.removeItem(k); else st.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const FJ = { fijo: fjLeer(sessionStorage, FJ_K), editando: false, q: "", res: [], marca: 0, t: null };
+const FJ_FILTRAN = { basedatos: 1, ficha: 1, recepcion: 1, pasarela: 1, control: 1, declaraciones: 1, tramites: 1, riders: 1, eeff: 1, facturacion: 1 };
+const FJ_LUPA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+function fijoOk(nit) { return !FJ.fijo || fiNit(nit) === FJ.fijo.nit; }
+function fjRecientes() { const l = fjLeer(localStorage, FJ_KR); return Array.isArray(l) ? l : []; }
+function fjNorm(v) { return String(v == null ? "" : v).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""); }
+function fjBuscar(q) {
+  const t = fjNorm(q).trim(), dig = t.replace(/\D/g, ""), pal = t.split(/\s+/).filter(Boolean);
+  if (t.length < 2 || !BD || !BD.length) return [];
+  const res = [];
+  BD.forEach(c => {
+    const nit = fiNit(bdV(c, "nit")); if (!nit) return;
+    const nombre = bdV(c, "nombre") || bdV(c, "razon") || "";
+    const txt = fjNorm([nombre, bdV(c, "razon"), nit, bdV(c, "codigoId"), bdV(c, "celular"), bdV(c, "correo"), bdV(c, "usuario"), bdV(c, "ci")].join(" "));
+    if (!pal.every(w => txt.includes(w))) return;
+    let p = 3; if (dig && (nit === dig || fiNit(bdV(c, "codigoId")) === dig)) p = 0; else if (fjNorm(nombre).startsWith(t)) p = 1; else if (dig.length >= 4 && fiNit(bdV(c, "celular")).endsWith(dig)) p = 2;
+    res.push({ p, nit, nombre: nombre || "NIT " + nit, id: bdV(c, "codigoId"), activo: bdIsActivo(c) });
+  });
+  const vistos = {};
+  return res.sort((a, b) => a.p - b.p || a.nombre.localeCompare(b.nombre)).filter(x => !vistos[x.nit] && (vistos[x.nit] = 1)).slice(0, 8);
+}
+function fjVistaActual() { const v = document.querySelector(".view.active"); return v ? v.id.slice(2) : "inicio"; }
+function fjRefrescar() { const v = fjVistaActual(); switchView(v, document.querySelector(`nav.tabs button[data-v="${v}"]`)); }
+function fjFijar(nit, nombre) {
+  nit = fiNit(nit); if (!nit) return;
+  FJ.fijo = { nit, nombre: nombre || "NIT " + nit };
+  fjGuardar(sessionStorage, FJ_K, FJ.fijo);
+  fjGuardar(localStorage, FJ_KR, [FJ.fijo].concat(fjRecientes().filter(x => x.nit !== nit)).slice(0, 5));
+  FJ.editando = false; FJ.q = ""; FJ.res = [];
+  fjPintar(); fjRefrescar();
+}
+function fjSoltar() {
+  FJ.fijo = null; fjGuardar(sessionStorage, FJ_K, null);
+  FJ.editando = false; FJ.q = ""; FJ.res = [];
+  fjPintar(); fjRefrescar();
+}
+function fjLista() {
+  const busca = FJ.q.trim().length >= 2, l = busca ? FJ.res : fjRecientes();
+  if (busca && !bdLoaded) return `<div class="fj-lista"><p class="fj-nada"><span class="cx-spin"></span> Cargando clientes…</p></div>`;
+  if (busca && !l.length) return `<div class="fj-lista"><p class="fj-nada">No encontramos a nadie con «${escape(FJ.q)}»</p></div>`;
+  if (!l.length) return "";
+  return `<div class="fj-lista" role="listbox">${busca ? "" : '<p class="fj-sub">Últimos consultados</p>'}${l.map((x, i) =>
+    `<button type="button" role="option" class="fj-op${i === FJ.marca ? " marca" : ""}" data-fijar="${escape(x.nit)}" data-nom="${escape(x.nombre)}"><b>${escape(x.nombre)}</b><span>NIT ${escape(x.nit)}${x.id ? " · ID " + escape(x.id) : ""}${x.activo === false ? " · no activo" : ""}</span></button>`).join("")}</div>`;
+}
+function fjPintarLista() {
+  const c = el("fijo"); if (!c) return;
+  const v = c.querySelector(".fj-lista"); if (v) v.remove();
+  if (document.activeElement && document.activeElement.id === "fj_q") c.insertAdjacentHTML("beforeend", fjLista());
+}
+function fjPintar() {
+  const c = el("fijo"); if (!c) return;
+  if (FJ.fijo && !FJ.editando) {
+    c.className = "fijo con";
+    c.innerHTML = `<button type="button" class="fj-chip" id="fj_cambiar" title="Cambiar de cliente (tecla /)"><b>${escape(FJ.fijo.nombre)}</b><span>NIT ${escape(FJ.fijo.nit)}</span></button><button type="button" id="fj_ficha" title="Abrir la ficha del cliente">Ver ficha</button><button type="button" class="fj-x" id="fj_quitar" title="Quitar: volver a ver a todos" aria-label="Quitar el cliente fijado">✕</button>`;
+  } else {
+    c.className = "fijo";
+    c.innerHTML = `<div class="fj-buscar">${FJ_LUPA}<input type="search" id="fj_q" autocomplete="off" placeholder="Fijar cliente: nombre, NIT, ID, celular…  ( / )" aria-label="Buscar y fijar un cliente en todas las pestañas" value="${escape(FJ.q)}"></div>`;
+  }
+  fjAviso(fjVistaActual());
+}
+// Aviso arriba de cada pestaña mientras hay un cliente fijado
+function fjAviso(v) {
+  const a = el("fijoAviso"); if (!a) return;
+  if (!FJ.fijo || v === "ficha") { a.classList.add("hidden"); a.innerHTML = ""; return; }
+  a.innerHTML = (FJ_FILTRAN[v] ? `📌 Mostrando solo a <b>${escape(FJ.fijo.nombre)}</b> (NIT ${escape(FJ.fijo.nit)}).` : `📌 Tienes fijado a <b>${escape(FJ.fijo.nombre)}</b>, pero esta pestaña muestra a todos.`) + ` <button type="button" class="btn sec" data-fj-quitar>Ver a todos</button>`;
+  a.classList.remove("hidden");
+}
+function fjAbrirBuscador() {
+  FJ.editando = true; fjPintar();
+  const q = el("fj_q"); if (q) { q.focus(); q.select(); }
+}
+document.addEventListener("input", e => {
+  if (e.target.id !== "fj_q") return;
+  FJ.q = e.target.value; FJ.marca = 0;
+  clearTimeout(FJ.t); FJ.t = setTimeout(() => { FJ.res = FJ.q.trim().length >= 2 ? fjBuscar(FJ.q) : []; fjPintarLista(); }, 150);
+});
+document.addEventListener("focusin", e => {
+  if (e.target.id !== "fj_q") return;
+  FJ.marca = 0; fjPintarLista();
+  if (!bdLoaded) bdEnsureLoaded(() => { if (FJ.q.trim().length >= 2) FJ.res = fjBuscar(FJ.q); fjPintarLista(); });
+});
+document.addEventListener("focusout", e => {
+  if (e.target.id !== "fj_q") return;
+  setTimeout(() => {
+    const c = el("fijo"); if (!c || c.contains(document.activeElement)) return;
+    const v = c.querySelector(".fj-lista"); if (v) v.remove();
+    if (FJ.editando && FJ.fijo) { FJ.editando = false; FJ.q = ""; fjPintar(); }
+  }, 150);
+});
+document.addEventListener("keydown", e => {
+  if (e.target.id === "fj_q") {
+    const ops = document.querySelectorAll("#fijo .fj-op");
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); if (!ops.length) return;
+      FJ.marca = (FJ.marca + (e.key === "ArrowDown" ? 1 : ops.length - 1)) % ops.length;
+      ops.forEach((o, i) => o.classList.toggle("marca", i === FJ.marca));
+    } else if (e.key === "Enter") {
+      e.preventDefault(); const o = ops[FJ.marca] || ops[0];
+      if (o) fjFijar(o.dataset.fijar, o.dataset.nom);
+    } else if (e.key === "Escape") e.target.blur();
+    return;
+  }
+  // «/» lleva al buscador de arriba (si no estás escribiendo en otro campo)
+  if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const t = e.target, tag = (t.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select" || t.isContentEditable || !el("fijo") || el("app").classList.contains("hidden")) return;
+    e.preventDefault(); fjAbrirBuscador();
+  }
+});
+// mousedown (no click) para que el campo no pierda el foco antes de elegir
+document.addEventListener("mousedown", e => {
+  const o = e.target.closest && e.target.closest("#fijo .fj-op");
+  if (o) { e.preventDefault(); fjFijar(o.dataset.fijar, o.dataset.nom); }
+});
+document.addEventListener("click", e => {
+  if (!e.target.closest) return;
+  if (e.target.closest("#fj_quitar") || e.target.closest("[data-fj-quitar]")) { fjSoltar(); return; }
+  if (e.target.closest("#fj_cambiar")) { fjAbrirBuscador(); return; }
+  if (e.target.closest("#fj_ficha") && FJ.fijo) { switchView("ficha", document.querySelector('nav.tabs button[data-v="ficha"]')); }
+});
 function switchView(v, btn) {
   document.querySelectorAll('nav.tabs button').forEach(b =>b.classList.remove('active'));
   if (btn) btn.classList.add('active');
@@ -318,6 +446,7 @@ function switchView(v, btn) {
   document.querySelectorAll('.view').forEach(s =>s.classList.remove('active'));
   el("v-" + v).classList.add("active");
   try { przPagina(v); } catch (e) { console.warn(e); }
+  try { fjAviso(v); } catch (e) { console.warn(e); }
   if (v === "inicio") renderInicio();
   if (v === "clientes") renderClientes();
   if (v === "basedatos") renderBaseDatos();
@@ -1627,6 +1756,7 @@ function paintBaseDatos() {
   const tipos = [...new Set(BD.map(r =>bdV(r, "tipo")).filter(Boolean))].sort();
   const estados = [...new Set(BD.map(r =>bdV(r, "estado")).filter(Boolean))].sort();
   const list = BD.filter(r => {
+    if (!fijoOk(bdV(r, "nit"))) return false;
     // Filtro por subpestaña: Activos / Otros estados
     if (bdSubtab === "activos" && !bdEstadoInfo(r).activo) return false;
     if (bdSubtab === "otros" && bdEstadoInfo(r).activo) return false;
@@ -3201,7 +3331,7 @@ function paintRecepcion() {
     const hoyIso = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
     // Lista filtrada + ordenada
     const term = recListFilter.toLowerCase();
-    let list = RECEP.slice();
+    let list = RECEP.filter(r => fijoOk(r.nit));
     if (term) list = list.filter(r => [r.clienteNombre, r.nit, r.servicio, r.detalleServicio, r.mesRecepcion, r.atencion, r.tipoPago, String(r.nroRecepcion), String(r.nroComprobante)].join(" ").toLowerCase().includes(term));
     list = recSortList(list);
     const totalAll = RECEP.reduce((s, r) => s + (Number(r.importe) || 0), 0);
@@ -4203,7 +4333,7 @@ async function renderLista(tipo, viewId, titulo) {
 }
 function paintLista(tipo, viewId, titulo) {
   const canEdit = canEditClientes();
-  const list = RECEP.filter(r => r.tipo === tipo);
+  const list = RECEP.filter(r => r.tipo === tipo && fijoOk(r.nit));
   const pend = list.filter(r => (r.estado || "pendiente") !== "entregado").length;
   const rows = list.map(r => {
     const est = r.estado || "pendiente";
@@ -4714,7 +4844,7 @@ function ltBindEstados(root, repaint) {
 function paintListaTrabajo(tipo, viewId, titulo) {
   const canEdit = canEditClientes();
   const ui = LT_UI[tipo] || (LT_UI[tipo] = { q: "", est: "", per: "" });
-  const base = LT_DATA.filter(r => enListaTrabajo(r, tipo));
+  const base = LT_DATA.filter(r => enListaTrabajo(r, tipo) && fijoOk(r.nit));
   const perDe = r => tipo === "eeff" ? recGestionEEFF(r) : recPeriodoKey(r);
   const perTxt = k => tipo === "eeff" ? (k ? "Gestión " + k : "—") : recPeriodoTxt(k);
   const periodos = [...new Set(base.map(perDe).filter(Boolean))].sort().reverse();
@@ -4800,6 +4930,7 @@ function paintListaEEFF() {
   const gestiones = [...new Set(base.map(r => r._eeG))].sort().reverse();
   const resps = [...new Set(base.map(r => r.ee_resp).filter(Boolean).concat(USERS.filter(u => u.active !== false).map(u => String(u.name || "").split(" ")[0].toUpperCase()).filter(Boolean)))].sort();
   let list = base;
+  list = list.filter(r => fijoOk(r.nit));
   if (ui.g) list = list.filter(r => r._eeG === ui.g);
   if (ui.resp) list = list.filter(r => (r.ee_resp || "") === (ui.resp === "-" ? "" : ui.resp));
   if (ui.av === "sin") list = list.filter(r => !eeSi(r.ee_iniciado) && !eeSi(r.ee_finalizado));
@@ -5008,7 +5139,7 @@ async function renderDDJJ() {
   paintDDJJ();
 }
 function paintDDJJ() {
-  const base = LT_DATA.filter(r => enListaTrabajo(r, "declaracion"));
+  const base = LT_DATA.filter(r => enListaTrabajo(r, "declaracion") && fijoOk(r.nit));
   const periodos = [...new Set(base.map(recPeriodoKey).filter(Boolean))].sort().reverse();
   let list = base;
   if (DJ_UI.per) list = list.filter(r => recPeriodoKey(r) === DJ_UI.per);
@@ -6090,6 +6221,7 @@ async function renderFicha() {
   el("v-ficha").innerHTML = `<h1>Ficha del cliente</h1><p class="lead"><span class="cx-spin"></span> Cargando clientes…</p>`;
   bdEnsureLoaded(ok => {
     if (!ok) { el("v-ficha").innerHTML = `<h1>Ficha del cliente</h1><p class="lead">No se pudo abrir la Base de Datos de clientes.</p>`; return; }
+    if (FJ.fijo && FI_UI.nit !== FJ.fijo.nit) { fiCargar(FJ.fijo.nit); return; }   // cliente fijado arriba
     paintFicha();
   });
 }
@@ -6493,7 +6625,7 @@ function paintControl() {
     <p class="note">"Activos" = clientes con estado ACTIVO en la Base de Datos. Un cliente que trabaja para varias plataformas cuenta en cada una.</p>`;
   } else if (CM_UI.tab === "norec") {
     const esF = CM_UI.grp === "fact", grpL = esF ? noRecFact : noRecDecl;
-    const list = grpL.filter(c => !q || [bdV(c, "nombre"), bdV(c, "razon"), bdV(c, "nit"), bdV(c, "celular"), bdV(c, "codigoId")].join(" ").toLowerCase().includes(q))
+    const list = grpL.filter(c => fijoOk(bdV(c, "nit"))).filter(c => !q || [bdV(c, "nombre"), bdV(c, "razon"), bdV(c, "nit"), bdV(c, "celular"), bdV(c, "codigoId")].join(" ").toLowerCase().includes(q))
       .sort((a, b) => (bdV(a, "nombre") || bdV(a, "razon")).localeCompare(bdV(b, "nombre") || bdV(b, "razon")));
     const wa = cel => { const d = fiNit(cel); return d ? `https://wa.me/${d.length === 8 ? "591" + d : d}` : ""; };
     body = `<div style="display:flex;gap:6px;margin:0 0 8px;flex-wrap:wrap"><button class="mini cm-grp" data-g="decl" style="${esF ? "" : "background:var(--accent);color:#fff"}">Suscriptores de declaración (${noRecDecl.length})</button><button class="mini cm-grp" data-g="fact" style="${esF ? "background:var(--accent);color:#fff" : ""}">Suscriptores de facturación (${noRecFact.length})</button></div>
@@ -6506,7 +6638,7 @@ function paintControl() {
   } else if (CM_UI.tab === "pend") {
     if (!enCorte) body = `<p class="lead">Este período es anterior a la migración (octubre 2026); su seguimiento quedó en la hoja antigua.</p>`;
     else {
-      const list = pend.map(r => Object.assign({ _v: cmVencimiento(r.nit, CM_UI.per) }, r)).filter(r => !q || [r.clienteNombre, r.nit].join(" ").toLowerCase().includes(q))
+      const list = pend.map(r => Object.assign({ _v: cmVencimiento(r.nit, CM_UI.per) }, r)).filter(r => fijoOk(r.nit) && (!q || [r.clienteNombre, r.nit].join(" ").toLowerCase().includes(q)))
         .sort((a, b) => ((a._v && a._v.iso) || "9").localeCompare((b._v && b._v.iso) || "9"));
       const dias = iso => Math.round((new Date(iso + "T00:00:00") - new Date(hoy + "T00:00:00")) / 86400000);
       body = `<p class="note" style="margin:0 0 10px">Declaraciones de <b>${escape(recPeriodoTxt(CM_UI.per))}</b> recepcionadas que aún no están <b>Terminadas</b>, ordenadas por fecha de vencimiento (último dígito del NIT). Toca una fila para abrirla.</p>
@@ -6521,7 +6653,7 @@ function paintControl() {
     const tabla = (tit, arr) => `<div class="formcard" style="max-width:none;margin:0"><h3 style="margin:0 0 8px">${tit}</h3><table><tbody>${arr.map(([k, n]) => `<tr><td><b>${escape(k)}</b></td><td class="mono" style="text-align:right">${n}</td></tr>`).join("") || `<tr><td class="note">Sin datos</td></tr>`}</tbody></table></div>`;
     body = `<div class="grid3" style="gap:14px;align-items:start">${tabla("Recepción (atención)", cuenta("atencion"))}${tabla("RCV realizado por", cuenta("dj_rcvPor"))}${tabla("Declarado por", cuenta("dj_declaradoPor"))}</div>` + cmActividadDias(decl);
   } else {
-    const list = delPer.filter(r => !q || [r.clienteNombre, r.nit, r.atencion, r.detalleServicio].join(" ").toLowerCase().includes(q)).sort((a, b) => (a.fechaISO || "").localeCompare(b.fechaISO || ""));
+    const list = delPer.filter(r => fijoOk(r.nit)).filter(r => !q || [r.clienteNombre, r.nit, r.atencion, r.detalleServicio].join(" ").toLowerCase().includes(q)).sort((a, b) => (a.fechaISO || "").localeCompare(b.fechaISO || ""));
     body = `<div style="display:flex;gap:8px;margin:0 0 10px"><input id="cm_q" placeholder="Buscar por cliente, NIT o persona…" value="${escape(CM_UI.q)}" style="flex:1;min-width:200px"></div>
       <div style="overflow:auto"><table style="font-size:13px"><thead><tr><th>#</th><th>Fecha rec.</th><th>Cliente</th><th>Presta servicios a</th><th>Tipo de servicio</th><th>NIT</th><th>Atención</th></tr></thead><tbody>
       ${list.map((r, i) => `<tr><td class="mono">${i + 1}</td><td class="mono">${escape(r.fecha || djFechaTxt(r.fechaISO))}</td><td><b>${escape(r.clienteNombre || "—")}</b>${fichaOjo(r.nit)}</td><td>${escape(r.rubro || "—")}</td><td style="font-size:12px">${escape(r.detalleServicio || "—")}</td><td class="mono">${escape(String(r.nit || ""))}</td><td>${escape(r.atencion || "—")}</td></tr>`).join("") || `<tr><td colspan="7" class="note">Sin recepciones.</td></tr>`}
@@ -6951,7 +7083,7 @@ function paCumpleHTML(conCumple, canEdit) {
 function paintPasarela() {
   const admin = isAdmin(), canEdit = canEditClientes();
   const todos = RC.docs || [];
-  const pas = todos.filter(r => r.origen === "pasarela" || r.pasarela);
+  const pas = todos.filter(r => (r.origen === "pasarela" || r.pasarela) && fijoOk(r.nit));
   const revision = pas.filter(r => r.pasarela && r.pasarela.estado === "revision").sort((a, b) => (b.fechaISO || "").localeCompare(a.fechaISO || ""));
   const hoy = djHoy();
   const fechaLocal = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
@@ -7799,7 +7931,7 @@ function paintFacturacion() {
     FAC_UI.per = periodos.includes(actual) ? actual : (periodos.find(k => k <= actual) || periodos[0] || "");
   }
   const q = FAC_UI.q.toLowerCase();
-  const filtQ = l => q ? l.filter(r => [r.clienteNombre, r.nit, r.clienteCelular, r.detalleServicio, r.idcli, r.clienteId].join(" ").toLowerCase().includes(q)) : l;
+  const filtQ = l => (l = l.filter(r => fijoOk(r.nit)), q ? l.filter(r => [r.clienteNombre, r.nit, r.clienteCelular, r.detalleServicio, r.idcli, r.clienteId].join(" ").toLowerCase().includes(q)) : l);
   let body = "";
   if (FAC_UI.tab === "activos") {
     const list = filtQ(todos.filter(r => recPeriodoKey(r) === FAC_UI.per)).sort((a, b) => String(a.clienteNombre || "").localeCompare(String(b.clienteNombre || "")));
@@ -9080,6 +9212,7 @@ function paintRiders() {
   const COLS = ridColumnas();
   const q = ridNorm(RID.q);
   const vis = filas.filter(f => {
+    if (!fijoOk(f.r.nit)) return false;
     if (RID.est && f.e !== RID.est) return false;
     if (RID.cli === "activo" && !f.activo) return false;
     if (RID.cli === "inactivo" && (f.activo || !(f.c || f.r.desvinculadoISO))) return false;
