@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v156; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v157; puente versión 65). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -258,4 +258,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 ### v156 · Cliente fijado (buscador de arriba, como en CONTROL)
 - En la barra de arriba (`#fijo`) se busca un cliente de la BD (nombre, razón social, NIT, ID, celular, correo, usuario, C.I.; solo los que tienen NIT) y queda **fijado** por NIT: `fijoOk(nit)` filtra Clientes (BD), Ficha (lo abre solo), Recepción → Lista, Pasarela (pagos), Control del mes (listas), Declaraciones, Trámites, Riders nuevos, EEFF y Facturación. Las demás pestañas muestran el aviso «esta pestaña muestra a todos» (`#fijoAviso`, `fjAviso(v)` en `switchView`).
 - Chip con nombre y NIT, «Ver ficha» y ✕ (vuelve a ver a todos). Tecla «/» abre el buscador; flechas + Enter eligen. Se recuerda en `sessionStorage` (`panel_fijo`) y los últimos 5 en `localStorage` (`panel_fijo_rec`). Para que una pestaña nueva respete el fijado: agregar `fijoOk(nit)` a su filtro y su id a `FJ_FILTRAN`.
-
+- **v157 · Barra de arriba:** el buscador para fijar cliente va a la izquierda, junto al título; los botones de Presencia (pasarela, portal de clientes, equipo; `przIniciar` los pone después de `.topbar .sp`) quedan a la derecha, al lado de «Sistemas».
