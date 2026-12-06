@@ -2410,3 +2410,196 @@ function docvCelHandle_(d) {
   return { ok: false, error: "accion_desconocida" };
 }
 
+
+// ================================================================================================
+// BAJA AUTOMÁTICA MENSUAL (puente versión 66)
+// El día 1 de cada mes (activador mensual, entre las 00:00 y la 01:00 de Bolivia) da de baja a los clientes ACTIVOS
+// que no pagaron la suscripción del mes que terminó, igual que el botón «⛔ Dar de baja a los no recepcionados»
+// de Control del mes. Ejemplo, el 1 de diciembre: declaración del período OCTUBRE o facturación de NOVIEMBRE.
+//  · Cuenta como pagado: declaración del período, facturación del mes, o cualquier mes POSTERIOR (pagos adelantados),
+//    por NIT o por código de cliente. No da de baja a quien tiene un pago de esos meses EN REVISIÓN en la pasarela.
+//  · Pasa a CLIENTE INACTIVO, deja cada cambio en bdlog y el lote completo (accion «baja_masiva»), así el Panel
+//    puede «↶ Deshacer última baja».
+//  · Los correos de suspensión quedan en config/bajaAuto y los manda bajaAutoCorreos (activador cada hora) por partes.
+//  · Freno de seguridad: si saldría de baja más del 40 % de los activos, o casi no hay recepciones, NO hace nada y avisa.
+// Activadores (Apps Script → Activadores): bajaAutoMensual = mensual, día 1, de 00:00 a 01:00 · bajaAutoCorreos = cada hora.
+// bajaAutoSimular() = ver la lista sin cambiar nada (te llega por correo).
+// ================================================================================================
+var BAJA_EST = "CLIENTE INACTIVO";
+var BAJA_TXT_DECL = { asunto: "Suspensión de tu servicio en CONTAX", texto: "Estimado/a {nombre}:\n\nTe informamos que, al no haber renovado tu suscripción del mes de {mes} (declaración del período {periodo}), procedimos con la suspensión del servicio y tu cuenta quedó como cliente inactivo.\n\nSi deseas reactivarlo, puedes pagar desde nuestra pasarela: https://nummerospanel.contaxbolivia.com/pagos.html?nit={nit}\nApenas registremos tu pago, reactivamos tu servicio.\n\nSi crees que se trata de un error, responde a este correo o escríbenos por WhatsApp.\n\nSaludos cordiales,\nEquipo CONTAX" };
+var BAJA_TXT_FACT = { asunto: "Suspensión de tu servicio de facturación en CONTAX", texto: "Estimado/a {nombre}:\n\nTe informamos que, al no haber renovado tu suscripción de facturación del mes de {mes}, procedimos con la suspensión del servicio de emisión de facturas y tu cuenta quedó como cliente inactivo.\n\nSi deseas reactivarlo, puedes pagar desde nuestra pasarela: https://nummerospanel.contaxbolivia.com/pagos.html?nit={nit}\nApenas registremos tu pago, reactivamos tu servicio.\n\nSi crees que se trata de un error, responde a este correo o escríbenos por WhatsApp.\n\nSaludos cordiales,\nEquipo CONTAX" };
+var BAJA_MAX_PCT = 0.40;
+
+function bajaAutoMensual() {
+  var hoy = Utilities.formatDate(new Date(), "America/La_Paz", "yyyy-MM-dd");
+  if (hoy.slice(8) !== "01") return;   // solo el día 1 (por si alguien cambia el activador)
+  var cfg = fsGet_("config/bajaAuto") || {};
+  if (cfg.desactivada === true) return;
+  if (cfg.ultimoMes === hoy.slice(0, 7)) return;   // ya se hizo este mes
+  bajaAuto_(false, hoy);
+}
+function bajaAutoSimular() { return bajaAuto_(true, Utilities.formatDate(new Date(), "America/La_Paz", "yyyy-MM-dd")); }
+
+function bajaPerMenos_(k, n) { var y = Number(k.slice(0, 4)), m = Number(k.slice(5, 7)) - n; while (m < 1) { m += 12; y--; } return y + "-" + ("0" + m).slice(-2); }
+function bajaPerTxt_(k) { return PAS_MESES[Number(k.slice(5, 7)) - 1] + " " + k.slice(0, 4); }
+function bajaNorm_(t) { return String(t == null ? "" : t).toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, ""); }
+function bajaNit_(v) { return String(v == null ? "" : v).replace(/\D/g, ""); }
+// Igual que recCategoria / recCatDe del Panel
+function bajaCat_(r) {
+  if (r.tipo) return r.tipo;
+  var s = bajaNorm_((r.servicio || r.servicioNombre || "") + " " + (r.detalleServicio || ""));
+  if (/ACTIVACION EN YANGO/.test(s)) return "declaracion";
+  if (/FACTURAC/.test(s)) return "facturacion";
+  if (/BALANCE|EEFF|ESTADO FINANC|SERVICIOS CONTABLES/.test(s)) return "eeff";
+  if (/TRAMITE|MATRICULA|ROE|SEPREC|ACTUALIZ/.test(s)) return "tramite";
+  if (/DECLARAC|MENSUAL|DDJJ|FORM 110|RC IVA/.test(s)) return "declaracion";
+  return "otro";
+}
+// Igual que recPeriodoKey del Panel
+function bajaPer_(r) {
+  if (r.periodoTipo === "mes" && r.periodoMes && r.periodoAnio) return r.periodoAnio + "-" + ("0" + r.periodoMes).slice(-2);
+  var M = ["ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"];
+  var t = bajaNorm_(r.mesRecepcion).replace("SETIEMBRE", "SEPTIEMBRE"), mi = -1;
+  for (var i = 0; i < 12; i++) if (t.indexOf(M[i]) >= 0) { mi = i; break; }
+  if (mi < 0) return "";
+  var y = (t.match(/20\d{2}/) || [])[0];
+  if (!y) { var yy = t.match(/[./>\-\s](\d{2})\b/); if (yy) y = "20" + yy[1]; }
+  if (!y) {
+    var f = String(r.fechaISO || ""), fy = Number(f.slice(0, 4)), fm = Number(f.slice(5, 7));
+    if (!fy) return "";
+    var ref = fy * 12 + (fm - 1);
+    y = [fy + 1, fy, fy - 1].filter(function (c) { return c * 12 + mi <= ref + 1; })[0];
+  }
+  return y + "-" + ("0" + (mi + 1)).slice(-2);
+}
+// Campo de la Base de Datos por su clave (los documentos guardan los títulos del Sheet, a veces con «20.» adelante)
+function bajaCampo_(c, key) {
+  for (var h in c) {
+    var n = String(h).replace(/^\s*\d+\s*[.\-)]\s*/, "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim(), k = null;
+    if (n.indexOf("estado") >= 0 && n.indexOf("usuario") >= 0) k = "estado";
+    else if (n.indexOf("costo") >= 0) k = "costo";
+    else if (n.indexOf("suscriptor") >= 0) k = "suscriptor";
+    else if (n.indexOf("correo") >= 0 && n.indexOf("seprec") < 0) k = "correo";
+    else if (n.indexOf("codigo") >= 0) k = "codigoId";
+    else if (n.indexOf("razon") >= 0) k = "razon";
+    else if (n === "nombre") k = "nombre";
+    else if (n === "nit") k = "nit";
+    if (k === key) return { h: h, v: String(c[h] == null ? "" : c[h]).trim() };
+  }
+  return { h: "", v: "" };
+}
+function bajaEsActivo_(c) { return bajaNorm_(bajaCampo_(c, "estado").v).replace(/\s+/g, " ").trim() === "ACTIVO"; }
+function bajaEsFact_(c) {
+  var g = bajaNorm_(bajaCampo_(c, "suscriptor").v);
+  if (/FACTURAC/.test(g)) return true;
+  if (/DECLARAC/.test(g)) return false;
+  var s = bajaCampo_(c, "costo").v.replace(/\s/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", ".").replace(/[^\d.]/g, "");
+  return parseFloat(s) === 20;
+}
+function bajaPrimerNombre_(n) { var t = String(n || "").trim(); if (!t) return "cliente"; return t.split(/\s+/).slice(0, 2).map(function (p) { return p.charAt(0) + p.slice(1).toLowerCase(); }).join(" "); }
+// Recepciones desde 2026 (solo los campos que hacen falta)
+function bajaRecepciones_() {
+  var campos = ["tipo", "servicio", "servicioNombre", "detalleServicio", "periodoTipo", "periodoMes", "periodoAnio", "mesRecepcion", "fechaISO", "nit", "clienteId", "eliminado", "pasarela.estado"];
+  var q = { structuredQuery: { from: [{ collectionId: "recepciones" }], select: { fields: campos.map(function (f) { return { fieldPath: f }; }) },
+    where: { fieldFilter: { field: { fieldPath: "fechaISO" }, op: "GREATER_THAN_OR_EQUAL", value: { stringValue: "2026-01-01" } } } } };
+  var res = fsReq_(fsBase_() + ":runQuery", "post", q) || [];
+  return res.filter(function (x) { return x.document; }).map(function (x) { return fsDec_(x.document.fields || {}); });
+}
+
+function bajaAuto_(simular, hoy) {
+  var mesHoy = hoy.slice(0, 7), per = bajaPerMenos_(mesHoy, 2), perF = bajaPerMenos_(mesHoy, 1);
+  var recs = bajaRecepciones_(), bd = fsListar_("bdclientes", 20000);
+  var pagados = {}, rev = {};
+  recs.forEach(function (r) {
+    var cat = bajaCat_(r); if (cat !== "declaracion" && cat !== "facturacion") return;
+    var k = bajaPer_(r); if (!k || r.eliminado === true) return;
+    var est = r.pasarela && r.pasarela.estado, n = bajaNit_(r.nit), id = String(r.clienteId || "").trim();
+    var cuenta = (cat === "declaracion" && k >= per) || (cat === "facturacion" && k >= perF);
+    if (!cuenta || est === "rechazado") return;
+    if (est === "revision") { if (n) rev[n] = 1; return; }
+    if (n) pagados[n] = 1; if (id) pagados["id:" + id] = 1;
+  });
+  var activos = bd.filter(bajaEsActivo_), lista = [], enRevision = [];
+  activos.forEach(function (c) {
+    var n = bajaNit_(bajaCampo_(c, "nit").v), id = bajaCampo_(c, "codigoId").v;
+    if ((n && pagados[n]) || (id && pagados["id:" + id])) return;
+    var x = { docid: c._id, nombre: bajaCampo_(c, "nombre").v || bajaCampo_(c, "razon").v, nit: n, correo: bajaCampo_(c, "correo").v.toLowerCase(), fact: bajaEsFact_(c), antes: bajaCampo_(c, "estado").v, hEst: bajaCampo_(c, "estado").h };
+    if (n && rev[n]) enRevision.push(x); else lista.push(x);
+  });
+  lista.sort(function (a, b) { return a.nombre.localeCompare(b.nombre); });
+  var resumen = { per: per, perF: perF, activos: activos.length, recepciones: recs.length, baja: lista.length, enRevision: enRevision.length };
+  // Freno de seguridad
+  var frena = recs.length < 300 || activos.length < 20 || lista.length > activos.length * BAJA_MAX_PCT;
+  if (simular || frena) {
+    var t = (frena && !simular ? "⚠ La baja automática NO se hizo: saldrían de baja demasiados clientes (" + lista.length + " de " + activos.length + " activos) o no se pudieron leer las recepciones (" + recs.length + "). Revisa Control del mes y hazla a mano si corresponde.\n\n" : "Simulación: no se cambió nada.\n\n") +
+      "Declaración del período " + bajaPerTxt_(per) + " · facturación de " + bajaPerTxt_(perF) + "\nActivos: " + activos.length + " · saldrían de baja: " + lista.length + " · con pago en revisión (no se tocan): " + enRevision.length + "\n\n" +
+      lista.map(function (x, i) { return (i + 1) + ". " + x.nombre + " · NIT " + x.nit + " · " + (x.fact ? "facturación" : "declaración") + (x.correo ? "" : " · sin correo"); }).join("\n");
+    try { GmailApp.sendEmail(EMPRESA.correo, (frena && !simular ? "⚠ Baja automática detenida · " : "Simulación de baja automática · ") + bajaPerTxt_(perF), t, { name: "Panel NUMMEROS" }); } catch (e) { console.error(e); }
+    if (frena && !simular) { try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "baja_auto_detenida", nombre: "Baja automática " + bajaPerTxt_(perF), detalle: lista.length + " de " + activos.length + " activos; " + recs.length + " recepciones", porUid: "puente", porNombre: "Baja automática" }); } catch (e) {} }
+    resumen.frena = frena; resumen.lista = lista.map(function (x) { return x.nombre + " · " + x.nit; });
+    console.log(JSON.stringify(resumen));
+    return resumen;
+  }
+  // Marca el mes como hecho ANTES de empezar (así nunca se repite)
+  fsUpsert_("config/bajaAuto", { ultimoMes: mesHoy, ultimoISO: new Date().toISOString(), pendientes: [], enviados: 0, fallidos: [] });
+  var hechos = [], fallaron = [], correos = [], mesPago = bajaPerTxt_(perF).toLowerCase(), writes = [];
+  var raiz = "projects/" + PAS.proyecto + "/databases/(default)/documents/", ahoraISO = new Date().toISOString();
+  lista.forEach(function (x) {
+    var o = { _upd: Date.now() }, h = x.hEst || "Estado Usuario"; o[h] = BAJA_EST;
+    writes.push({ update: { name: raiz + "bdclientes/" + x.docid, fields: fsEnc_(o).mapValue.fields }, updateMask: { fieldPaths: [fsCampo_(h), "_upd"] }, currentDocument: { exists: true }, _x: x });
+    var perTxt = x.fact ? "facturación de " + bajaPerTxt_(perF) : "declaración de " + bajaPerTxt_(per);
+    writes.push({ update: { name: raiz + "bdlog/" + Utilities.getUuid().replace(/-/g, "").slice(0, 20), fields: fsEnc_({ fechaISO: ahoraISO, accion: "cambio_estado", nombre: x.nombre, estadoAnterior: x.antes, estadoNuevo: BAJA_EST, detalle: "Baja automática por no recepcionar " + perTxt, porUid: "puente", porNombre: "Baja automática" }).mapValue.fields } });
+  });
+  // Se guarda en tandas de 400 (cada tanda entra completa o no entra)
+  for (var w = 0; w < writes.length; w += 400) {
+    var tanda = writes.slice(w, w + 400), xs = tanda.filter(function (t) { return t._x; }).map(function (t) { return t._x; });
+    try { fsReq_(fsBase_() + ":commit", "post", { writes: tanda.map(function (t) { var c = {}; for (var k in t) if (k !== "_x") c[k] = t[k]; return c; }) }); xs.forEach(function (x) { hechos.push({ docid: x.docid, nombre: x.nombre, antes: x.antes }); }); }
+    catch (e) { xs.forEach(function (x) { fallaron.push(x.nombre); }); console.error(e); }
+  }
+  hechos.forEach(function (h) {
+    var x = lista.filter(function (l) { return l.docid === h.docid; })[0];
+    if (!x || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.correo) || correos.some(function (c) { return c.correo === x.correo; })) return;
+    var b = x.fact ? BAJA_TXT_FACT : BAJA_TXT_DECL;
+    var llenar = function (s) { return s.replace(/\{nombre\}/g, bajaPrimerNombre_(x.nombre)).replace(/\{cliente\}/g, x.nombre).replace(/\{nit\}/g, x.nit).replace(/\{mes\}/g, mesPago).replace(/\{periodo\}/g, bajaPerTxt_(per)); };
+    correos.push({ correo: x.correo, asunto: llenar(b.asunto), texto: llenar(b.texto) });
+  });
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "baja_masiva", nombre: "Baja automática · no pagaron " + bajaPerTxt_(perF), grupo: "auto", estadoAnterior: "", estadoNuevo: BAJA_EST, detalle: hechos.length + " clientes", lote: hechos, periodo: per, porUid: "puente", porNombre: "Baja automática" }); } catch (e) { console.error(e); }
+  fsUpsert_("config/bajaAuto", { pendientes: correos, total: correos.length, hechos: hechos.length, noSePudo: fallaron, resumen: JSON.stringify(resumen) });
+  bajaAutoCorreos();   // empieza a mandar los correos; si faltan, el activador de cada hora sigue
+  return { ok: true, hechos: hechos.length, correos: correos.length, fallaron: fallaron };
+}
+// Manda los correos pendientes de la última baja automática (por partes: cada hora sigue con los que falten)
+function bajaAutoCorreos() {
+  var lock = LockService.getScriptLock(); if (!lock.tryLock(1000)) return;
+  try {
+    var cfg = fsGet_("config/bajaAuto") || {}, pend = cfg.pendientes || [];
+    if (!pend.length) return;
+    var inl = {}, bC = logoBlob_("contax-logo.png", "contax.png"), bN = logoBlob_("nummeros-firma.png", "nummeros.png");
+    if (bC) inl.logoContax = bC; if (bN) inl.logoNummeros = bN;
+    var t0 = Date.now(), env = Number(cfg.enviados || 0), fall = cfg.fallidos || [], limite = false;
+    while (pend.length && Date.now() - t0 < 3 * 60 * 1000) {
+      var x = pend[0];
+      try {
+        GmailApp.sendEmail(x.correo, x.asunto, x.texto, { name: EMPRESA.nombre, replyTo: EMPRESA.correo, htmlBody: correoAvisoHTML_(x, !!bC, !!bN, []), inlineImages: inl });
+        env++; pend.shift();
+      } catch (e) {
+        var m = String(e && e.message || e);
+        if (/limit|límite|cuota|quota|too many|demasiad/i.test(m)) { limite = true; break; }
+        fall.push(x.correo + ": " + m.slice(0, 80)); pend.shift();
+      }
+    }
+    fsUpsert_("config/bajaAuto", { pendientes: pend, enviados: env, fallidos: fall.slice(-50) });
+    if (!pend.length) {
+      try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "correo_masivo", nombre: "baja_auto_" + (cfg.ultimoMes || ""), detalle: "Baja automática: correo de suspensión enviado a " + env + " clientes", porUid: "puente", porNombre: "Baja automática" }); } catch (e) {}
+      var r = {}; try { r = JSON.parse(cfg.resumen || "{}"); } catch (e) {}
+      var txt = "La baja automática del " + (cfg.ultimoMes || "") + "-01 terminó.\n\n" +
+        "Declaración del período " + (r.per ? bajaPerTxt_(r.per) : "") + " · facturación de " + (r.perF ? bajaPerTxt_(r.perF) : "") + "\n" +
+        "Clientes dados de baja: " + (cfg.hechos || 0) + " de " + (r.activos || "?") + " activos\n" +
+        "Con pago en revisión (no se tocaron): " + (r.enRevision || 0) + "\n" +
+        "Correos de suspensión enviados: " + env + (fall.length ? " · fallaron " + fall.length + ":\n" + fall.slice(0, 20).join("\n") : "") + "\n" +
+        ((cfg.noSePudo || []).length ? "\nNo se pudo dar de baja a: " + cfg.noSePudo.join("; ") + "\n" : "") +
+        "\nSi algo salió mal: Panel → Control del mes → No recepcionados → «↶ Deshacer última baja».";
+      try { GmailApp.sendEmail(EMPRESA.correo, "Baja automática hecha · " + (cfg.hechos || 0) + " clientes", txt, { name: "Panel NUMMEROS" }); } catch (e) { console.error(e); }
+    }
+  } finally { lock.releaseLock(); }
+}
