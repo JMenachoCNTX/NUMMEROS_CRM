@@ -1,4 +1,4 @@
-/* tablas.js · v163 · NUMMEROS Panel
+/* tablas.js · NUMMEROS (mismo archivo en el Panel `NUMMEROS_CRM/tablas.js` y en CONTROL `js/tablas.js`: si se cambia uno, copiar al otro)
    Todas las tablas del Panel: títulos oscuros (color de la barra de menú) y, como en Google Sheets,
    botón ▾ en cada título para ordenar A→Z / Z→A y filtrar por valores. Clic en el título = ordenar.
    Funciona solo: vigila la página y mejora cada tabla nueva (las vistas se vuelven a dibujar seguido).
@@ -8,9 +8,9 @@
 (function () {
   "use strict";
   const css = `
-  table:not(.rid-tabla) > thead > tr > th{background:#0B2B26 !important;color:#fff !important;border-bottom:1px solid #051F20 !important}
+  table:not(.rid-tabla) > thead > tr:not(.cn-grupos) > th{background:#0B2B26 !important;color:#fff !important;border-bottom:1px solid #051F20 !important}
   table:not(.rid-tabla) > thead > tr > th a{color:#DAF1DE}
-  html.dark table:not(.rid-tabla) > thead > tr > th{background:#051F20 !important}
+  html.dark table:not(.rid-tabla) > thead > tr:not(.cn-grupos) > th,:root[data-theme="oscuro"] table:not(.rid-tabla) > thead > tr:not(.cn-grupos) > th{background:#051F20 !important}
   th.tf-th{cursor:pointer;user-select:none;white-space:nowrap}
   th.tf-th:hover{background:#163832 !important}
   .tf-btn{display:inline-flex;align-items:center;justify-content:center;margin-left:6px;width:18px;height:18px;border-radius:5px;border:1px solid rgba(218,241,222,.35);background:transparent;color:#DAF1DE;font-size:10px;line-height:1;cursor:pointer;padding:0;vertical-align:middle}
@@ -68,9 +68,9 @@
     return a.localeCompare(b, "es", { numeric: true, sensitivity: "base" });
   }
 
-  function cabecera(t) {
-    const h = t.tHead; if (!h || h.rows.length !== 1) return null;
-    const r = h.rows[0]; if (!r.cells.length || [...r.cells].some(c => (c.colSpan || 1) > 1)) return null;
+  function cabecera(t) {   // la última fila de títulos (si hay una fila de grupos arriba, se usa la de abajo)
+    const h = t.tHead; if (!h || !h.rows.length) return null;
+    const r = h.rows[h.rows.length - 1]; if (!r.cells.length || [...r.cells].some(c => (c.colSpan || 1) > 1)) return null;
     return r;
   }
   function filasDe(t, n) {   // filas de datos: mismo número de celdas que los títulos
