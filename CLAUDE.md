@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v159; puente versión 66). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v160; puente versión 66). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -268,4 +268,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - Si se cambian las reglas de Control del mes (`paintControl` / `cmBajaMasiva` en app.js), cambiar también `bajaAuto_`.
 - **v158 · Control del mes:** tampoco cuenta como «no recepcionado» quien pagó, durante el mes de pago (el de la facturación), una declaración o facturación de un período atrasado (`cmMesLocal`); sale junto a los adelantados. Misma regla en la baja automática del puente.
 - **v159 · Ciclo corregido (Jhonny, 06/12/2026):** del 25 al 30 de cada mes se paga por adelantado la declaración de ESE mes y la facturación del SIGUIENTE. Control del mes con período P: el pago atrasado que cuenta es el hecho en el mes P (no el de la declaración P-1 ni la facturación P). La baja automática del día 1 del mes X revisa declaración X-1 y facturación X.
-
+- **v160 · Control del mes → No recepcionados:** columna «Último pago» (`cmUltimosPagos` / `cmUltPagoHTML`): fecha del último pago de cualquier servicio (fecha de pago del comprobante, o la de registro), hace cuántos días, servicio, período e importe. Busca por NIT o código de cliente en todas las recepciones válidas (`LT_TODOS`, sin el corte de fecha de `LT_DATA`); no cuenta DEUDOR, en revisión, rechazadas ni eliminadas.
