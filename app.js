@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "160";
+const APP_VERSION = "161";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -6446,8 +6446,8 @@ function cmActividadDias(decl) {
 const CM_BAJA_EST = "CLIENTE INACTIVO";
 const CM_BAJA_TXT_FACT = { asunto: "Suspensión de tu servicio de facturación en CONTAX", texto: "Estimado/a {nombre}:\n\nTe informamos que, al no haber renovado tu suscripción de facturación del mes de {mes}, procedimos con la suspensión del servicio de emisión de facturas y tu cuenta quedó como cliente inactivo.\n\nSi deseas reactivarlo, puedes pagar desde nuestra pasarela: https://nummerospanel.contaxbolivia.com/pagos.html?nit={nit}\nApenas registremos tu pago, reactivamos tu servicio.\n\nSi crees que se trata de un error, responde a este correo o escríbenos por WhatsApp.\n\nSaludos cordiales,\nEquipo CONTAX" };
 const CM_BAJA_TXT = { asunto: "Suspensión de tu servicio en CONTAX", texto: "Estimado/a {nombre}:\n\nTe informamos que, al no haber renovado tu suscripción del mes de {mes} (declaración del período {periodo}), procedimos con la suspensión del servicio y tu cuenta quedó como cliente inactivo.\n\nSi deseas reactivarlo, puedes pagar desde nuestra pasarela: https://nummerospanel.contaxbolivia.com/pagos.html?nit={nit}\nApenas registremos tu pago, reactivamos tu servicio.\n\nSi crees que se trata de un error, responde a este correo o escríbenos por WhatsApp.\n\nSaludos cordiales,\nEquipo CONTAX" };
-async function cmBajaMasiva(noRec, grp) {
-  const per = CM_UI.per, [y, m] = per.split("-").map(Number), perF = cmPerFact(per), esF = grp === "fact";
+async function cmBajaMasiva(noRec, grp, perArg) {
+  const per = perArg || CM_UI.per, [y, m] = per.split("-").map(Number), perF = cmPerFact(per), esF = grp === "fact";
   const mesPago = REC_MESES_CAP[m % 12].toLowerCase() + (m === 12 ? " " + (y + 1) : "");
   const base = esF ? CM_BAJA_TXT_FACT : CM_BAJA_TXT, perTxt = esF ? "facturación de " + recPeriodoTxt(perF) : "declaración de " + recPeriodoTxt(per);
   // Pagos del período que aún están en revisión en la pasarela (no cuentan como recepcionados, pero ya pagaron)
@@ -6589,6 +6589,32 @@ function cmUltPagoHTML(u) {
   const cat = { declaracion: "Declaración", facturacion: "Facturación", eeff: "Balance" }[recCatDe(r)] || (r.servicio || "Otro");
   return `<b class="mono">${escape(djFechaTxt(u.f))}</b> <span class="note" style="margin:0">(hace ${dias} día${dias === 1 ? "" : "s"})</span><div class="note" style="margin:0">${escape(cat)}${k ? " · " + escape(recPeriodoTxt(k)) : ""}${r.importe != null && r.importe !== "" ? " · Bs " + escape(String(r.importe)) : ""}</div>`;
 }
+// v161 · Quién no recepcionó en el período de declaración «per» (regla v159). La facturación que cuenta es la de cmPerFact(per).
+function cmCalc(per, activos, decl) {
+  const nitsRec = new Set(decl.filter(r => recPeriodoKey(r) === per).map(r => fiNit(r.nit)).filter(Boolean));
+  // Facturación: se recepciona por el mes siguiente al de declaración (el mes en curso)
+  const perF = cmPerFact(per);
+  const nitsFact = new Set(LT_DATA.filter(r => recCatDe(r) === "facturacion" && recPeriodoKey(r) === perF).map(r => fiNit(r.nit)).filter(Boolean));
+  // Cuenta como recepcionado si pagó cualquiera de los dos (así nadie se da de baja por error)
+  // v152 · También cuenta como al día quien ya tiene recepcionado un mes POSTERIOR (riders nuevos con «Activación en Yango» del mes siguiente,
+  // o pagos por adelantado). Se reconoce por NIT o por código de cliente (los riders pueden recepcionarse antes de tener NIT).
+  const idsRec = new Set(), posterior = new Set();
+  LT_DATA.forEach(r => {
+    const cat = recCatDe(r), k = recPeriodoKey(r); if (!k || (cat !== "declaracion" && cat !== "facturacion")) return;
+    const n = fiNit(r.nit), id = String(r.clienteId || "").trim();
+    if ((cat === "declaracion" && k === per) || (cat === "facturacion" && k === perF)) { if (id) idsRec.add(id); }
+    else if ((cat === "declaracion" && k > per) || (cat === "facturacion" && k > perF)) { if (n) posterior.add(n); if (id) posterior.add("id:" + id); }
+    // v159 · Del 25 al 30 del mes del período se paga por adelantado (declaración de ese mes + facturación del siguiente).
+    // También cuenta quien pagó en ese mes una declaración o facturación ATRASADA (ej. en diciembre pagó la de marzo),
+    // pero no el pago tardío del ciclo anterior (declaración del mes anterior / facturación de este mes).
+    else if (r.fechaISO && cmMesLocal(r.fechaISO) === per && !((cat === "declaracion" && k === cmPerAnt(per)) || (cat === "facturacion" && k === per))) { if (n) posterior.add(n); if (id) posterior.add("id:" + id); }
+  });
+  const alDia = c => { const n = fiNit(bdV(c, "nit")), id = String(bdV(c, "codigoId") || "").trim(); return (n && (nitsRec.has(n) || nitsFact.has(n))) || (id && idsRec.has(id)); };
+  const yaPosterior = c => { const n = fiNit(bdV(c, "nit")), id = String(bdV(c, "codigoId") || "").trim(); return (n && posterior.has(n)) || (id && posterior.has("id:" + id)); };
+  const adelantados = activos.filter(c => !alDia(c) && yaPosterior(c));
+  const noRec = activos.filter(c => !alDia(c) && !yaPosterior(c));
+  return { perF, adelantados, noRec };
+}
 function paintControl() {
   const decl = LT_DATA.filter(r => recCatDe(r) === "declaracion");
   const periodos = [...new Set(decl.map(recPeriodoKey).filter(Boolean))].sort().reverse();
@@ -6599,47 +6625,32 @@ function paintControl() {
     CM_UI.per = desde.find(k => k < hoyKey) || desde[desde.length - 1] || periodos[0] || "";
   }
   const delPer = decl.filter(r => recPeriodoKey(r) === CM_UI.per);
-  const nitsRec = new Set(delPer.map(r => fiNit(r.nit)).filter(Boolean));
   const activos = BD.filter(bdIsActivo);
-  // Facturación: se recepciona por el mes siguiente al de declaración (el mes en curso)
-  const perF = cmPerFact(CM_UI.per);
-  const nitsFact = new Set(LT_DATA.filter(r => recCatDe(r) === "facturacion" && recPeriodoKey(r) === perF).map(r => fiNit(r.nit)).filter(Boolean));
-  // Cuenta como recepcionado si pagó cualquiera de los dos (así nadie se da de baja por error)
-  // v152 · También cuenta como al día quien ya tiene recepcionado un mes POSTERIOR (riders nuevos con «Activación en Yango» del mes siguiente,
-  // o pagos por adelantado). Se reconoce por NIT o por código de cliente (los riders pueden recepcionarse antes de tener NIT).
-  const idsRec = new Set(), posterior = new Set();
-  LT_DATA.forEach(r => {
-    const cat = recCatDe(r), k = recPeriodoKey(r); if (!k || (cat !== "declaracion" && cat !== "facturacion")) return;
-    const n = fiNit(r.nit), id = String(r.clienteId || "").trim();
-    if ((cat === "declaracion" && k === CM_UI.per) || (cat === "facturacion" && k === perF)) { if (id) idsRec.add(id); }
-    else if ((cat === "declaracion" && k > CM_UI.per) || (cat === "facturacion" && k > perF)) { if (n) posterior.add(n); if (id) posterior.add("id:" + id); }
-    // v159 · Del 25 al 30 del mes del período se paga por adelantado (declaración de ese mes + facturación del siguiente).
-    // También cuenta quien pagó en ese mes una declaración o facturación ATRASADA (ej. en diciembre pagó la de marzo),
-    // pero no el pago tardío del ciclo anterior (declaración del mes anterior / facturación de este mes).
-    else if (r.fechaISO && cmMesLocal(r.fechaISO) === CM_UI.per && !((cat === "declaracion" && k === cmPerAnt(CM_UI.per)) || (cat === "facturacion" && k === CM_UI.per))) { if (n) posterior.add(n); if (id) posterior.add("id:" + id); }
-  });
-  const alDia = c => { const n = fiNit(bdV(c, "nit")), id = String(bdV(c, "codigoId") || "").trim(); return (n && (nitsRec.has(n) || nitsFact.has(n))) || (id && idsRec.has(id)); };
-  const yaPosterior = c => { const n = fiNit(bdV(c, "nit")), id = String(bdV(c, "codigoId") || "").trim(); return (n && posterior.has(n)) || (id && posterior.has("id:" + id)); };
-  const adelantados = activos.filter(c => !alDia(c) && yaPosterior(c));
-  const noRec = activos.filter(c => !alDia(c) && !yaPosterior(c));
-  const noRecFact = noRec.filter(c => bdSuscDe(c) === SUSC_FACT), noRecDecl = noRec.filter(c => bdSuscDe(c) !== SUSC_FACT);
-  const recActivos = activos.length - noRec.length;
+  const C = cmCalc(CM_UI.per, activos, decl), perF = C.perF, adelantados = C.adelantados, noRec = C.noRec;
+  const noRecDecl = noRec.filter(c => bdSuscDe(c) !== SUSC_FACT);
+  // v161 · Facturación con su propio mes (F). Regla v159: facturación de F ↔ período de declaración F-1.
+  const factOpc = [...new Set(LT_DATA.filter(r => recCatDe(r) === "facturacion").map(recPeriodoKey).concat(periodos.map(cmPerFact), [hoyKey]))]
+    .filter(k => k && k >= cmPerFact(LISTA_CORTE.declaracionDesdePeriodo) && k <= cmPerFact(hoyKey)).sort().reverse();
+  if (!CM_UI.fac || factOpc.indexOf(CM_UI.fac) < 0) CM_UI.fac = factOpc.indexOf(hoyKey) >= 0 ? hoyKey : (factOpc[0] || hoyKey);
+  const CF = cmCalc(cmPerAnt(CM_UI.fac), activos, decl), noRecFact = CF.noRec.filter(c => bdSuscDe(c) === SUSC_FACT);
+  const recActivos = activos.length - noRecDecl.length - noRecFact.length;
   const enCorte = CM_UI.per >= LISTA_CORTE.declaracionDesdePeriodo || delPer.some(r => r.origen !== "importado");
   const pend = delPer.filter(r => djEstado(r) !== "terminado");
   // Por plataforma
   const plat = {};
   activos.forEach(c => cmPlataforma(bdV(c, "brinda")).forEach(p => { plat[p] = plat[p] || { act: 0, no: 0 }; plat[p].act++; }));
-  noRec.forEach(c => cmPlataforma(bdV(c, "brinda")).forEach(p => { plat[p].no++; }));
+  noRecDecl.concat(noRecFact).forEach(c => cmPlataforma(bdV(c, "brinda")).forEach(p => { plat[p].no++; }));
   // Por persona
   const cuenta = campo => { const o = {}; delPer.forEach(r => { const k = String(r[campo] || "").trim().toUpperCase(); if (k) o[k] = (o[k] || 0) + 1; }); return Object.entries(o).sort((a, b) => b[1] - a[1]); };
   const q = CM_UI.q.toLowerCase();
-  const tabs = [["resumen", "Resumen"], ["norec", `No recepcionados (${noRec.length})`], ["pend", `Pendientes y vencimientos (${enCorte ? pend.length : "—"})`], ["persona", "Por persona"], ["lista", `Lista de recepción (${delPer.length})`]];
+  const tabs = [["resumen", "Resumen"], ["norec", `No recepcionados · Declaración (${noRecDecl.length})`], ["norecf", `No recepcionados · Facturación (${noRecFact.length})`], ["pend", `Pendientes y vencimientos (${enCorte ? pend.length : "—"})`], ["persona", "Por persona"], ["lista", `Lista de recepción (${delPer.length})`]];
   let body = "";
   if (CM_UI.tab === "resumen") {
     body = `<div class="kpis">
       <div class="kpi"><div class="n">${activos.length}</div><div class="l">Clientes activos</div></div>
       <div class="kpi"><div class="n" style="color:var(--ok)">${recActivos}</div><div class="l">Activos que recepcionaron</div></div>
-      <div class="kpi cm-go" data-tab="norec" style="cursor:pointer"><div class="n" style="color:var(--danger)">${noRec.length}</div><div class="l">Activos sin recepcionar</div></div>
+      <div class="kpi cm-go" data-tab="norec" style="cursor:pointer"><div class="n" style="color:var(--danger)">${noRecDecl.length}</div><div class="l">Sin recepcionar · declaración ${escape(recPeriodoTxt(CM_UI.per))}</div></div>
+      <div class="kpi cm-go" data-tab="norecf" style="cursor:pointer"><div class="n" style="color:var(--danger)">${noRecFact.length}</div><div class="l">Sin recepcionar · facturación ${escape(recPeriodoTxt(CM_UI.fac))}</div></div>
       <div class="kpi"><div class="n">${delPer.length}</div><div class="l">Total recepción del período</div></div>
       <div class="kpi cm-go" data-tab="pend" style="cursor:pointer"><div class="n" style="color:var(--warn)">${enCorte ? pend.length : "—"}</div><div class="l">Faltantes a declarar</div></div>
     </div>
@@ -6648,14 +6659,14 @@ function paintControl() {
       ${Object.keys(plat).sort((a, b) => plat[b].act - plat[a].act).map(k => `<tr><td><b>${k}</b></td><td class="mono" style="text-align:right">${plat[k].act}</td><td class="mono" style="text-align:right;color:var(--danger)">${plat[k].no}</td></tr>`).join("")}
     </tbody></table>
     <p class="note">"Activos" = clientes con estado ACTIVO en la Base de Datos. Un cliente que trabaja para varias plataformas cuenta en cada una.</p>`;
-  } else if (CM_UI.tab === "norec") {
-    const esF = CM_UI.grp === "fact", grpL = esF ? noRecFact : noRecDecl;
+  } else if (CM_UI.tab === "norec" || CM_UI.tab === "norecf") {
+    const esF = CM_UI.tab === "norecf", grpL = esF ? noRecFact : noRecDecl, perAt = esF ? cmPerAnt(CM_UI.fac) : CM_UI.per;
+    const adel = (esF ? CF.adelantados : adelantados).filter(c => (bdSuscDe(c) === SUSC_FACT) === esF);
     const list = grpL.filter(c => fijoOk(bdV(c, "nit"))).filter(c => !q || [bdV(c, "nombre"), bdV(c, "razon"), bdV(c, "nit"), bdV(c, "celular"), bdV(c, "codigoId")].join(" ").toLowerCase().includes(q))
       .sort((a, b) => (bdV(a, "nombre") || bdV(a, "razon")).localeCompare(bdV(b, "nombre") || bdV(b, "razon")));
     const ultPago = cmUltimosPagos();
     const wa = cel => { const d = fiNit(cel); return d ? `https://wa.me/${d.length === 8 ? "591" + d : d}` : ""; };
-    body = `<div style="display:flex;gap:6px;margin:0 0 8px;flex-wrap:wrap"><button class="mini cm-grp" data-g="decl" style="${esF ? "" : "background:var(--accent);color:#fff"}">Suscriptores de declaración (${noRecDecl.length})</button><button class="mini cm-grp" data-g="fact" style="${esF ? "background:var(--accent);color:#fff" : ""}">Suscriptores de facturación (${noRecFact.length})</button></div>
-      <p class="note" style="margin:0 0 10px">${esF ? `Suscriptores de <b>facturación</b> ACTIVOS que no recepcionaron la facturación de <b>${escape(recPeriodoTxt(perF))}</b> (se paga el mes en curso).` : `Suscriptores de <b>declaración</b> ACTIVOS que no recepcionaron la declaración de <b>${escape(recPeriodoTxt(CM_UI.per))}</b>.`} Toca el celular para escribirles por WhatsApp.${adelantados.length ? `<br>No se incluyen <b>${adelantados.length}</b> que ya tienen recepcionado un mes posterior (riders nuevos con su «Activación en Yango» o pagos por adelantado) o que pagaron en ${escape(recPeriodoTxt(CM_UI.per).toLowerCase())} un mes atrasado: <span title="${escape(adelantados.map(c => bdV(c, "nombre") || bdV(c, "razon")).join(", "))}" style="cursor:help;text-decoration:underline dotted">ver nombres</span>.` : ""}</p>
+    body = `<p class="note" style="margin:0 0 10px">${esF ? `Suscriptores de <b>facturación</b> ACTIVOS que no recepcionaron la facturación de <b>${escape(recPeriodoTxt(CM_UI.fac))}</b> (ni la declaración de ${escape(recPeriodoTxt(perAt))}).` : `Suscriptores de <b>declaración</b> ACTIVOS que no recepcionaron la declaración de <b>${escape(recPeriodoTxt(CM_UI.per))}</b> (ni la facturación de ${escape(recPeriodoTxt(perF))}).`} Toca el celular para escribirles por WhatsApp.${adel.length ? `<br>No se incluyen <b>${adel.length}</b> que ya tienen recepcionado un mes posterior (riders nuevos con su «Activación en Yango» o pagos por adelantado) o que pagaron en ${escape(recPeriodoTxt(perAt).toLowerCase())} un mes atrasado: <span title="${escape(adel.map(c => bdV(c, "nombre") || bdV(c, "razon")).join(", "))}" style="cursor:help;text-decoration:underline dotted">ver nombres</span>.` : ""}</p>
       <div style="display:flex;gap:8px;margin:0 0 10px;flex-wrap:wrap"><input id="cm_q" placeholder="Buscar…" value="${escape(CM_UI.q)}" style="flex:1;min-width:200px"><button class="mini" id="cm_copycel">📋 Copiar celulares</button>${isAdmin() ? `<button class="btn" id="cm_baja" style="background:var(--danger);border-color:var(--danger);padding:6px 12px" ${grpL.length ? "" : "disabled"}>⛔ Dar de baja a estos ${grpL.length} (${esF ? "facturación" : "declaración"})</button><button class="mini" id="cm_deshacer" title="Vuelve al estado anterior a los de la última baja masiva">↶ Deshacer última baja</button>` : ""}</div>
       <div style="overflow:auto"><table style="font-size:13px"><thead><tr><th>#</th><th>Cliente</th><th>NIT</th><th>Celular</th><th>Brinda servicios a</th><th>Último pago</th><th>Vence</th></tr></thead><tbody>
       ${list.map((c, i) => { const v = cmVencimiento(bdV(c, "nit"), CM_UI.per); const cel = bdV(c, "celular"); return `<tr><td class="mono">${i + 1}</td><td><b>${escape(bdV(c, "nombre") || bdV(c, "razon"))}</b>${fichaOjo(bdV(c, "nit"))}${bdV(c, "codigoId") ? `<div class="note" style="margin:0">ID ${escape(bdV(c, "codigoId"))}</div>` : ""}</td><td class="mono">${escape(bdV(c, "nit"))} <button class="mini cm-pas" type="button" data-v="${escape(pasarelaUrl(bdV(c, "nit")))}" title="Copiar enlace de la pasarela con su NIT">🔗</button></td><td>${cel ? `<a href="${wa(cel)}" target="_blank" rel="noopener">${escape(cel)}</a>` : "—"}</td><td>${escape(bdV(c, "brinda") || "—")}</td><td>${cmUltPagoHTML(ultPago(c))}</td><td class="mono">${v ? "día " + v.dia : "—"}</td></tr>`; }).join("") || `<tr><td colspan="7" class="note">¡Todos los activos recepcionaron! 🎉</td></tr>`}
@@ -6686,18 +6697,19 @@ function paintControl() {
       </tbody></table></div>`;
   }
   el("v-control").innerHTML = `<h1>Control del mes</h1>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px"><label style="margin:0">Período a declarar:</label>
-      <select id="cm_per">${periodos.map(k => `<option value="${k}" ${k === CM_UI.per ? "selected" : ""}>${recPeriodoTxt(k)}</option>`).join("") || `<option>Sin datos</option>`}</select>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px">${CM_UI.tab === "norecf"
+      ? `<label style="margin:0">Mes de facturación:</label><select id="cm_fac">${factOpc.map(k => `<option value="${k}" ${k === CM_UI.fac ? "selected" : ""}>${recPeriodoTxt(k)}</option>`).join("")}</select>`
+      : `<label style="margin:0">Período a declarar:</label><select id="cm_per">${periodos.map(k => `<option value="${k}" ${k === CM_UI.per ? "selected" : ""}>${recPeriodoTxt(k)}</option>`).join("") || `<option>Sin datos</option>`}</select>`}
       <button class="mini" id="cm_reload">↻ Actualizar</button></div>
     <div class="subtabs" id="cmtabs">${tabs.map(([k, l]) => `<button class="subtab ${CM_UI.tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>${body}`;
   const V = el("v-control");
   V.querySelectorAll("#cmtabs .subtab, .cm-go").forEach(b => b.onclick = () => { CM_UI.tab = b.dataset.tab; CM_UI.q = ""; paintControl(); });
-  el("cm_per").onchange = e => { CM_UI.per = e.target.value; paintControl(); };
+  if (el("cm_per")) el("cm_per").onchange = e => { CM_UI.per = e.target.value; paintControl(); };
+  if (el("cm_fac")) el("cm_fac").onchange = e => { CM_UI.fac = e.target.value; paintControl(); };
   el("cm_reload").onclick = async () => { await ltLoad(true); paintControl(); };
   if (el("cm_q")) el("cm_q").oninput = e => { CM_UI.q = e.target.value; clearTimeout(CM_UI._t); CM_UI._t = setTimeout(() => { paintControl(); const x = el("cm_q"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 250); };
-  if (el("cm_baja")) el("cm_baja").onclick = () => cmBajaMasiva(CM_UI.grp === "fact" ? noRecFact : noRecDecl, CM_UI.grp === "fact" ? "fact" : "decl");
+  if (el("cm_baja")) el("cm_baja").onclick = () => (CM_UI.tab === "norecf" ? cmBajaMasiva(noRecFact, "fact", cmPerAnt(CM_UI.fac)) : cmBajaMasiva(noRecDecl, "decl", CM_UI.per));
   document.querySelectorAll(".cm-pas").forEach(b => b.onclick = () => { try { navigator.clipboard.writeText(b.dataset.v); b.textContent = "✓"; setTimeout(() => { b.textContent = "🔗"; }, 1200); } catch (e) {} });
-  document.querySelectorAll(".cm-grp").forEach(b => b.onclick = () => { CM_UI.grp = b.dataset.g; paintControl(); });
   if (el("cm_deshacer")) el("cm_deshacer").onclick = () => cmDeshacerBaja();
   if (el("cm_copycel")) el("cm_copycel").onclick = () => { try { navigator.clipboard.writeText(el("cm_cels").textContent); el("cm_copycel").textContent = "✓ Copiados"; } catch (e) {} };
   V.querySelectorAll(".cm-dj").forEach(tr => tr.onclick = () => openDDJJ(LT_DATA.find(x => x.id === tr.dataset.id), paintControl));
