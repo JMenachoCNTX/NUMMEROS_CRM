@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "161";
+const APP_VERSION = "162";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -4264,40 +4264,55 @@ async function registrarEgreso() {
 // ---------- DASHBOARD ----------
 async function renderDashboard() {
   el("v-dashboard").innerHTML = `<h1>Dashboard</h1><p class="lead"><span class="cx-spin"></span> Cargando…</p>`;
-  await recepLoad();
+  try { DASH_ALL = (await recSync()).filter(recValida); } catch (e) { await recepLoad(); DASH_ALL = RECEP.slice(); }
   try { await ltLoad(); } catch (e) {}
   paintDashboard();
 }
+// v162 · Filtro del dashboard: un mes ("AAAA-MM") o una gestión completa ("gAAAA"). Por defecto, el mes en curso.
+let DASH_ALL = [];
+const DASH_UI = { sel: "" };
 // Quien no tiene acceso a Reportes financieros ve el mismo dashboard pero solo con cantidades (sin importes)
 function paintDashboard() {
   const verBs = canSeeView("repfinanzas");
-  const total = RECEP.length;
   const hoy = new Date(), mesAct = hoy.getFullYear() + "-" + String(hoy.getMonth() + 1).padStart(2, "0");
   const fLocal = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); };
-  const delMes = RECEP.filter(r => fLocal(r.fechaISO) === mesAct);
+  const ALL = DASH_ALL.length ? DASH_ALL : RECEP;
+  const mesesTodos = [...new Set(ALL.map(r => fLocal(r.fechaISO)).filter(Boolean).concat([mesAct]))].sort().reverse();
+  const anios = [...new Set(mesesTodos.map(k => k.slice(0, 4)))];
+  if (!DASH_UI.sel || (DASH_UI.sel[0] === "g" ? anios.indexOf(DASH_UI.sel.slice(1)) < 0 : mesesTodos.indexOf(DASH_UI.sel) < 0)) DASH_UI.sel = mesAct;
+  const esGest = DASH_UI.sel[0] === "g", anio = esGest ? DASH_UI.sel.slice(1) : DASH_UI.sel.slice(0, 4);
+  const selTxt = esGest ? "la gestión " + anio : recPeriodoTxt(DASH_UI.sel);
+  const enSel = r => { const k = fLocal(r.fechaISO); return esGest ? k.slice(0, 4) === anio : k === DASH_UI.sel; };
+  const BASE = ALL.filter(enSel), total = BASE.length;
+  const delMes = BASE;
   const suma = l => l.reduce((a, r) => a + (Number(r.importe) || 0), 0);
   const cat = r => { const c = recCatDe(r); return c === "declaracion" ? "Declaraciones" : c === "eeff" ? "Estados financieros" : c === "facturacion" ? "Facturación" : c === "tramite" ? "Trámites" : "Otros"; };
-  const porCat = {}; RECEP.forEach(r => { const k = cat(r); porCat[k] = porCat[k] || { n: 0, m: 0 }; porCat[k].n++; porCat[k].m += Number(r.importe) || 0; });
-  const meses = {}; RECEP.forEach(r => { const k = fLocal(r.fechaISO); if (k) { meses[k] = meses[k] || { n: 0, m: 0 }; meses[k].n++; meses[k].m += Number(r.importe) || 0; } });
-  const mesesK = Object.keys(meses).sort().slice(-6);
+  const porCat = {}; BASE.forEach(r => { const k = cat(r); porCat[k] = porCat[k] || { n: 0, m: 0 }; porCat[k].n++; porCat[k].m += Number(r.importe) || 0; });
+  // Ingresos por mes: todos los meses de la gestión elegida (el mes elegido resaltado)
+  const meses = {}; ALL.forEach(r => { const k = fLocal(r.fechaISO); if (k && k.slice(0, 4) === anio) { meses[k] = meses[k] || { n: 0, m: 0 }; meses[k].n++; meses[k].m += Number(r.importe) || 0; } });
+  const mesesK = Object.keys(meses).sort();
+  const gestN = ALL.filter(r => fLocal(r.fechaISO).slice(0, 4) === anio);
   const val = k => verBs ? meses[k].m : meses[k].n;
   const maxMes = Math.max(1, ...mesesK.map(val));
   const porAt = {}; delMes.forEach(r => { const k = String(r.atencion || "—").toUpperCase(); porAt[k] = (porAt[k] || 0) + 1; });
   // Avance de las listas de trabajo
   const LT = LT_DATA || [];
-  const decl = LT.filter(r => enListaTrabajo(r, "declaracion"));
+  const decl = LT.filter(r => enListaTrabajo(r, "declaracion") && enSel(r));
   const dEst = k => decl.filter(r => djGrupo(djEstado(r)) === k).length;
-  const eeff = LT.filter(r => enListaTrabajo(r, "eeff"));
-  const fact = LT.filter(r => recCatDe(r) === "facturacion" && recPeriodoKey(r) === mesAct);
+  const eeff = LT.filter(r => enListaTrabajo(r, "eeff") && enSel(r));
+  const fact = LT.filter(r => recCatDe(r) === "facturacion" && (esGest ? String(recPeriodoKey(r)).slice(0, 4) === anio : recPeriodoKey(r) === DASH_UI.sel));
   const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
   const barra = (lbl, a, b, color) => `<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><span>${lbl}</span><b class="mono">${a} / ${b}</b></div><div style="height:10px;background:var(--panel2);border-radius:20px;overflow:hidden"><i style="display:block;height:100%;width:${pct(a, b)}%;background:${color || "var(--accent)"};border-radius:20px"></i></div></div>`;
   const kpi = (n, l, c) => `<div class="kpi"><div class="n"${c ? ` style="color:${c}"` : ""}>${n}</div><div class="l">${l}</div></div>`;
   el("v-dashboard").innerHTML = `<h1>Dashboard</h1><p class="lead">Cómo vamos: recepciones y avance del trabajo del equipo${verBs ? "" : " (sin importes)"}.</p>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px"><label style="margin:0;font-weight:600">Ver:</label>
+      <select id="dash_sel">${anios.map(a => `<optgroup label="Gestión ${a}"><option value="g${a}" ${DASH_UI.sel === "g" + a ? "selected" : ""}>Toda la gestión ${a}</option>${mesesTodos.filter(k => k.slice(0, 4) === a).map(k => `<option value="${k}" ${DASH_UI.sel === k ? "selected" : ""}>${recPeriodoTxt(k)}${k === mesAct ? " (este mes)" : ""}</option>`).join("")}</optgroup>`).join("")}</select>
+      <span class="note" style="margin:0">Las recepciones se cuentan por la fecha en que se registraron.</span></div>
     <div class="kpis">
-      ${kpi(total, "Recepcionados en la gestión")}
-      ${kpi(delMes.length, "Recepciones este mes")}
-      ${verBs ? kpi(money(suma(RECEP)), "Ingresos de la gestión") : ""}
-      ${verBs ? kpi(money(suma(delMes)), "Ingresos este mes", "var(--green)") : ""}
+      ${kpi(total, "Recepciones en " + selTxt)}
+      ${esGest ? "" : kpi(gestN.length, "Recepciones en la gestión " + anio)}
+      ${verBs ? kpi(money(suma(BASE)), "Ingresos en " + selTxt, "var(--green)") : ""}
+      ${verBs && !esGest ? kpi(money(suma(gestN)), "Ingresos de la gestión " + anio) : ""}
       ${kpi(dEst("pendiente"), "Declaraciones pendientes", "var(--warn)")}
       ${kpi(dEst("en_proceso"), "Declaraciones en proceso")}
       ${kpi(dEst("entregado"), "Declaraciones terminadas", "var(--ok)")}
@@ -4306,22 +4321,24 @@ function paintDashboard() {
       <div class="formcard" style="max-width:none"><h3 style="margin:0 0 12px">Avance del trabajo</h3>
         ${barra("Declaraciones terminadas", dEst("entregado"), decl.length)}
         ${barra("Estados financieros entregados", eeff.filter(r => r.estadoTrabajo === "entregado").length, eeff.length)}
-        ${barra("Facturación del mes · facturados", fact.filter(r => r.estadoFactura === "facturado").length, fact.length)}
+        ${barra(esGest ? "Facturación de la gestión · facturados" : "Facturación de " + recPeriodoTxt(DASH_UI.sel) + " · facturados", fact.filter(r => r.estadoFactura === "facturado").length, fact.length)}
       </div>
-      <div class="formcard" style="max-width:none"><h3 style="margin:0 0 12px">${verBs ? "Ingresos por mes" : "Recepciones por mes"}</h3>
-        ${mesesK.length ? mesesK.map(k => `<div style="display:flex;align-items:center;gap:10px;margin-bottom:9px"><span class="mono" style="width:62px;color:var(--muted)">${k}</span><span style="flex:1;height:10px;background:var(--panel2);border-radius:20px;overflow:hidden"><i style="display:block;height:100%;width:${Math.round(val(k) / maxMes * 100)}%;background:var(--accent);border-radius:20px"></i></span><span class="mono" style="width:${verBs ? 120 : 50}px;text-align:right">${verBs ? money(meses[k].m) : meses[k].n}</span></div>`).join("") : '<div class="note">Aún no hay datos.</div>'}
+      <div class="formcard" style="max-width:none"><h3 style="margin:0 0 12px">${verBs ? "Ingresos por mes" : "Recepciones por mes"} · gestión ${anio}</h3>
+        ${mesesK.length ? mesesK.map(k => `<div class="dash-mes" data-k="${k}" title="Ver ${recPeriodoTxt(k)}" style="display:flex;align-items:center;gap:10px;margin-bottom:9px;cursor:pointer;${k === DASH_UI.sel ? "font-weight:700" : ""}"><span class="mono" style="width:90px;color:${k === DASH_UI.sel ? "var(--accent)" : "var(--muted)"}">${recPeriodoTxt(k)}</span><span style="flex:1;height:10px;background:var(--panel2);border-radius:20px;overflow:hidden"><i style="display:block;height:100%;width:${Math.round(val(k) / maxMes * 100)}%;background:${k === DASH_UI.sel || esGest ? "var(--accent)" : "#8EB69B"};border-radius:20px"></i></span><span class="mono" style="width:${verBs ? 120 : 50}px;text-align:right">${verBs ? money(meses[k].m) : meses[k].n}</span></div>`).join("") : '<div class="note">Aún no hay datos.</div>'}
       </div>
     </div>
     <div class="grid2" style="gap:16px;align-items:start">
-      <div class="formcard" style="max-width:none"><h3 style="margin:0 0 12px">Por servicio</h3>
+      <div class="formcard" style="max-width:none"><h3 style="margin:0 0 12px">Por servicio · ${escape(selTxt)}</h3>
         <table><thead><tr><th>Servicio</th><th style="text-align:right">Cantidad</th>${verBs ? '<th style="text-align:right">Ingresos</th>' : ""}</tr></thead><tbody>${Object.keys(porCat).sort((a, b) => porCat[b].n - porCat[a].n).map(k => `<tr><td>${escape(k)}</td><td class="mono" style="text-align:right">${porCat[k].n}</td>${verBs ? `<td class="mono" style="text-align:right">${money(porCat[k].m)}</td>` : ""}</tr>`).join("") || '<tr><td class="note" colspan="3">Sin datos</td></tr>'}</tbody></table>
       </div>
-      <div class="formcard" style="max-width:none"><h3 style="margin:0 0 12px">Recepciones del mes por persona</h3>
-        <table><tbody>${Object.entries(porAt).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<tr><td>${escape(k)}</td><td class="mono" style="text-align:right">${n}</td></tr>`).join("") || '<tr><td class="note">Sin recepciones este mes</td></tr>'}</tbody></table>
+      <div class="formcard" style="max-width:none"><h3 style="margin:0 0 12px">Recepciones por persona · ${escape(selTxt)}</h3>
+        <table><tbody>${Object.entries(porAt).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<tr><td>${escape(k)}</td><td class="mono" style="text-align:right">${n}</td></tr>`).join("") || '<tr><td class="note">Sin recepciones en ${escape(selTxt)}</td></tr>'}</tbody></table>
       </div>
     </div>
     <div class="formcard" style="max-width:none;margin-top:16px" id="dash-fases"><p class="note"><span class="cx-spin"></span> Cargando balances por fase…</p></div>`;
   eeffFasesBloque("dash-fases", verBs);
+  if (el("dash_sel")) el("dash_sel").onchange = e => { DASH_UI.sel = e.target.value; paintDashboard(); };
+  document.querySelectorAll("#v-dashboard .dash-mes").forEach(d => d.onclick = () => { DASH_UI.sel = d.dataset.k; paintDashboard(); });
 }
 
 // ---------- LISTAS (Declaraciones / Trámites / EEFF) ----------

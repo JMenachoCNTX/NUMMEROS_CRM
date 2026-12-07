@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v161; puente versión 66). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v162; puente versión 66). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -270,3 +270,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **v159 · Ciclo corregido (Jhonny, 06/12/2026):** del 25 al 30 de cada mes se paga por adelantado la declaración de ESE mes y la facturación del SIGUIENTE. Control del mes con período P: el pago atrasado que cuenta es el hecho en el mes P (no el de la declaración P-1 ni la facturación P). La baja automática del día 1 del mes X revisa declaración X-1 y facturación X.
 - **v160 · Control del mes → No recepcionados:** columna «Último pago» (`cmUltimosPagos` / `cmUltPagoHTML`): fecha del último pago de cualquier servicio (fecha de pago del comprobante, o la de registro), hace cuántos días, servicio, período e importe. Busca por NIT o código de cliente en todas las recepciones válidas (`LT_TODOS`, sin el corte de fecha de `LT_DATA`); no cuenta DEUDOR, en revisión, rechazadas ni eliminadas.
 - **v161 · Control del mes: dos pestañas de No recepcionados.** «No recepcionados · Declaración» usa el filtro «Período a declarar» (P) y «No recepcionados · Facturación» tiene su propio filtro «Mes de facturación» (F, por defecto el mes en curso). La regla es la misma de v159 (`cmCalc(per, activos, decl)`): la pestaña de facturación con mes F calcula con el período P = F-1. Se quitaron los botones de grupo (`CM_UI.grp`). La baja masiva recibe el período de su pestaña (`cmBajaMasiva(lista, grp, per)`).
+- **v162 · Dashboard por mes:** selector «Ver» (`DASH_UI.sel`: «AAAA-MM» o «gAAAA» = toda la gestión; por defecto el mes en curso). Lee todas las recepciones válidas (`DASH_ALL`, no depende de la gestión elegida en Recepción) y filtra por la fecha de registro: cuadros, Por servicio, Por persona y Avance del trabajo (declaraciones y EEFF recepcionados en ese mes; facturación del período elegido). «Ingresos por mes» muestra los meses de esa gestión; clic en un mes lo elige.
