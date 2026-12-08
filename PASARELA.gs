@@ -2047,7 +2047,75 @@ function sistemaHandle_(d) {
   if (!clave || String(d.key || "") !== clave) return { ok: false, error: "Clave de conexión incorrecta. Cópiala del panel NUMMEROS (Configuración → Conexiones)." };
   if (d.action === "sis_eeff") return sistemaEeff_();
   if (d.action === "sis_estado") return sistemaEstado_(d);
+  if (d.action === "sis_ia_probar") return sistemaIAProbar_();
+  if (d.action === "sis_ia") return sistemaIA_(d);
   return { ok: false, error: "accion_desconocida" };
+}
+
+// ── IA del Sistema Contable (puente versión 67) ──
+// Usa las mismas claves de IA del panel (config/app): texto → DeepSeek (IA principal si es DeepSeek),
+// imágenes y PDF → Gemini (visionKey, o la principal si es Gemini). Las claves nunca salen del puente.
+var SIS_IA_LIMITE_DIA = 1500; // consultas por día de todo el Sistema Contable
+function sistemaIAClaves_() {
+  var app = pasCfgApp();
+  var prov = String(app.provider || (app.geminiKey ? "gemini" : "deepseek"));
+  var principal = String(app.aiKey || app.geminiKey || "").trim();
+  var ds = (prov === "deepseek" || /^sk-/.test(principal)) ? principal : "";
+  var gm = String(app.visionKey || "").trim() || (prov === "gemini" || /^AIza/.test(principal) ? principal : "");
+  return { deepseek: ds, gemini: gm, modeloGemini: String(app.visionModel || "") };
+}
+function sistemaIAProbar_() {
+  var k = sistemaIAClaves_();
+  return { ok: true, deepseek: !!k.deepseek, gemini: !!k.gemini };
+}
+function sistemaIA_(d) {
+  var k = sistemaIAClaves_();
+  var msgs = (d.messages || []).filter(function (m) { return m && m.content; }).map(function (m) {
+    return { role: m.role === "assistant" ? "assistant" : "user", content: String(m.content) };
+  });
+  if (!msgs.length) return { ok: false, error: "sin_mensaje" };
+  var hoy = Utilities.formatDate(new Date(), "America/La_Paz", "yyyyMMdd");
+  var lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try {
+    var props = PropertiesService.getScriptProperties(), clave = "sisia_" + hoy, n = Number(props.getProperty(clave) || 0);
+    if (n >= SIS_IA_LIMITE_DIA) return { ok: false, error: "limite_total" };
+    props.setProperty(clave, String(n + 1));
+    if (n === 0) props.getKeys().forEach(function (x) { if (x.indexOf("sisia_") === 0 && x !== clave) props.deleteProperty(x); });
+  } finally { lock.releaseLock(); }
+  var system = String(d.system || ""), maxTok = Math.min(Number(d.maxTokens) || 1500, 4000);
+  try {
+    if (d.archivo && d.archivo.data) {
+      if (!k.gemini) return { ok: false, error: "falta_gemini" };
+      return { ok: true, texto: sistemaIAGemini_(k, system, msgs, d.archivo) };
+    }
+    if (k.deepseek) return { ok: true, texto: sistemaIADeepseek_(k.deepseek, system, msgs, maxTok) };
+    if (k.gemini) return { ok: true, texto: sistemaIAGemini_(k, system, msgs, null) };
+    return { ok: false, error: "faltan_keys" };
+  } catch (err) { return { ok: false, error: String(err && err.message || err) }; }
+}
+function sistemaIADeepseek_(key, system, msgs, maxTok) {
+  var body = { model: "deepseek-chat", max_tokens: maxTok, messages: (system ? [{ role: "system", content: system }] : []).concat(msgs) };
+  var r = UrlFetchApp.fetch("https://api.deepseek.com/v1/chat/completions", { method: "post", contentType: "application/json",
+    headers: { Authorization: "Bearer " + key }, payload: JSON.stringify(body), muteHttpExceptions: true });
+  var j = JSON.parse(r.getContentText() || "{}");
+  if (j.error) throw new Error("DeepSeek: " + (j.error.message || JSON.stringify(j.error)));
+  return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || "";
+}
+function sistemaIAGemini_(k, system, msgs, archivo) {
+  var contents = msgs.map(function (m) { return { role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }; });
+  if (archivo) contents[contents.length - 1].parts.push({ inline_data: { mime_type: String(archivo.mime || "image/png"), data: String(archivo.data) } });
+  var body = { contents: contents };
+  if (system) body.systemInstruction = { parts: [{ text: system }] };
+  var modelos = pasModelosIA_(k.gemini, k.modeloGemini), ultimo = "";
+  for (var i = 0; i < modelos.length; i++) {
+    var r = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models/" + modelos[i] + ":generateContent?key=" + encodeURIComponent(k.gemini),
+      { method: "post", contentType: "application/json", payload: JSON.stringify(body), muteHttpExceptions: true });
+    var j = JSON.parse(r.getContentText() || "{}");
+    if (j.error) { ultimo = j.error.message || JSON.stringify(j.error); if (r.getResponseCode() === 404 || r.getResponseCode() === 429 || r.getResponseCode() >= 500) continue; break; }
+    var parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+    return parts.map(function (x) { return x.text || ""; }).join("");
+  }
+  throw new Error("Gemini: " + ultimo);
 }
 function sistemaEeff_() {
   var docs = fsQuery_("recepciones", [["tipo", "EQUAL", "eeff"]], 1500), out = [];
