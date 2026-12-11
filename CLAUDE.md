@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v163; puente versión 68). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v164; puente versión 68). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -276,3 +276,5 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Puente 67 (08/12/2026) · IA del Sistema Contable:** acciones `sis_ia_probar` y `sis_ia` en `sistemaHandle_` (PASARELA.gs), con la misma clave de conexión (`sistemaKey`) que la Lista EEFF. Usa las claves de IA de `config/app`: DeepSeek (`aiKey`) para texto y Gemini (`visionKey`, con `pasModelosIA_`) para imágenes y PDF. Límite de 1500 consultas por día (`sisia_AAAAMMDD` en Propiedades del script). Si se cambian o borran esas claves en Configuración, cambia también la IA del Sistema Contable.
 
 - **Puente 68 (11/12/2026):** `CTRL_PROYECTOS_OPC = ["conciliaciones-nummeros"]`: `admin_ctrl_sesion` y `ctrlSync_` también crean la cuenta espejo en el sistema Conciliaciones (repo `CONCILIACIONES-NUMMEROS`). Va dentro de `try`: si falla, CONTROL entra igual. Respaldo previo: `respaldo-puente-67-2026-12-11.gs`.
+
+- **v164 · Control del mes y baja automática incluyen «SUSCRIPCIÓN FACTURACIÓN» (11/12/2026):** antes solo se revisaba el estado «ACTIVO», así que un cliente con estado «SUSCRIPCIÓN FACTURACIÓN» (no inactiva) nunca salía en No recepcionados ni en la baja, y CONTROL lo seguía tomando como cliente CONTAX. `paintControl` usa `bdIsActivo(c) || grupo === "facturacion"` y `bajaEsActivo_` del puente hace lo mismo (pegado en el editor de Apps Script; los activadores usan el código guardado).

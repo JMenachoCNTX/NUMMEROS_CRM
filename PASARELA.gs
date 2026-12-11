@@ -2563,7 +2563,8 @@ function bajaCampo_(c, key) {
   }
   return { h: "", v: "" };
 }
-function bajaEsActivo_(c) { return bajaNorm_(bajaCampo_(c, "estado").v).replace(/\s+/g, " ").trim() === "ACTIVO"; }
+// Activo = «ACTIVO» o «SUSCRIPCIÓN FACTURACIÓN» (no inactiva), igual que Control del mes del Panel (v164)
+function bajaEsActivo_(c) { var u = bajaNorm_(bajaCampo_(c, "estado").v).replace(/\s+/g, " ").trim(); return u === "ACTIVO" || ((u.indexOf("SUSCRIP") >= 0 || u.indexOf("FACTURACION") >= 0) && u.indexOf("INACTIV") < 0); }
 function bajaEsFact_(c) {
   var g = bajaNorm_(bajaCampo_(c, "suscriptor").v);
   if (/FACTURAC/.test(g)) return true;

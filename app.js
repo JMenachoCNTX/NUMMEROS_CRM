@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "163";
+const APP_VERSION = "164";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -6642,7 +6642,9 @@ function paintControl() {
     CM_UI.per = desde.find(k => k < hoyKey) || desde[desde.length - 1] || periodos[0] || "";
   }
   const delPer = decl.filter(r => recPeriodoKey(r) === CM_UI.per);
-  const activos = BD.filter(bdIsActivo);
+  // v164 · También cuentan los de estado «SUSCRIPCIÓN FACTURACIÓN» (no inactivos): antes nunca salían en No recepcionados
+  // ni en la baja (caso del 11/12/2026). Misma regla en bajaEsActivo_ del puente.
+  const activos = BD.filter(c => bdIsActivo(c) || bdEstadoInfo(c).grupo === "facturacion");
   const C = cmCalc(CM_UI.per, activos, decl), perF = C.perF, adelantados = C.adelantados, noRec = C.noRec;
   const noRecDecl = noRec.filter(c => bdSuscDe(c) !== SUSC_FACT);
   // v161 · Facturación con su propio mes (F). Regla v159: facturación de F ↔ período de declaración F-1.
