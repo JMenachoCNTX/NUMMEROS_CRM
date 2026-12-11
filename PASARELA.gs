@@ -2158,6 +2158,8 @@ function sistemaEstado_(d) {
 //  El rol se toma de users/{uid}.sistemas.control; si no está, del rol del panel.
 // =====================================================================
 var CTRL_PROYECTOS = ["control--nummeros", "portal-nummeros"];
+// Proyectos opcionales (puente 68): usan la misma cuenta espejo, pero si fallan CONTROL sigue entrando igual
+var CTRL_PROYECTOS_OPC = ["conciliaciones-nummeros"];
 var CTRL_ROL_DEF = { admin: "admin", supervisor: "admin", editor: "operador", cajero: "lectura", lector: "lectura" };
 function ctrlRolDe_(perfil) {
   if (!perfil || perfil.active !== true) return "";
@@ -2215,11 +2217,13 @@ function ctrlSesion_(idToken, reponer) {
   var rol = ctrlRolDe_(perfil), correo = String(u.email).toLowerCase(), nombre = String(perfil.name || correo).slice(0, 100);
   if (!rol) {
     CTRL_PROYECTOS.forEach(function (p) { try { ctrlEspejo_(p, u.localId, correo, nombre, "", ""); } catch (e) {} });
+    CTRL_PROYECTOS_OPC.forEach(function (p) { try { ctrlEspejo_(p, u.localId, correo, nombre, "", ""); } catch (e) {} });
     return { ok: false, error: "Tu usuario no tiene acceso a CONTROL. Pide al administrador que te lo dé en Panel → Usuarios." };
   }
   var llave = ctrlLlave_(u.localId).llave;
   // reponer = el navegador no pudo entrar con la llave: se vuelve a poner (cierra otras sesiones de CONTROL de esa persona)
   CTRL_PROYECTOS.forEach(function (p) { ctrlEspejo_(p, u.localId, correo, nombre, rol, llave, reponer); });
+  CTRL_PROYECTOS_OPC.forEach(function (p) { try { ctrlEspejo_(p, u.localId, correo, nombre, rol, llave, reponer); } catch (e) {} });
   try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "control_entrada", nombre: correo, detalle: nombre + " entró a CONTROL (" + rol + ")", porUid: u.localId, porNombre: nombre }); } catch (e) {}
   return { ok: true, correo: correo, nombre: nombre, rol: rol, rolPanel: perfil.role, llave: llave };
 }
@@ -2263,6 +2267,7 @@ function ctrlSync_(uid) {
     // Si nunca entró a CONTROL y no tiene acceso, no hay nada que actualizar
     try { ctrlEspejo_(p, uid, correo, nombre, rol, rol ? ctrlLlave_(uid).llave : ""); } catch (e) { if (rol) throw e; }
   });
+  CTRL_PROYECTOS_OPC.forEach(function (p) { try { ctrlEspejo_(p, uid, correo, nombre, rol, rol ? ctrlLlave_(uid).llave : ""); } catch (e) {} });
   return { ok: true, rol: rol };
 }
 /** Prueba (se corre a mano desde el editor): confirma que este script puede administrar las cuentas de CONTROL y del Portal */
