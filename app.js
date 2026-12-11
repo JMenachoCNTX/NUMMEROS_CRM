@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "164";
+const APP_VERSION = "165";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -1331,7 +1331,7 @@ function openClienteModal(c) {
       const dis = canEdit ? "" : "disabled";
       if (type === "textarea") return `<div class="field" style="grid-column:1/-1"><label>${label}</label><textarea id="cf_${key}" style="min-height:70px" ${dis}>${val}</textarea></div>`;
       if (type === "secret") return `<div class="field"><label>${label}</label><input id="cf_${key}" type="password" value="${val}" ${dis}><span class="reveal note" data-rev="cf_${key}" style="font-size:11px">mostrar</span></div>`;
-      if (type === "estado") return `<div class="field"><label>${label}</label><input id="cf_${key}" value="${val}" list="cf_estlist" placeholder="ACTIVO" ${dis}></div>`;
+      if (type === "estado") { const u = String(c && c[key] || "").trim().toUpperCase(), act = BD_ESTADOS.find(o => o === u) || ""; return `<div class="field"><label>${label}</label><select id="cf_${key}" ${dis}><option value="">— elegir —</option>${BD_ESTADOS.map(o => `<option${o === act ? " selected" : ""}>${o}</option>`).join("")}</select></div>`; }
       return `<div class="field"><label>${label}</label><input id="cf_${key}" value="${val}" ${dis}></div>`;
     }).join("");
     return `<div class="fs">${g}</div><div class="grid2">${inputs}</div>`;
@@ -1993,10 +1993,12 @@ function bdNextCodigo() {
 // existen en la Base de Datos (sin repetir mayúsculas/espacios, el más usado primero) + las fijas; "Otro" permite escribir uno nuevo.
 const BD_LISTA = {
   tipo: [], actP: [], actS: [], brinda: [], estMat: [], costo: [],
-  estado: ["ACTIVO", "CLIENTE INACTIVO", "INACTIVO SOLICITADO", "LISTA NEGRA", "SUSCRIPCIÓN FACTURACIÓN"],
+  estado: ["ACTIVO", "CLIENTE INACTIVO", "INACTIVO SOLICITADO", "LISTA NEGRA"],
   suscriptor: [SUSC_DECL, SUSC_FACT]
 };
 const BD_FECHA = { nacimiento: 1, fechaNit: 1, fechaInact: 1 };
+// v165 · «Estado Usuario» solo de estos 4 valores (sin «Otro»). «SUSCRIPCIÓN FACTURACIÓN» no es un estado: es el tipo de suscriptor.
+const BD_ESTADOS = ["ACTIVO", "CLIENTE INACTIVO", "INACTIVO SOLICITADO", "LISTA NEGRA"], BD_CERRADA = { estado: BD_ESTADOS };
 function bdNormOp(v) { return String(v || "").trim().replace(/\s+/g, " ").toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
 function bdOpciones(key) {
   const cnt = {}, forma = {};
@@ -2020,6 +2022,11 @@ function bdCampoHTML(key, label, valRaw, dis) {
   const val = String(valRaw || "");
   if (BD_FECHA[key] && (!val || bdFechaISO(val))) return `<div class="field"><label>${escape(label)}</label><input id="bf_${key}" type="date" data-orig="${escape(val)}" value="${bdFechaISO(val)}" ${dis}></div>`;
   if (!BD_LISTA[key]) return "";
+  if (BD_CERRADA[key]) {
+    const ops = BD_CERRADA[key], actual = ops.find(o => bdNormOp(o) === bdNormOp(val)) || "";
+    const viejo = val && !actual ? `<div class="note" style="font-size:11px;margin-top:4px;color:var(--danger)">Valor actual «${escape(val)}» no es válido: elige uno de la lista.</div>` : "";
+    return `<div class="field"><label>${escape(label)}</label><select id="bf_${key}" data-orig="${escape(val)}" ${dis}><option value="">— elegir —</option>${ops.map(o => `<option${o === actual ? " selected" : ""}>${escape(o)}</option>`).join("")}</select>${viejo}</div>`;
+  }
   const ops = bdOpciones(key), actual = ops.find(o => bdNormOp(o) === bdNormOp(val)) || val;
   if (val && !ops.includes(actual)) ops.push(actual);
   return `<div class="field"><label>${escape(label)}</label><select id="bf_${key}" class="bf-lista" data-orig="${escape(val)}" ${dis}><option value="">— elegir —</option>${ops.map(o => `<option${o === actual ? " selected" : ""}>${escape(o)}</option>`).join("")}<option value="__otro">✎ Otro (escribir)…</option></select><input id="bf_${key}_otro" placeholder="Escribe el nuevo valor" style="display:none;margin-top:6px" ${dis}></div>`;
@@ -2048,7 +2055,7 @@ function openBDModal(row) {
     }).join("");
     return `<div class="fs">${g}</div><div class="grid2">${inputs}</div>`;
   }).join("");
-  const estOpts = [...new Set(["ACTIVO", "CLIENTE INACTIVO", "INACTIVO SOLICITADO", "LISTA NEGRA", "SUSCRIPCIÓN FACTURACIÓN", ...BD.map(x =>bdV(x, "estado"))].filter(Boolean))];
+  const estOpts = BD_ESTADOS;
   bg.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:24px;width:760px;max-width:96vw;max-height:92vh;overflow-y:auto">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
       <h3 style="margin:0">${row ? (canEdit ? "Editar registro" : "Ficha") : "Nuevo registro"}</h3>
@@ -2076,6 +2083,7 @@ function openBDModal(row) {
       itemByHeader[hdr] = val;
     });
     if (!item[BD_KEY2LBL["razon"]] && !item[BD_KEY2LBL["nombre"]]) { bg.querySelector("#bf_msg").className = "msg err"; bg.querySelector("#bf_msg").textContent = "Pon al menos el nombre o razón social."; return; }
+    if (BD_ESTADOS.indexOf(item[BD_KEY2LBL["estado"]]) < 0) { bg.querySelector("#bf_msg").className = "msg err"; bg.querySelector("#bf_msg").textContent = "Elige el Estado Usuario: " + BD_ESTADOS.join(", ") + "."; return; }
     saveBtn.disabled = true; bg.querySelector("#bf_msg").className = "msg"; bg.querySelector("#bf_msg").textContent = "Guardando…";
     const estAnt = row ? bdV(row, "estado") : "";
     const estNue = item[BD_KEY2LBL["estado"]] || "";
@@ -2716,7 +2724,7 @@ function suscOverrideModal(key, m, overrides) {
 // Marca en la Base de Datos (bdclientes) a los morosos del mes como suspendidos, de una vez
 async function suscAplicarSuspension(morosos) {
   if (!morosos.length) { alert("No hay morosos con ficha en la Base de Datos para suspender."); return; }
-  const ESTADO = "SUSCRIPCIÓN INACTIVA";
+  const ESTADO = "CLIENTE INACTIVO";   // v165: solo hay 4 estados
   if (!confirm(`Se marcará a ${morosos.length} cliente(s) como "${ESTADO}" en la Base de Datos (los que no pagaron ${REC_MESES[suscMesIdx].toLowerCase()}).\n\nEsto cambia su estado y queda en el registro de Movimientos. ¿Continuar?`)) return;
   const btn = el("su_aplicar"); if (btn) { btn.disabled = true; btn.textContent = "Aplicando…"; }
   let ok = 0, err = 0;
@@ -6642,9 +6650,7 @@ function paintControl() {
     CM_UI.per = desde.find(k => k < hoyKey) || desde[desde.length - 1] || periodos[0] || "";
   }
   const delPer = decl.filter(r => recPeriodoKey(r) === CM_UI.per);
-  // v164 · También cuentan los de estado «SUSCRIPCIÓN FACTURACIÓN» (no inactivos): antes nunca salían en No recepcionados
-  // ni en la baja (caso del 11/12/2026). Misma regla en bajaEsActivo_ del puente.
-  const activos = BD.filter(c => bdIsActivo(c) || bdEstadoInfo(c).grupo === "facturacion");
+  const activos = BD.filter(bdIsActivo);   // v165: solo «ACTIVO» (el tipo de suscriptor no es un estado)
   const C = cmCalc(CM_UI.per, activos, decl), perF = C.perF, adelantados = C.adelantados, noRec = C.noRec;
   const noRecDecl = noRec.filter(c => bdSuscDe(c) !== SUSC_FACT);
   // v161 · Facturación con su propio mes (F). Regla v159: facturación de F ↔ período de declaración F-1.
@@ -7564,8 +7570,8 @@ async function yfCargar(forzar) {
     const facDe = {};
     fac.docs.forEach(d => { const f = { _id: d.id, ...d.data() }; if (f.estado === "anulada") return; const t = f.subido && f.subido.seconds || 0;
       (f.semanas || []).forEach(sm => { const k = String(f.id) + "|" + sm, p = facDe[k]; if (!p || t > (p.subido && p.subido.seconds || 0)) facDe[k] = f; }); });
-    // Clientes «Activos» de la Base de Datos (también SUSCRIPCIÓN FACTURACIÓN) → por NIT, celular y nombre
-    const act = BD.filter(r => /^(ACTIVO|SUSCRIPCION (DE )?FACTURACION)$/.test(yfNorm(bdV(r, "estado"))));
+    // Clientes «Activos» de la Base de Datos → por NIT, celular y nombre (v165: solo ACTIVO)
+    const act = BD.filter(r => yfNorm(bdV(r, "estado")) === "ACTIVO");
     // v153: también los dados de baja (por NIT o celular), porque lo que ya pagaron se les sigue emitiendo. Los activos mandan.
     const actSet = new Set(act), todosCli = BD.filter(r => !actSet.has(r)).concat(act);
     const porCel = {}, porNit = {}; todosCli.forEach(r => { const c = String(bdV(r, "celular")).replace(/\D/g, "").slice(-8); if (c.length === 8) porCel[c] = r; const n = fiNit(bdV(r, "nit")); if (n) porNit[n] = r; });
@@ -9710,10 +9716,10 @@ async function ridDesvincular(r) {
       const H = k => (bdKey2Header && bdKey2Header[k]) || BD_KEY2LBL[k];
       const nom = bdV(c, "nombre") || bdV(c, "razon"), antes = bdV(c, "estado");
       if (!confirm("¿Desvincular a " + nom + " (Código " + bdV(c, "codigoId") + ")?\n\nSu ficha en la Base de Datos pasa de «" + (antes || "sin estado") + "» a «INACTIVO». No se borra nada: el registro queda en esta lista y en la Base de Datos.\nSi vuelve, se reactiva cambiando su estado en la Base de Datos.")) return;
-      const fila = {}; fila[H("estado")] = "INACTIVO";
+      const fila = {}; fila[H("estado")] = "CLIENTE INACTIVO";
       if (!(await bdSave({}, "", fila, c._docid))) throw new Error("No se pudo guardar en la Base de Datos.");
-      c[H("estado")] = "INACTIVO";
-      bdLog({ accion: "cambio_estado", nombre: nom, estadoAnterior: antes, estadoNuevo: "INACTIVO", detalle: "Desvinculado desde Riders nuevos" });
+      c[H("estado")] = "CLIENTE INACTIVO";
+      bdLog({ accion: "cambio_estado", nombre: nom, estadoAnterior: antes, estadoNuevo: "CLIENTE INACTIVO", detalle: "Desvinculado desde Riders nuevos" });
     } else if (!confirm("¿Desvincular a " + (r.nombre || "este rider") + "?\n\nNo tiene ficha en la Base de Datos; solo quedará marcado como «Desvinculado» en esta lista (no se borra).")) return;
     await setDoc(doc(db, RID_COLL, r.id), { desvinculadoISO: ahora, desvinculadoPor: quien, _upd: Date.now() }, { merge: true });
     Object.assign(r, { desvinculadoISO: ahora, desvinculadoPor: quien });

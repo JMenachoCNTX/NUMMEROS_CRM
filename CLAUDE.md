@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v164; puente versión 68). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v165; puente versión 68). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -278,3 +278,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Puente 68 (11/12/2026):** `CTRL_PROYECTOS_OPC = ["conciliaciones-nummeros"]`: `admin_ctrl_sesion` y `ctrlSync_` también crean la cuenta espejo en el sistema Conciliaciones (repo `CONCILIACIONES-NUMMEROS`). Va dentro de `try`: si falla, CONTROL entra igual. Respaldo previo: `respaldo-puente-67-2026-12-11.gs`.
 
 - **v164 · Control del mes y baja automática incluyen «SUSCRIPCIÓN FACTURACIÓN» (11/12/2026):** antes solo se revisaba el estado «ACTIVO», así que un cliente con estado «SUSCRIPCIÓN FACTURACIÓN» (no inactiva) nunca salía en No recepcionados ni en la baja, y CONTROL lo seguía tomando como cliente CONTAX. `paintControl` usa `bdIsActivo(c) || grupo === "facturacion"` y `bajaEsActivo_` del puente hace lo mismo (pegado en el editor de Apps Script; los activadores usan el código guardado).
+- **v165 · Estado Usuario solo con 4 valores (Jhonny, 11/12/2026):** ACTIVO, CLIENTE INACTIVO, INACTIVO SOLICITADO y LISTA NEGRA (`BD_ESTADOS`). En la ficha de la BD es una lista cerrada (sin «✎ Otro»; un valor viejo distinto sale en rojo y obliga a elegir) y no se guarda sin un estado válido. «SUSCRIPCIÓN FACTURACIÓN» **no es un estado** (es el tipo de suscriptor): se deshizo lo de v164; Control del mes, la baja automática (`bajaEsActivo_`) y Facturas pendientes vuelven a contar solo ACTIVO. La pasarela reactiva siempre a ACTIVO (`pasReactivar_`), Suscripciones → suspender pone CLIENTE INACTIVO (antes «SUSCRIPCIÓN INACTIVA») y Riders → Desvincular pone CLIENTE INACTIVO (antes «INACTIVO»).

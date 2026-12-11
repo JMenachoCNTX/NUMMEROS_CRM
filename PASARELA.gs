@@ -1363,7 +1363,7 @@ function pasPremiosGanados_(cot) {
 function pasReactivar_(cli, cot) {
   var g = pasGrupoEstado_(cli.estado);
   if (g !== "inactivo" && g !== "susc_inact") return;
-  var nuevo = (g === "susc_inact" && cot.tipo === "facturacion") ? "SUSCRIPCIÓN FACTURACIÓN" : "ACTIVO";
+  var nuevo = "ACTIVO";   // Panel v165: solo hay 4 estados (ACTIVO, CLIENTE INACTIVO, INACTIVO SOLICITADO, LISTA NEGRA)
   var campo = cli.campoEstado || "20. Estado Usuario";
   var f = {}; f[campo] = { stringValue: nuevo }; f._upd = { integerValue: String(Date.now()) };
   fsReq_(fsBase_() + "/bdclientes/" + cli.docId + "?updateMask.fieldPaths=" + encodeURIComponent(fsCampo_(campo)) + "&updateMask.fieldPaths=_upd", "patch", { fields: f });
@@ -2563,8 +2563,7 @@ function bajaCampo_(c, key) {
   }
   return { h: "", v: "" };
 }
-// Activo = «ACTIVO» o «SUSCRIPCIÓN FACTURACIÓN» (no inactiva), igual que Control del mes del Panel (v164)
-function bajaEsActivo_(c) { var u = bajaNorm_(bajaCampo_(c, "estado").v).replace(/\s+/g, " ").trim(); return u === "ACTIVO" || ((u.indexOf("SUSCRIP") >= 0 || u.indexOf("FACTURACION") >= 0) && u.indexOf("INACTIV") < 0); }
+function bajaEsActivo_(c) { return bajaNorm_(bajaCampo_(c, "estado").v).replace(/\s+/g, " ").trim() === "ACTIVO"; }
 function bajaEsFact_(c) {
   var g = bajaNorm_(bajaCampo_(c, "suscriptor").v);
   if (/FACTURAC/.test(g)) return true;
