@@ -166,6 +166,7 @@ function canSeeView(v) { if (!ME) return false; if (v === "comunicados") return 
 function isAdmin() { return !!(ME && (ME.role === "admin" || ME.role === "supervisor")); }
 // Corregir el período o eliminar recepciones: admin/supervisor, o quien el admin habilitó en Usuarios (v119)
 let RECEP_PERM = {};
+let AVISOS_CFG = { revision: {}, retiro: {} };   // v166 · quién recibe los avisos emergentes (Usuarios → 🔔)
 function puedeCorregirRec() { return isAdmin() || !!(ME && RECEP_PERM[ME.uid]); }
 function isAdminStrict() { return !!(ME && ME.role === "admin"); }
 function canEditClientes() { return !!(ME && ["admin", "supervisor", "editor", "cajero"].indexOf(ME.role) >= 0); }
@@ -271,7 +272,7 @@ onAuthStateChanged(auth, async (user) => {
   }
   ME = { uid: user.uid, ...snap.data() };
   // Cargar permisos por rol configurados (si existen)
-  try { const c = await loadConfigDoc(); ROLE_VIEWS = c.rolePerms || null; RECEP_PERM = c.recepCorregir || {}; } catch (e) { ROLE_VIEWS = null; }
+  try { const c = await loadConfigDoc(); ROLE_VIEWS = c.rolePerms || null; RECEP_PERM = c.recepCorregir || {}; AVISOS_CFG = { revision: c.avisoRevision || {}, retiro: c.avisoRetiro || {} }; } catch (e) { ROLE_VIEWS = null; }
   // 2) Perfil sin acceso al portal: rol de agente / rol desconocido / inactivo
   if (ME.active !== true || PORTAL_ROLES.indexOf(ME.role) < 0) {
     el("app").classList.add("hidden"); el("agentOnly").classList.remove("hidden");
@@ -447,6 +448,7 @@ function switchView(v, btn) {
   el("v-" + v).classList.add("active");
   try { przPagina(v); } catch (e) { console.warn(e); }
   try { fjAviso(v); } catch (e) { console.warn(e); }
+  try { avRevQuizas(60000); } catch (e) {}
   if (v === "inicio") renderInicio();
   if (v === "clientes") renderClientes();
   if (v === "basedatos") renderBaseDatos();
@@ -820,7 +822,8 @@ async function renderUsers() {
     <td>${escape(u.name || "—")}${isAdmin ? ` <button class="mini u-nom" data-uid="${u.uid}" data-nombre="${escape(u.name || "")}" title="Cambiar el nombre">✎</button>` : ""}<div style="color:var(--muted);font-size:12px">${escape(u.email || "")}</div></td>
     <td><select class="mini role-sel" data-uid="${u.uid}" ${u.uid === ME.uid ? "disabled" : ""}>${roleOptionsHTML(u.role)}</select>
       ${u.role === "admin" || u.role === "supervisor" ? `<div style="font-size:11px;color:var(--muted);margin-top:4px">Corrige y elimina recepciones (por su rol)</div>`
-        : isAdmin ? `<label style="display:flex;gap:5px;align-items:center;font-size:11px;margin-top:4px;cursor:pointer"><input type="checkbox" class="u-recp" data-uid="${u.uid}" ${RECEP_PERM[u.uid] ? "checked" : ""}> Corregir y eliminar recepciones</label>` : ""}</td>
+        : isAdmin ? `<label style="display:flex;gap:5px;align-items:center;font-size:11px;margin-top:4px;cursor:pointer"><input type="checkbox" class="u-recp" data-uid="${u.uid}" ${RECEP_PERM[u.uid] ? "checked" : ""}> Corregir y eliminar recepciones</label>` : ""}
+      ${isAdmin ? [["revision", "Aviso: pagos en revisión"], ["retiro", "Aviso: retiros de billetera"]].map(t => `<label style="display:flex;gap:5px;align-items:center;font-size:11px;margin-top:4px;cursor:pointer" title="Le sale una ventana emergente en el Panel"><input type="checkbox" class="u-aviso" data-tipo="${t[0]}" data-uid="${u.uid}" ${AVISOS_CFG[t[0]][u.uid] ? "checked" : ""}> 🔔 ${t[1]}</label>`).join("") : ""}</td>
     <td>${pinCell}</td>
     <td>${isAdmin ? `<select class="mini ctrl-sel" data-uid="${u.uid}" title="Acceso al panel CONTROL (Portal de repartidores)">${CTRL_OPC.map(o => `<option value="${o[0]}" ${((u.sistemas && u.sistemas.control) || "") === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>` : ""}
       <div style="font-size:11px;color:var(--muted);margin-top:4px">${ctrlRolDe(u) ? "Entra como " + CTRL_TXT[ctrlRolDe(u)] : "Sin acceso"}</div></td>
@@ -875,6 +878,13 @@ async function renderUsers() {
       try { await ctrlSync(b.dataset.uid); } catch (e) {}
       renderUsers();
     } catch (e) { alert("No se pudo cambiar el nombre: " + (e.code || e.message)); }
+  });
+  document.querySelectorAll(".u-aviso").forEach(c => c.onchange = async () => {
+    const t = c.dataset.tipo, campo = t === "revision" ? "avisoRevision" : "avisoRetiro";
+    c.disabled = true;
+    try { await setDoc(doc(db, "config", "app"), { [campo]: { [c.dataset.uid]: c.checked } }, { merge: true }); AVISOS_CFG[t][c.dataset.uid] = c.checked; if (c.dataset.uid === ME.uid) avIniciar(); }
+    catch (e) { c.checked = !c.checked; alert("No se pudo guardar el aviso: " + (e.code || e.message)); }
+    c.disabled = false;
   });
   document.querySelectorAll(".u-recp").forEach(c => c.onchange = async () => {
     c.disabled = true;
@@ -9099,6 +9109,7 @@ function przVer(tab) {
 function przIniciar() {
   if (PRZ.activo || !ME) return;
   PRZ.activo = true; PRZ.desde = Date.now();
+  try { avIniciar(); } catch (e) { console.warn("Avisos:", e); }
   const sp = document.querySelector(".topbar .sp");
   if (sp && !el("przBox")) {
     sp.insertAdjacentHTML("afterend", `<div id="przBox" style="display:flex;align-items:center"></div>` + PRZ_TABS.map(t => `<button id="przB_${t.k}" class="prz-btn" data-prz="${t.k}" title="${escape(t.titulo + ": " + t.ayuda)}" aria-label="${escape(t.titulo)}" style="position:relative;background:none;border:1px solid var(--line);border-radius:10px;width:36px;height:36px;display:grid;place-items:center;cursor:pointer;color:inherit;margin-left:6px"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${t.svg}</svg></button>`).join(""));
@@ -9111,6 +9122,7 @@ function przIniciar() {
     PRZ.log = q.docs.map(d => d.data());
     q.docChanges().forEach(c => {
       const l = c.doc.data();
+      if (c.type === "added" && l.accion === "retiro_solicitado" && new Date(l.fechaISO).getTime() >= PRZ.desde - 5000) setTimeout(avRetRevisar, 1500);
       if (c.type !== "added" || c.doc.metadata.hasPendingWrites || l.porUid === ME.uid || new Date(l.fechaISO).getTime() < PRZ.desde - 5000) return;
       przToast("🔔 " + (l.porNombre || "Alguien") + ": " + [przAcc(l.accion), l.nombre, l.estadoNuevo].filter(Boolean).join(" · ").slice(0, 140));
     });
@@ -9134,6 +9146,98 @@ function przIniciar() {
   setInterval(przPintar, 30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) przLatir(); });
   window.addEventListener("pagehide", () => przLatir(true));
+}
+/* ===== v166 · Avisos emergentes (pagos de la pasarela en revisión y retiros de billetera) =====
+   Quién los recibe se marca en Usuarios (🔔), guardado en config/app.avisoRevision y avisoRetiro ({ uid: true }).
+   · Pagos en revisión: escucha en vivo las recepciones con pasarela.estado == "revision". Si la ventana se cierra
+     y siguen pendientes, vuelve a salir cada 5 minutos y al volver a la pestaña o cambiar de sección (pasado 1 min).
+   · Retiros: al entrar y cuando llega un «retiro_solicitado» en bdlog, pide los retiros al puente (admin_referidos)
+     y muestra los pendientes que esta persona aún no marcó «Ya avisé» (se recuerda en este navegador). */
+const AVE = { rev: [], revIni: false, revCerradoMs: 0, retIni: false, retCargando: false };
+const AV_REPETIR_MS = 5 * 60000;
+function avRecibe(t) { return !!(ME && AVISOS_CFG[t] && AVISOS_CFG[t][ME.uid]); }
+function avFechaHora(iso) { if (!iso) return ""; const d = new Date(iso); if (isNaN(d)) return String(iso); const p = n => String(n).padStart(2, "0"); return p(d.getDate()) + "/" + p(d.getMonth() + 1) + "/" + d.getFullYear() + " " + p(d.getHours()) + ":" + p(d.getMinutes()); }
+function avBs(n) { return "Bs " + (Number(n) || 0).toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function avIniciar() {
+  if (!ME) return;
+  if (avRecibe("revision") && !AVE.revIni) {
+    AVE.revIni = true;
+    onSnapshot(query(collection(db, "recepciones"), where("pasarela.estado", "==", "revision")), q => {
+      const antes = new Set(AVE.rev.map(r => r.id));
+      AVE.rev = q.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => !r.eliminado).sort((a, b) => String(a.fechaISO || "").localeCompare(String(b.fechaISO || "")));
+      if (!AVE.rev.length) { const w = el("av_rev"); if (w) w.remove(); return; }
+      if (el("av_rev") || AVE.rev.some(r => !antes.has(r.id))) avRevMostrar();
+    }, e => console.warn("Avisos (pagos en revisión):", e));
+    setInterval(() => avRevQuizas(AV_REPETIR_MS), 30000);
+    document.addEventListener("visibilitychange", () => avRevQuizas(60000));
+  }
+  if (avRecibe("retiro") && !AVE.retIni) { AVE.retIni = true; setTimeout(avRetRevisar, 4000); setInterval(avRetRevisar, 15 * 60000); }
+}
+// Vuelve a mostrar la ventana si siguen pagos en revisión y pasó «espera» desde que se cerró
+function avRevQuizas(espera) {
+  if (!AVE.revIni || !avRecibe("revision") || document.hidden || !AVE.rev.length || el("av_rev")) return;
+  if (Date.now() - AVE.revCerradoMs < espera) return;
+  avRevMostrar();
+}
+function avVentana(id, html) {
+  let bg = el(id);
+  if (!bg) { bg = document.createElement("div"); bg.id = id; bg.style = "position:fixed;inset:0;background:rgba(5,31,32,.6);z-index:200;display:flex;align-items:center;justify-content:center;padding:20px"; document.body.appendChild(bg); }
+  bg.innerHTML = `<div style="background:#fff;color:#051F20;border-radius:16px;max-width:620px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 18px 50px rgba(0,0,0,.35);border-top:8px solid #235347">${html}</div>`;
+  return bg;
+}
+function avRevMostrar() {
+  if (!AVE.rev.length) return;
+  const n = AVE.rev.length, total = AVE.rev.reduce((t, r) => t + (Number(r.importe) || 0), 0);
+  const filas = AVE.rev.map(r => `<tr><td style="padding:6px 8px;border-bottom:1px solid #DAF1DE;white-space:nowrap">${escape(avFechaHora(r.fechaISO))}</td><td style="padding:6px 8px;border-bottom:1px solid #DAF1DE"><b>${escape(r.clienteNombre || "—")}</b><div style="font-size:12px;color:#235347">NIT ${escape(String(r.nit || "—"))}</div></td><td style="padding:6px 8px;border-bottom:1px solid #DAF1DE">${escape([r.servicio, r.detalleServicio].filter(Boolean).join(" · "))}</td><td style="padding:6px 8px;border-bottom:1px solid #DAF1DE;text-align:right;white-space:nowrap"><b>${avBs(r.importe)}</b></td></tr>`).join("");
+  const bg = avVentana("av_rev", `<div style="padding:18px 20px">
+    <div style="display:flex;gap:10px;align-items:flex-start"><div style="font-size:30px;line-height:1">⏳</div><div style="flex:1"><h3 style="margin:0;color:#0B2B26">${n === 1 ? "Hay 1 pago de la pasarela en revisión" : "Hay " + n + " pagos de la pasarela en revisión"}</h3>
+      <p style="margin:4px 0 0;font-size:13px;color:#163832">Revísalos y apruébalos o recházalos en <b>Pasarela → Pagos en revisión</b>. Esta ventana vuelve a salir hasta que no quede ninguno.</p></div></div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:12px"><thead><tr style="background:#0B2B26;color:#fff"><th style="padding:6px 8px;text-align:left">Fecha</th><th style="padding:6px 8px;text-align:left">Cliente</th><th style="padding:6px 8px;text-align:left">Servicio</th><th style="padding:6px 8px;text-align:right">Importe</th></tr></thead><tbody>${filas}</tbody>
+      <tfoot><tr><td colspan="3" style="padding:6px 8px;text-align:right">Total</td><td style="padding:6px 8px;text-align:right"><b>${avBs(total)}</b></td></tr></tfoot></table>
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px">
+      <button class="btn sec" id="av_rev_x" style="border:1px solid #8EB69B">Cerrar (recordar en 5 min)</button>
+      <button class="btn" id="av_rev_ir">Ir a revisar</button></div></div>`);
+  const cerrar = () => { AVE.revCerradoMs = Date.now(); bg.remove(); };
+  bg.querySelector("#av_rev_x").onclick = cerrar;
+  bg.querySelector("#av_rev_ir").onclick = () => {
+    cerrar(); PA_UI.tab = "revision";
+    const b = document.querySelector('nav.tabs button[data-v="pasarela"]');
+    if (b) switchView("pasarela", b); else alert("Tu usuario no tiene acceso a la sección Pasarela. Pídele al administrador que te la habilite.");
+  };
+}
+function avRetVistos() { try { return JSON.parse(localStorage.getItem("avRetVistos_" + ME.uid) || "[]"); } catch (e) { return []; } }
+function avRetMarcar(id) { const v = avRetVistos(); if (v.indexOf(id) < 0) v.push(id); try { localStorage.setItem("avRetVistos_" + ME.uid, JSON.stringify(v.slice(-300))); } catch (e) {} }
+async function avRetRevisar() {
+  if (!avRecibe("retiro") || AVE.retCargando || el("av_ret")) return;
+  AVE.retCargando = true;
+  try {
+    const R = await paRefApi({ action: "admin_referidos" });
+    PA_UI.ref = R; try { paRefRepintar(); } catch (e) {}
+    const vistos = avRetVistos();
+    const pend = (R.retiros || []).filter(r => r.estado === "pendiente" && r._id && vistos.indexOf(r._id) < 0).sort((a, b) => String(a.fechaISO || "").localeCompare(String(b.fechaISO || "")));
+    if (pend.length) avRetMostrar(pend);
+  } catch (e) { console.warn("Avisos (retiros):", e.message || e); }
+  AVE.retCargando = false;
+}
+function avRetTexto(r) {
+  return "💸 *Solicitud de retiro de billetera*\nCliente: " + (r.nombre || "—") + "\nNIT: " + (r.nit || "—") + "\nCelular: " + (r.celular || "—") + "\nMonto a pagar: " + avBs(r.monto) + "\nCuenta / datos para el pago: " + (r.cuenta || "—") + "\nSolicitado: " + avFechaHora(r.fechaISO);
+}
+function avRetMostrar(lista) {
+  const r = lista[0], quedan = lista.length - 1;
+  const fila = (k, v, grande) => `<tr><td style="padding:8px 10px;color:#235347;font-size:13px;width:38%;border-bottom:1px solid #DAF1DE">${k}</td><td style="padding:8px 10px;border-bottom:1px solid #DAF1DE;${grande ? "font-size:24px;font-weight:800;color:#0B2B26" : "font-size:15px;font-weight:600"}">${v}</td></tr>`;
+  const bg = avVentana("av_ret", `<div style="padding:18px 20px">
+    <div style="background:#0B2B26;color:#DAF1DE;border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:10px"><div style="font-size:28px">💸</div><div><div style="font-size:18px;font-weight:800;color:#fff">Solicitud de retiro de billetera</div><div style="font-size:12px">NUMMEROS by CONTAX · saldo de referidos</div></div></div>
+    <table style="width:100%;border-collapse:collapse;margin-top:10px">
+      ${fila("Cliente", escape(r.nombre || "—"))}${fila("NIT", escape(String(r.nit || "—")))}${fila("Celular", escape(String(r.celular || "—")))}
+      ${fila("Monto a pagar", avBs(r.monto), true)}${fila("Cuenta / datos para el pago", escape(r.cuenta || "—").replace(/\n/g, "<br>"))}${fila("Solicitado", escape(avFechaHora(r.fechaISO)))}</table>
+    <p style="font-size:12.5px;color:#163832;margin:10px 0 0">Saca captura y avisa al grupo. El pago se marca en <b>Pasarela → Premios → Referidos y billeteras</b>.${quedan ? ` <b>Hay ${quedan} retiro${quedan === 1 ? "" : "s"} más esperando.</b>` : ""}</p>
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px">
+      <button class="btn sec" id="av_ret_x" style="border:1px solid #8EB69B">Cerrar</button>
+      <button class="btn sec" id="av_ret_cp" style="border:1px solid #8EB69B">Copiar texto</button>
+      <button class="btn" id="av_ret_ok">✓ Ya avisé al grupo</button></div></div>`);
+  bg.querySelector("#av_ret_x").onclick = () => bg.remove();
+  bg.querySelector("#av_ret_cp").onclick = async () => { const b = bg.querySelector("#av_ret_cp"); try { await navigator.clipboard.writeText(avRetTexto(r)); b.textContent = "✓ Copiado"; } catch (e) { prompt("Copia el texto:", avRetTexto(r)); } };
+  bg.querySelector("#av_ret_ok").onclick = () => { avRetMarcar(r._id); bg.remove(); if (quedan) avRetMostrar(lista.slice(1)); };
 }
 function przPagina(v) {
   PRZ.vista = v; PRZ.titulo = (el("pgTitle") && el("pgTitle").textContent) || v;
