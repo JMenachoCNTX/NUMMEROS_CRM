@@ -1539,6 +1539,7 @@ function adminHandle(d) {
     if (/^admin_doc[pv]_/.test(d.action)) return docpHandle_(admVerificar_(d.idToken, true), d);   // Documentos personales (v62)
     if (d.action === "admin_referidos") { admVerificar_(d.idToken, true); return admReferidos_(); }
     if (d.action === "admin_telegram") { var yoT = admVerificar_(d.idToken, false); d._yo = yoT.nombre; return admTelegram_(d); }
+    if (d.action === "admin_tg_masivo") return admTgMasivo_(admVerificar_(d.idToken, true), d);
     if (d.action === "admin_tgc_aviso") { admVerificar_(d.idToken, true); return admTgcAviso_(d); }
     if (d.action === "admin_tgcobros") { return admTgCobros_(d, admVerificar_(d.idToken, true)); }
     if (d.action === "admin_ref_asignar") return admRefAsignar_(admVerificar_(d.idToken, true), d);
@@ -3445,4 +3446,45 @@ function tgcGrupo_(m, yoBot) {
   if (enlace) bot.push([{ text: "📂 Mi portal y pagos (privado)", url: enlace + "?start=portal" }]);
   tgApi_("sendMessage", { chat_id: m.chat.id, reply_to_message_id: m.message_id, parse_mode: "HTML", disable_web_page_preview: true,
     text: tgEsc_(x.t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"), reply_markup: { inline_keyboard: bot } }, tgcToken_());
+}
+
+// =====================================================================
+//  PUENTE 77 · Comunicados por Telegram (bot de clientes)
+// =====================================================================
+// Acción admin_tg_masivo (admin o supervisor). op "vinculados" → NIT con Telegram vinculado.
+// op "enviar": lista [{nit, asunto, texto}] (máx. 40 por llamada) + adjuntos [{nombre, mime, b64}] (imágenes → foto, PDF → documento).
+// Cada adjunto se sube una sola vez por llamada y después se reusa su file_id.
+function admTgMasivo_(yo, d) {
+  var perfil = fsGet_("users/" + yo.uid) || {};
+  if (["admin", "supervisor"].indexOf(perfil.role) < 0) return { ok: false, error: "Solo un administrador o supervisor puede enviar comunicados." };
+  var token = tgcToken_(); if (!token) return { ok: false, error: "Falta conectar el bot para clientes (Configuración → Bot de Telegram)." };
+  var props = tgProps_().getProperties(), porNit = {};
+  Object.keys(props).forEach(function (k) { if (/^tgc_\d+$/.test(k)) (porNit[props[k]] = porNit[props[k]] || []).push(k.slice(4)); });
+  if (d.op === "vinculados") return { ok: true, nits: Object.keys(porNit) };
+  var lista = (d.lista || []).slice(0, 40), enviados = 0, fallidos = [], ids = {};
+  var adj = (d.adjuntos || []).slice(0, 5).filter(function (a) { return a && a.b64 && /^(image\/|application\/pdf)/.test(String(a.mime || "")); });
+  var mandarAdj = function (chat) {
+    adj.forEach(function (a, i) {
+      var foto = /^image\//.test(a.mime), metodo = foto ? "sendPhoto" : "sendDocument", campo = foto ? "photo" : "document";
+      if (ids[i]) { var p = { chat_id: chat }; p[campo] = ids[i]; tgApi_(metodo, p, token); return; }
+      var pl = { chat_id: String(chat) }; pl[campo] = Utilities.newBlob(Utilities.base64Decode(a.b64), a.mime, String(a.nombre || "archivo").slice(0, 120));
+      var r = UrlFetchApp.fetch("https://api.telegram.org/bot" + token + "/" + metodo, { method: "post", payload: pl, muteHttpExceptions: true });
+      try { var j = JSON.parse(r.getContentText()), res = j.result || {}; ids[i] = foto ? ((res.photo || []).slice(-1)[0] || {}).file_id : (res.document || {}).file_id; } catch (e) {}
+    });
+  };
+  lista.forEach(function (x) {
+    var chats = porNit[String(x.nit || "")] || [];
+    if (!chats.length) { fallidos.push({ nit: x.nit, error: "sin Telegram vinculado" }); return; }
+    var t = (x.asunto ? "<b>" + tgEsc_(x.asunto) + "</b>\n\n" : "") + tgEsc_(String(x.texto || "").replace(/\{imagen\}\n?/g, ""));
+    if (t.length > 4000) t = t.slice(0, 3990) + "…";
+    chats.forEach(function (chat) {
+      try {
+        if (adj.length) mandarAdj(chat);
+        var r = tgcEnviar_(chat, t, tgcBotones_(x.nit));
+        if (r && r.ok) enviados++; else fallidos.push({ nit: x.nit, error: (r && r.description) || "no se pudo" });
+      } catch (e) { fallidos.push({ nit: x.nit, error: String(e.message || e) }); }
+    });
+  });
+  if (!d.prueba) try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "telegram_masivo", nombre: String(d.grupo || ""), detalle: yo.nombre + " envió por Telegram «" + String((lista[0] || {}).asunto || "").slice(0, 120) + "» a " + enviados + " chats", porUid: yo.uid, porNombre: yo.nombre, cantidad: enviados }); } catch (e) {}
+  return { ok: true, enviados: enviados, fallidos: fallidos };
 }

@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v175; puente versión 76, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v176; puente versión 77, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -337,3 +337,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Consultas:** cliente vinculado y activo → `portalChat_` (sus datos); si no → asistente general `tgcIA_` + `tgcSistemaGeneral_` (precios + «Conocimiento IA» del Panel, sin datos personales). 40 preguntas por hora por chat.
 - **Grupos de repartidores** (`tgcGrupo_`): responde si lo mencionan, si responden a su mensaje, con /consulta o si parece pregunta («?», «cómo…», «cuándo…»); la IA dice NO_RESPONDER si no es para CONTAX. Responde citando el mensaje, máx. 60 por hora por grupo, nunca con datos personales; botón «Mi portal y pagos (privado)» (t.me/bot?start=portal). Hay que poner /setprivacy → Disable en @BotFather.
 - **Derivar a WhatsApp:** el asistente termina con `[WHATSAPP]` cuando necesita a una persona (`TGC_DERIVAR`); en Telegram sale el botón «💬 Hablar con una persona (WhatsApp)» (wa.me/59169021969 con la consulta) y en el chat del Portal del Cliente (`portalChat_` devuelve `derivar`) el enlace a WhatsApp. `portalChat_` ahora también usa el «Conocimiento IA» (15.000 caracteres).
+
+### v176 · Comunicados por Telegram (puente 77, 13/12/2026)
+- En las pestañas de correo de Comunicados (Cobro del balance, Recordatorio de declaración, Comunicado a todos), debajo de «Enviar a N», la línea «📲 Telegram» dice cuántos de la lista (con o sin correo) vincularon su Telegram al bot de clientes y el botón «📲 Enviar por Telegram a N» (doble clic para confirmar). Mismo asunto (en negrita), mensaje con sus variables y adjuntos (imágenes como foto, PDF como documento; se suben una vez por tanda y se reusa el `file_id`), con los botones «Mi portal» y «Pagar».
+- Puente: acción `admin_tg_masivo` (admin o supervisor; `admTgMasivo_`): `op: "vinculados"` devuelve los NIT con Telegram (Propiedades `tgc_*`), `op: "enviar"` manda hasta 40 por llamada. Queda en `bdlog` (`accion: "telegram_masivo"`). Los NIT se cargan una vez por sesión del Panel (`CO.tgNits`, `coTgCargar`, `coTgDest`).

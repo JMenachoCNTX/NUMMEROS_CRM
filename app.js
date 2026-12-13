@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "175";
+const APP_VERSION = "176";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -4968,6 +4968,23 @@ function coPrecio(c) {
   const a = eeffEstadoFases(F.cupos, F.recs, F.res, c).activa;
   return a ? { precio: Number(a.precio) || 0, fase: a.nombre } : { precio: 0, fase: "Fases agotadas" };
 }
+// v176 · Comunicados por Telegram: los de la lista (con o sin correo) cuyo NIT vinculó su Telegram al bot de clientes
+function coTgDest(L) {
+  if (!CO.tgNits) return [];
+  const v = new Set(), out = [];
+  L.con.concat(L.sinCorreo).forEach(x => { if (x.nit && CO.tgNits.has(String(x.nit)) && !v.has(x.nit)) { v.add(x.nit); out.push(x); } });
+  return out;
+}
+async function coTgCargar() {
+  if (CO.tgNits !== undefined) return; CO.tgNits = null;
+  try {
+    const url = await recibosUrlGet(); if (!url) throw new Error("sin puente");
+    const idToken = await auth.currentUser.getIdToken();
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "admin_tg_masivo", op: "vinculados", idToken }) }).then(x => x.json());
+    CO.tgNits = r.ok ? new Set((r.nits || []).map(String)) : false;
+  } catch (e) { CO.tgNits = false; }
+  if (el("co_tg")) paintComunicados();
+}
 function coLista() {
   let L = BD.filter(bdIsActivo);
   if (CO.rubro) L = L.filter(c => CO.rubro === "rep" ? esRepartidorCli(c) : !esRepartidorCli(c));
@@ -5035,6 +5052,10 @@ function paintComunicados() {
       <span class="msg" id="co_msg" style="margin:0 auto 0 0">${CO.msg}</span>
       <button class="btn sec" id="co_prueba" style="border:1px solid var(--line)">Enviarme una prueba</button>
       <button class="btn" id="co_env" ${L.con.length ? "" : "disabled"}>Enviar a ${L.con.length}</button>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;align-items:center;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)">
+      <span class="note" style="margin:0 auto 0 0">📲 <b>Telegram</b> (bot de clientes, gratis e instantáneo): ${CO.tgNits == null ? '<span class="cx-spin"></span> revisando quién lo vinculó…' : CO.tgNits === false ? "no se pudo revisar (¿falta conectar el bot de clientes en Configuración?)" : `<b>${coTgDest(L).length}</b> de esta lista vincularon su Telegram (tienen o no correo). Llega el mismo asunto y mensaje, con los adjuntos.`}</span>
+      <button class="btn sec" id="co_tg" style="border:1px solid var(--line)" ${CO.tgNits && coTgDest(L).length ? "" : "disabled"}>📲 Enviar por Telegram a ${CO.tgNits ? coTgDest(L).length : 0}</button>
     </div>`;
   CO.msg = "";
   const $ = id => v.querySelector("#" + id), msg = $("co_msg");
@@ -5102,6 +5123,32 @@ function paintComunicados() {
     try { const ej = L.con[0] || { nombre: ME.name || "", nit: "", precio: 0 }; const o = await mandar([{ correo: ME.email }], ej); msg.className = o.env ? "msg ok" : "msg err"; msg.textContent = o.env ? "✓ Prueba enviada a " + ME.email + " (con los datos de " + (ej.nombre || "un cliente") + ")." : "No se envió: " + ((o.fall[0] || {}).error || ""); }
     catch (e) { msg.className = "msg err"; msg.textContent = e.message; }
     b.disabled = false;
+  };
+  if (CO.tgNits === undefined) coTgCargar();
+  let confirmarTg = false;
+  $("co_tg").onclick = async () => {
+    const b = $("co_tg"), dest = coTgDest(L);
+    if (!dest.length) return;
+    if (!confirmarTg) { confirmarTg = true; b.textContent = "¿Seguro? Toca otra vez para enviar por Telegram a " + dest.length; b.style.background = "var(--danger)"; b.style.color = "#fff"; return; }
+    const asunto = $("co_asunto").value.trim(), texto = $("co_texto").value.trim();
+    if (!asunto || !texto) { msg.className = "msg err"; msg.textContent = "Escribe el asunto y el mensaje."; return; }
+    if (CO.grupo === "balance" && !/\{precio\}/.test(asunto + texto) && !CO.precio) { msg.className = "msg err"; msg.textContent = "El mensaje no tiene {precio} y la lista mezcla precios: agrega {precio} o elige un solo precio."; return; }
+    b.disabled = true;
+    try {
+      const url = await recibosUrlGet(); if (!url) throw new Error("Falta la URL del puente en Configuración.");
+      let env = 0, fall = [];
+      for (let i = 0; i < dest.length; i += 40) {
+        msg.className = "msg"; msg.innerHTML = `<span class="cx-spin"></span> Enviando por Telegram… ${i} de ${dest.length}`;
+        const lista = dest.slice(i, i + 40).map(c => ({ nit: c.nit, asunto: coLlenar(asunto, c), texto: coLlenar(texto, c) }));
+        const idToken = await auth.currentUser.getIdToken();
+        const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "admin_tg_masivo", op: "enviar", idToken, grupo: etiqueta, lista, adjuntos: CO.ADJ.map(a => ({ nombre: a.nombre, mime: a.mime, b64: a.b64 })) }) }).then(x => x.json());
+        if (!r.ok) throw new Error(r.error || "No se pudo enviar.");
+        env += r.enviados; fall = fall.concat(r.fallidos || []);
+      }
+      msg.className = fall.length ? "msg err" : "msg ok";
+      msg.innerHTML = `✓ Telegram: enviados <b>${env}</b> mensajes a ${dest.length} clientes.` + (fall.length ? ` Fallaron ${fall.length} (ej.: ${escape(fall.slice(0, 3).map(f => f.nit + " — " + f.error).join("; "))}; puede que hayan bloqueado al bot).` : "");
+      b.textContent = "Enviado por Telegram";
+    } catch (e) { msg.className = "msg err"; msg.textContent = e.message; b.disabled = false; }
   };
   let confirmar = false;
   $("co_env").onclick = async () => {
