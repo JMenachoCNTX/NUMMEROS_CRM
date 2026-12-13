@@ -1620,7 +1620,7 @@ function bdSaveHidden() { try { localStorage.setItem("bd-hidden", JSON.stringify
 function bdSavePinned() { try { localStorage.setItem("bd-pinned", JSON.stringify(bdPinned)); } catch (e) {} }
 function bdVisibleHeader() { return bdHeader.filter(h => bdHidden.indexOf(h) < 0); }
 // Devuelve las columnas visibles con las FIJADAS primero, y el ancho/posición de fijado
-const BD_PINW = 170;
+const BD_PINW = 170, BD_NUMW = 52;   // v166: la columna N° va fija a la izquierda, antes de las columnas fijadas
 function bdOrderedHeader() {
   const vis = bdVisibleHeader();
   const pin = bdPinned.filter(h => vis.indexOf(h) >= 0);
@@ -1630,7 +1630,7 @@ function bdOrderedHeader() {
 function bdPinStyle(h, pin, head) {
   const i = pin.indexOf(h); if (i < 0) return "";
   const bg = head ? "var(--panel2)" : "var(--panel)";
-  return `position:sticky;left:${i * BD_PINW}px;z-index:${head ? 6 : 5};min-width:${BD_PINW}px;max-width:${BD_PINW}px;background:${bg};box-shadow:${i === pin.length - 1 ? "2px 0 5px rgba(0,0,0,.12)" : "none"}`;
+  return `position:sticky;left:${BD_NUMW + i * BD_PINW}px;z-index:${head ? 6 : 5};min-width:${BD_PINW}px;max-width:${BD_PINW}px;background:${bg};box-shadow:${i === pin.length - 1 ? "2px 0 5px rgba(0,0,0,.12)" : "none"}`;
 }
 
 // Lee un campo por su clave interna (busca la etiqueta del Sheet)
@@ -1756,6 +1756,25 @@ async function renderBaseDatos(force) {
   });
 }
 
+// v166 · Fecha de registro del cliente: la de su ficha (_altaISO); si es un cliente antiguo sin esa fecha,
+// la de su primera recepción (por NIT o código de cliente), marcada con *.
+let BD_PRIMERAS = null, BD_PRIMERAS_CARGANDO = false;
+function bdPrimerasRecep() {
+  if (BD_PRIMERAS) return BD_PRIMERAS;
+  if (RC.docs && RC.docs.length) {
+    const m = {};
+    RC.docs.forEach(r => { if (r.eliminado || !r.fechaISO) return; [fiNit(r.nit), r.clienteId ? "id:" + String(r.clienteId).trim() : ""].filter(Boolean).forEach(k => { if (!m[k] || r.fechaISO < m[k]) m[k] = r.fechaISO; }); });
+    return (BD_PRIMERAS = m);
+  }
+  if (!BD_PRIMERAS_CARGANDO) { BD_PRIMERAS_CARGANDO = true; recSync().then(() => { BD_PRIMERAS_CARGANDO = false; if (RC.docs && RC.docs.length && el("v-basedatos") && el("v-basedatos").classList.contains("active")) paintBaseDatos(); }).catch(() => { BD_PRIMERAS_CARGANDO = false; }); }
+  return {};
+}
+function bdFechaRegistro(r, primera) {
+  const dmy = iso => { const d = new Date(iso); return isNaN(d) ? "" : String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0") + "/" + d.getFullYear(); };
+  if (r._altaISO) return { txt: dmy(r._altaISO), aprox: false, ayuda: "Fecha en que se creó la ficha" + (r._altaDesde ? " (desde " + r._altaDesde + ")" : "") };
+  const p = (primera || {})[fiNit(bdV(r, "nit"))] || (bdV(r, "codigoId") ? (primera || {})["id:" + bdV(r, "codigoId")] : "") || "";
+  return p ? { txt: dmy(p), aprox: true, ayuda: "Cliente anterior al registro automático: fecha de su primera recepción" } : { txt: "", aprox: false, ayuda: "Sin fecha: cliente antiguo sin recepciones guardadas" };
+}
 function paintBaseDatos() {
   const canEdit = canEditClientes();
   // _i estable por índice en BD (antes de construir filas)
@@ -1796,22 +1815,28 @@ function paintBaseDatos() {
   const nSusc = t => BD.filter(r => bdIsActivo(r) && bdSuscDe(r) === t).length;
   // Cabecera: solo las columnas visibles del Sheet + una fija al final para "Editar/Ver"
   const { ordered: visHeader, pin: pinCols } = bdOrderedHeader();
-  const thead = `<tr>${visHeader.map(h => `<th style="${bdPinStyle(h, pinCols, true)}">${pinCols.indexOf(h) >= 0 ? "📌 " : ""}${escape(h)}</th>`).join("")}<th class="bd-actioncol"></th></tr>`;
+  const numSt = head => `position:sticky;left:0;z-index:${head ? 7 : 5};min-width:${BD_NUMW}px;max-width:${BD_NUMW}px;text-align:right;background:${head ? "var(--panel2)" : "var(--panel)"}`;
+  const nFijas = pinCols.filter(h => visHeader.indexOf(h) >= 0).length;
+  // v166 · N° (1, 2, 3… en el orden que se ve) y Fecha de registro (después de las columnas fijadas)
+  const thFecha = `<th title="Cuándo se creó la ficha. Con * = fecha de su primera recepción (clientes anteriores al registro automático).">Fecha de registro</th>`;
+  const thead = `<tr><th style="${numSt(true)}">N°</th>${visHeader.map((h, j) => (j === nFijas ? thFecha : "") + `<th style="${bdPinStyle(h, pinCols, true)}">${pinCols.indexOf(h) >= 0 ? "📌 " : ""}${escape(h)}</th>`).join("")}${nFijas >= visHeader.length ? thFecha : ""}<th class="bd-actioncol"></th></tr>`;
   const rowCls = { inactivo: "bd-inact", nit_baja: "bd-inact", susc_inact: "bd-inact", lista_negra: "bd-negra" };
-  const rows = list.map(r => {
-    const info = bdEstadoInfo(r);
-    const tds = visHeader.map(lbl => {
+  const primera = bdPrimerasRecep();
+  const rows = list.map((r, idx) => {
+    const info = bdEstadoInfo(r), fr = bdFechaRegistro(r, primera);
+    const tdFecha = `<td class="mono" title="${escape(fr.ayuda)}">${fr.txt ? escape(fr.txt) + (fr.aprox ? "*" : "") : "<span style='color:var(--muted)'>—</span>"}</td>`;
+    const tds = `<td class="mono tbl-num" style="${numSt(false)}">${idx + 1}</td>` + visHeader.map((lbl, j) => (j === nFijas ? tdFecha : "") + (() => {
       const val = String(r[lbl] == null ? "" : r[lbl]);
       const ps = bdPinStyle(lbl, pinCols, false);
       if (lbl === ESTADO_LBL) {
         return `<td style="${ps}"><span class="badge ${info.cls}">${escape(info.raw || "—")}</span></td>`;
       }
       return `<td style="${ps}" title="${escape(val)}">${escape(val) || "<span style='color:var(--muted)'>—</span>"}</td>`;
-    }).join("");
+    })()).join("") + (nFijas >= visHeader.length ? tdFecha : "");
     const cls = rowCls[info.grupo] || "";
     return `<tr data-open="${r._i}" class="${cls}">${tds}<td class="bd-actioncol"><button class="mini" data-edit="${r._i}">${canEdit ? "Editar" : "Ver"}</button></td></tr>`;
   }).join("");
-  const colspan = visHeader.length + 1;
+  const colspan = visHeader.length + 3;
   const resumenHTML = `
     <div class="kpis">
       <div class="kpi"><div class="n">${total}</div><div class="l">Registros</div></div>

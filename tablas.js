@@ -101,6 +101,8 @@
       if (oc) { if (r.style.display !== "none") { r.style.display = "none"; r.dataset.tfOc = "1"; } }
       else if (r.dataset.tfOc) { r.style.display = ""; delete r.dataset.tfOc; }
     });
+    // Columna de numeración (td.tbl-num): vuelve a numerar 1, 2, 3… en el orden y con los filtros que se ven
+    let num = 0; filasDe(t, n).forEach(r => { const c = r.querySelector("td.tbl-num"); if (c && r.style.display !== "none") c.textContent = ++num; });
     t._tfN = t.rows.length;
   }
 
