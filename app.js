@@ -4288,7 +4288,7 @@ async function renderDashboard() {
 }
 // v162 · Filtro del dashboard: un mes ("AAAA-MM") o una gestión completa ("gAAAA"). Por defecto, el mes en curso.
 let DASH_ALL = [];
-const DASH_UI = { sel: "" };
+const DASH_UI = { sel: "", cmpA: "", cmpB: "" };
 // Quien no tiene acceso a Reportes financieros ve el mismo dashboard pero solo con cantidades (sin importes)
 function paintDashboard() {
   const verBs = canSeeView("repfinanzas");
@@ -4326,7 +4326,7 @@ function paintDashboard() {
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px"><label style="margin:0;font-weight:600">Ver:</label>
       <select id="dash_sel">${anios.map(a => `<optgroup label="Gestión ${a}"><option value="g${a}" ${DASH_UI.sel === "g" + a ? "selected" : ""}>Toda la gestión ${a}</option>${mesesTodos.filter(k => k.slice(0, 4) === a).map(k => `<option value="${k}" ${DASH_UI.sel === k ? "selected" : ""}>${recPeriodoTxt(k)}${k === mesAct ? " (este mes)" : ""}</option>`).join("")}</optgroup>`).join("")}</select>
       <span class="note" style="margin:0">Las recepciones se cuentan por la fecha en que se registraron.</span></div>
-    <div class="kpis">
+    <div class="kpis dash-kpis">
       ${kpi(total, "Recepciones en " + selTxt)}
       ${esGest ? "" : kpi(gestN.length, "Recepciones en la gestión " + anio)}
       ${verBs ? kpi(money(suma(BASE)), "Ingresos en " + selTxt, "var(--green)") : ""}
@@ -4353,10 +4353,47 @@ function paintDashboard() {
         <table><tbody>${Object.entries(porAt).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<tr><td>${escape(k)}</td><td class="mono" style="text-align:right">${n}</td></tr>`).join("") || '<tr><td class="note">Sin recepciones en ${escape(selTxt)}</td></tr>'}</tbody></table>
       </div>
     </div>
+    <div class="grid2" style="gap:16px;align-items:start">${dashComparaHTML(ALL, mesesTodos, mesAct, fLocal, verBs)}${dashTarifasHTML(BASE, selTxt, verBs)}</div>
     <div class="formcard" style="max-width:none;margin-top:16px" id="dash-fases"><p class="note"><span class="cx-spin"></span> Cargando balances por fase…</p></div>`;
   eeffFasesBloque("dash-fases", verBs);
   if (el("dash_sel")) el("dash_sel").onchange = e => { DASH_UI.sel = e.target.value; paintDashboard(); };
   document.querySelectorAll("#v-dashboard .dash-mes").forEach(d => d.onclick = () => { DASH_UI.sel = d.dataset.k; paintDashboard(); });
+  ["cmpA", "cmpB"].forEach(k => { const x = el("dash_" + k); if (x) x.onchange = () => { DASH_UI[k] = x.value; paintDashboard(); }; });
+}
+// v166 · Comparar los ingresos de un mes con otro (por servicio), y el mismo mes del año anterior
+function dashComparaHTML(ALL, mesesTodos, mesAct, fLocal, verBs) {
+  const mesAnt = k => { const [y, m] = k.split("-").map(Number); return m === 1 ? (y - 1) + "-12" : y + "-" + String(m - 1).padStart(2, "0"); };
+  const selMes = DASH_UI.sel[0] === "g" ? mesAct : DASH_UI.sel;
+  if (!DASH_UI.cmpA || mesesTodos.indexOf(DASH_UI.cmpA) < 0) DASH_UI.cmpA = selMes;
+  if (!DASH_UI.cmpB || mesesTodos.indexOf(DASH_UI.cmpB) < 0) DASH_UI.cmpB = mesesTodos.indexOf(mesAnt(DASH_UI.cmpA)) >= 0 ? mesAnt(DASH_UI.cmpA) : (mesesTodos[1] || DASH_UI.cmpA);
+  const A = DASH_UI.cmpA, B = DASH_UI.cmpB, anioAnt = (Number(A.slice(0, 4)) - 1) + A.slice(4);
+  const cat = r => { const c = recCatDe(r); return c === "declaracion" ? "Declaraciones" : c === "eeff" ? "Estados financieros" : c === "facturacion" ? "Facturación" : c === "tramite" ? "Trámites" : "Otros"; };
+  const resumen = k => { const o = { n: 0, m: 0, cat: {} }; ALL.forEach(r => { if (fLocal(r.fechaISO) !== k) return; const v = Number(r.importe) || 0, c = cat(r); o.n++; o.m += v; o.cat[c] = o.cat[c] || { n: 0, m: 0 }; o.cat[c].n++; o.cat[c].m += v; }); return o; };
+  const rA = resumen(A), rB = resumen(B), rY = resumen(anioAnt);
+  const v = (o) => verBs ? o.m : o.n, fmt = x => verBs ? money(x) : String(x);
+  const dif = (a, b) => { const d = a - b, p = b ? Math.round(d / b * 1000) / 10 : null; const col = d > 0 ? "var(--green)" : d < 0 ? "var(--danger)" : "var(--muted)"; return `<span style="color:${col};font-weight:700">${d > 0 ? "▲ +" : d < 0 ? "▼ " : ""}${verBs ? money(d) : d}${p == null ? "" : ` (${p > 0 ? "+" : ""}${String(p).replace(".", ",")} %)`}</span>`; };
+  const opc = sel => mesesTodos.map(k => `<option value="${k}" ${k === sel ? "selected" : ""}>${recPeriodoTxt(k)}</option>`).join("");
+  const cats = [...new Set(Object.keys(rA.cat).concat(Object.keys(rB.cat)))].sort();
+  const vc = (o, c) => o.cat[c] ? (verBs ? o.cat[c].m : o.cat[c].n) : 0;
+  return `<div class="formcard" style="max-width:none" id="dash_cmp"><h3 style="margin:0 0 10px">Comparar ${verBs ? "ingresos" : "recepciones"} entre meses</h3>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><select id="dash_cmpA">${opc(A)}</select><b>vs.</b><select id="dash_cmpB">${opc(B)}</select></div>
+    <table><thead><tr><th>Servicio</th><th style="text-align:right">${escape(recPeriodoTxt(A))}</th><th style="text-align:right">${escape(recPeriodoTxt(B))}</th><th style="text-align:right">Diferencia</th></tr></thead>
+      <tbody>${cats.map(c => `<tr><td>${escape(c)}</td><td class="mono" style="text-align:right">${fmt(vc(rA, c))}</td><td class="mono" style="text-align:right">${fmt(vc(rB, c))}</td><td class="mono" style="text-align:right">${dif(vc(rA, c), vc(rB, c))}</td></tr>`).join("") || '<tr><td class="note" colspan="4">Sin datos</td></tr>'}</tbody>
+      <tfoot><tr><td><b>Total</b>${verBs ? `<div class="note" style="margin:0">${rA.n} y ${rB.n} recepciones</div>` : ""}</td><td class="mono" style="text-align:right"><b>${fmt(v(rA))}</b></td><td class="mono" style="text-align:right"><b>${fmt(v(rB))}</b></td><td class="mono" style="text-align:right">${dif(v(rA), v(rB))}</td></tr></tfoot></table>
+    <p class="note" style="margin:10px 0 0">Mismo mes del año anterior (${escape(recPeriodoTxt(anioAnt))}): <b class="mono">${fmt(v(rY))}</b>${v(rY) ? " · " + dif(v(rA), v(rY)) : ""}.</p></div>`;
+}
+// v166 · Servicios por tarifa: cuántos pagaron Bs 20, 30, 50, 60 y 95 en el período elegido, y cuánto suman
+const DASH_TARIFAS = [20, 30, 50, 60, 95];
+function dashTarifasHTML(BASE, selTxt, verBs) {
+  const g = {}; DASH_TARIFAS.forEach(t => g[t] = { n: 0, m: 0 }); const otros = { n: 0, m: 0 };
+  BASE.forEach(r => { const v = Number(r.importe) || 0, k = Math.round(v * 100) / 100; const o = g[k] || otros; o.n++; o.m += v; });
+  const tn = DASH_TARIFAS.reduce((t, k) => t + g[k].n, 0), tm = DASH_TARIFAS.reduce((t, k) => t + g[k].m, 0);
+  const fila = (lbl, o, b) => `<tr><td>${b ? "<b>" + lbl + "</b>" : lbl}</td><td class="mono" style="text-align:right">${b ? "<b>" + o.n + "</b>" : o.n}</td>${verBs ? `<td class="mono" style="text-align:right">${b ? "<b>" + money(o.m) + "</b>" : money(o.m)}</td>` : ""}</tr>`;
+  return `<div class="formcard" style="max-width:none" id="dash_tarifas"><h3 style="margin:0 0 10px">Servicios por tarifa · ${escape(selTxt)}</h3>
+    <table><thead><tr><th>Tarifa</th><th style="text-align:right">Cantidad</th>${verBs ? '<th style="text-align:right">Monto total</th>' : ""}</tr></thead>
+      <tbody>${DASH_TARIFAS.map(t => fila("Bs " + t, g[t])).join("")}</tbody>
+      <tfoot>${fila("Total Bs 20 a 95", { n: tn, m: tm }, true)}${otros.n ? fila('<span style="color:var(--muted)">Otros importes</span>', otros) : ""}</tfoot></table>
+    <p class="note" style="margin:10px 0 0">Cuenta cada recepción por el importe que pagó (sin las rechazadas, en revisión ni eliminadas).</p></div>`;
 }
 
 // ---------- LISTAS (Declaraciones / Trámites / EEFF) ----------
