@@ -3306,10 +3306,20 @@ let recFocoBuscar = false, recBuscarT = null;
 let recSubtab = "form", recListFilter = "", recListSort = "fecha", recLastRec = null, recListDir = -1, recFull = false;
 let recFijar = (() => { try { return Number(localStorage.getItem("rec-fijar") || 0); } catch (e) { return 0; } })();
 // Columnas de la lista: [clave de orden, título, valor para ordenar]
+// v166 · Fecha de pago siempre como DD/MM/AAAA (viene como 2026-12-05, 5/12/26, 05-12-2026…)
+function fechaDMY(v) {
+  const t = String(v == null ? "" : v).trim(); if (!t) return "";
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return m[3].padStart(2, "0") + "/" + m[2].padStart(2, "0") + "/" + m[1];
+  m = t.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})\b/);
+  if (m) return m[1].padStart(2, "0") + "/" + m[2].padStart(2, "0") + "/" + (m[3].length === 2 ? "20" + m[3] : m[3]);
+  return t;
+}
+function fechaDMYaISO(v) { const m = fechaDMY(v).match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? m[3] + "-" + m[2] + "-" + m[1] : String(v || ""); }
 const REC_COLS = [
   ["fecha", "Fecha", r => String(r.fechaISO || "")], ["nrorec", "N° Rec", r => Number(r.nroRecepcion) || 0], ["nrocom", "N° Comp", r => Number(r.nroComprobante) || 0],
   ["cliente", "Cliente", r => String(r.clienteNombre || "").toUpperCase()], ["servicio", "Servicio", r => String(r.servicio || r.servicioNombre || "").toUpperCase()],
-  ["mes", "Mes", r => recPeriodoKey(r) || ""], ["fpago", "F. pago", r => String(r.fechaPago || "")], ["importe", "Total", r => Number(r.importe) || 0],
+  ["mes", "Mes", r => recPeriodoKey(r) || ""], ["fpago", "F. pago", r => fechaDMYaISO(r.fechaPago)], ["importe", "Total", r => Number(r.importe) || 0],
   ["pago", "Pago", r => String(r.tipoPago || "")], ["atencion", "Atención", r => String(r.atencion || "")], ["deuda", "Deuda", r => (r.tipoPago === "DEUDOR" || r.estadoDeuda === "con_deuda") ? 1 : 0]
 ];
 // Fija las primeras n columnas de una tabla (quedan quietas al deslizar a los lados)
@@ -3421,7 +3431,7 @@ function paintRecepcion() {
        <td><b>${escape(r.clienteNombre || "—")}</b>${fichaOjo(r.nit)}${recCatDe(r) === "declaracion" ? iueBadge(r.nit) : ""}${r.nit ? `<div style="color:var(--muted);font-size:11px">NIT ${escape(r.nit)}</div>` : ''}</td>
        <td>${escape(r.servicio || r.servicioNombre || "—")}${r.detalleServicio ? `<div style="color:var(--muted);font-size:11px">${escape(r.detalleServicio)}</div>` : ''}</td>
        <td>${escape(r.mesRecepcion || "—")}</td>
-       <td>${escape(r.fechaPago || "—")}</td>
+       <td class="mono">${escape(fechaDMY(r.fechaPago) || "—")}</td>
        <td class="mono" style="text-align:right">${money(r.importe)}</td>
        <td>${escape(r.tipoPago || "—")}</td>
        <td>${escape(r.atencion || "—")}</td>
