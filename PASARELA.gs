@@ -941,6 +941,7 @@ function pasConfirmar(token) {
     }
     todas.forEach(function (r) { fsCreate_("recepciones", r); });
     pasCacheDel_("hist_" + v.nit);
+    try { tgAvisoPago_(Object.assign({ nitBuscado: v.nit }, cli), cot, estadoPas, v.motivos, nroRec); } catch (e) { console.error(e); }
     var ex = { cashback: 0 };
     if (!cli.externo) { try { ex = pasExtrasConfirmados_(v, cli, cot, nroRec); } catch (e) { console.error(e); } }
     if (cot.tipo === "eeff") {
@@ -1175,6 +1176,7 @@ function portalRetiro_(nit, d) {
     fsCreate_("retiros", { nit: nit, nombre: cli ? cli.nombre : "", celular: cli ? cli.celular : "", monto: monto, cuenta: String(d.cuenta || "").slice(0, 200), estado: "pendiente", fechaISO: new Date().toISOString(), _upd: Date.now() });
   } finally { lock.releaseLock(); }
   // Historial del Panel (botón «Portal del Cliente»)
+  try { tgAvisar_("retiros", "💸 <b>Pedido de retiro de billetera</b>\n👤 " + tgEsc_(cli ? cli.nombre : nit) + " · NIT " + tgEsc_(nit) + (cli && cli.celular ? " · " + tgEsc_(cli.celular) : "") + "\n💵 Bs " + pasFmt_(monto) + (d.cuenta ? "\n🏦 " + tgEsc_(String(d.cuenta).slice(0, 200)) : "") + "\nSe paga en Panel → Pasarela → Premios."); } catch (e) { console.error(e); }
   try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "retiro_solicitado", nombre: cli ? cli.nombre : nit, detalle: "Pidió retirar Bs " + pasFmt_(monto) + " de su billetera (NIT " + nit + ")", porUid: "portal", porNombre: "Portal del Cliente" }); } catch (e) {}
   return { ok: true, billetera: refResumen_(nit, cli, true) };
 }
@@ -1455,7 +1457,7 @@ function fsUpsert_(path, obj) {
 }
 function fsGet_(path) { var d = fsReq_(fsBase_() + "/" + path); return d ? fsDec_(d.fields || {}) : null; }
 function fsCreate_(coll, obj) { return fsReq_(fsBase_() + "/" + coll, "post", { fields: fsEnc_(obj).mapValue.fields }); }
-function fsCampo_(f) { return /^[A-Za-z_][A-Za-z_0-9]*$/.test(f) ? f : "`" + String(f).replace(/`/g, "\\`") + "`"; }
+function fsCampo_(f) { return /^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*$/.test(f) ? f : "`" + String(f).replace(/`/g, "\\`") + "`"; }
 function fsFiltros_(filtros) {
   var fs = filtros.map(function (x) { return { fieldFilter: { field: { fieldPath: fsCampo_(x[0]) }, op: x[1], value: fsEnc_(x[2]) } }; });
   return fs.length === 1 ? fs[0] : { compositeFilter: { op: "AND", filters: fs } };
@@ -1535,6 +1537,7 @@ function adminHandle(d) {
     if (/^admin_doc[pv]_/.test(d.action)) return docpHandle_(admVerificar_(d.idToken, true), d);   // Documentos personales (v62)
     if (d.action === "admin_referidos") { admVerificar_(d.idToken, true); return admReferidos_(); }
     if (d.action === "admin_telegram") { var yoT = admVerificar_(d.idToken, false); d._yo = yoT.nombre; return admTelegram_(d); }
+    if (d.action === "admin_tgcobros") { return admTgCobros_(d, admVerificar_(d.idToken, true)); }
     if (d.action === "admin_ref_asignar") return admRefAsignar_(admVerificar_(d.idToken, true), d);
     if (d.action === "admin_ref_validar") { admVerificar_(d.idToken, true); return admRefValidar_(d); }
     if (d.action === "admin_ref_recep") return admRefRecep_(admVerificar_(d.idToken, true), d);
@@ -2705,17 +2708,23 @@ function bajaAutoCorreos() {
 
 
 // =====================================================================
-//  PUENTE 72 · BOT DE TELEGRAM PARA EGRESOS (pedido de Jhonny, 13/12/2026)
-//  El equipo manda al bot la foto o el PDF de un comprobante de gasto (o un texto «35 taxi»).
-//  La IA lo lee y se crea el egreso en Firestore (colección «egresos», mismo formato que el Panel,
-//  con origen "telegram" y porRevisar: true). El bot responde con el resumen y botones para
-//  cambiar la cuenta contable o anular el registro.
-//  - El token del bot NO va en el código: lo pega el admin en Panel → Egresos → Bot de Telegram y se
-//    guarda en las Propiedades del script (TG_TOKEN). Nunca se devuelve al Panel.
-//  - Solo usan el bot las personas autorizadas por el admin (TG_USUARIOS en Propiedades del script).
+//  BOT DE TELEGRAM (puente 72 → 74; pedidos de Jhonny, 13/12/2026)
+//  · Egresos: foto/PDF de un comprobante de gasto (o «35 taxi») → la IA lo lee y se crea el egreso en «egresos»
+//    (origen "telegram", porRevisar). Se anota la CUENTA DE ORIGEN (de dónde salió el pago); si la IA no la
+//    reconoce, el bot pregunta con botones. Botones para la cuenta contable, la cuenta de origen y anular.
+//  · Cobros (/cobro o texto «cobro …» junto a la foto): el comprobante de un cobro queda en «tgCobros» y el equipo
+//    lo registra en Panel → Recepción → Registrar («📥 Cobros de Telegram»).
+//  · /resumen: gastos del mes por cuenta contable y por cuenta de origen, comparados con el mes anterior.
+//  · /buscar (o escribir un nombre/NIT en el chat privado): datos del cliente, último pago y enlace de la pasarela.
+//  · Avisos al celular (se eligen por persona en Panel → Configuración → Bot de Telegram): pagos de la pasarela,
+//    retiros de billetera y resumen de cada mañana (8:00).
+//  - El token NO va en el código: está en las Propiedades del script (TG_TOKEN). Usuarios en TG_USUARIOS.
 //  - Se revisan los mensajes con el activador de tiempo «tgRevisar» (cada minuto); no usa webhook.
 // =====================================================================
 var TG_CUENTAS_DEF = ["ALQUILER", "AGUA", "LUZ", "INTERNET", "SUELDOS", "LINEA CORPORATIVA", "IMPUESTOS", "INTERESES"];
+var TG_ORIGENES_DEF = ["BANCO GANADERO ·1332 · MARIA SOLEDAD MASAPAIJA", "YOLO · SOLEDAD MASAPAIJA", "YOLO · JHONNY MENACHO",
+  "PE$O · SOLEDAD MASAPAIJA", "PE$O · JHONNY MENACHO", "MERCANTIL · SOLEDAD MASAPAIJA", "MERCANTIL · JHONNY MENACHO", "EFECTIVO (CAJA)"];
+var TG_PASARELA_URL = "https://nummerospanel.contaxbolivia.com/pagos.html?nit=";
 function tgProps_() { return PropertiesService.getScriptProperties(); }
 function tgToken_() { return String(tgProps_().getProperty("TG_TOKEN") || "").trim(); }
 function tgUsuarios_() { try { return JSON.parse(tgProps_().getProperty("TG_USUARIOS") || "{}"); } catch (e) { return {}; } }
@@ -2732,12 +2741,20 @@ function tgEnviar_(chat, texto, botones) {
   if (botones) d.reply_markup = { inline_keyboard: botones };
   return tgApi_("sendMessage", d);
 }
-function tgCuentas_() {
-  var app = pasCfgApp(), l = (app.recListas && app.recListas.cuentas) || [];
-  l = l.map(function (x) { return String(x || "").trim(); }).filter(Boolean);
-  return l.length ? l : TG_CUENTAS_DEF;
+function tgEditar_(chat, msgId, texto, botones) {
+  return tgApi_("editMessageText", { chat_id: chat, message_id: msgId, text: texto, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: { inline_keyboard: botones || [] } });
 }
+function tgLista_(l, def) { l = (l || []).map(function (x) { return String(x || "").trim(); }).filter(Boolean); return l.length ? l : def; }
+function tgCuentas_() { var app = pasCfgApp(); return tgLista_(app.recListas && app.recListas.cuentas, TG_CUENTAS_DEF); }
+function tgOrigenes_() { return tgLista_(pasCfgApp().egOrigenes, TG_ORIGENES_DEF); }
 function tgHoy_() { return Utilities.formatDate(new Date(), "America/La_Paz", "dd/MM/yyyy"); }
+function tgNorm_(t) { return String(t || "").toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Z0-9$ ]/g, " ").replace(/\s+/g, " ").trim(); }
+var TG_AYUDA = "🧾 <b>Bot de CONTAX</b>\n\n" +
+  "• <b>Gasto:</b> mándame la <b>foto</b> o el <b>PDF</b> del comprobante (puedes escribir algo junto a la foto). Sin comprobante: <code>35 taxi al banco</code>.\n" +
+  "• <b>Cobro:</b> escribe /cobro y mándame el comprobante (o escribe «cobro» junto a la foto). Queda en Panel → Recepción para registrarlo.\n" +
+  "• /resumen · gastos del mes por cuenta.\n" +
+  "• /buscar nombre o NIT · datos de un cliente (en el chat privado basta con escribir el nombre o el NIT).\n\n" +
+  "En un grupo: <code>gasto 35 taxi</code> y <code>/buscar …</code>.";
 // Activador de tiempo (cada minuto): lee los mensajes nuevos del bot y los atiende
 function tgRevisar() {
   var token = tgToken_(); if (!token) return;
@@ -2745,90 +2762,112 @@ function tgRevisar() {
   var cache = CacheService.getScriptCache(); if (cache.get("tg_corriendo")) return; cache.put("tg_corriendo", "1", 300);
   try {
     var p = tgProps_(), offset = Number(p.getProperty("TG_OFFSET") || 0);
+    if (p.getProperty("TG_CMDS") !== "2") { tgComandos_(token); p.setProperty("TG_CMDS", "2"); }
     var r = tgApi_("getUpdates", { offset: offset, timeout: 0, allowed_updates: ["message", "callback_query"] }, token);
     (r.result || []).forEach(function (u) {
       p.setProperty("TG_OFFSET", String(u.update_id + 1));   // aunque falle, no se vuelve a procesar
       try { if (u.callback_query) tgBoton_(u.callback_query); else if (u.message) tgMensaje_(u.message); }
-      catch (e) { console.error(e); try { tgEnviar_((u.message || (u.callback_query || {}).message || {}).chat.id, "⚠️ No pude registrar esto: " + tgEsc_(e.message || e) + "\nInténtalo de nuevo o regístralo en el Panel → Egresos."); } catch (e2) {} }
+      catch (e) { console.error(e); try { tgEnviar_((u.message || (u.callback_query || {}).message || {}).chat.id, "⚠️ No pude hacerlo: " + tgEsc_(e.message || e) + "\nInténtalo de nuevo o hazlo en el Panel."); } catch (e2) {} }
     });
+    try { tgDiarioSiToca_(); } catch (e) { console.error(e); }
   } finally { cache.remove("tg_corriendo"); }
+}
+function tgComandos_(token) {
+  tgApi_("setMyCommands", { commands: [
+    { command: "resumen", description: "Gastos del mes por cuenta" },
+    { command: "cobro", description: "Registrar el comprobante de un cobro" },
+    { command: "buscar", description: "Buscar un cliente por nombre o NIT" },
+    { command: "ayuda", description: "Cómo usar el bot" }] }, token);
+}
+function tgSolicitar_(usuarios, id, de, nombreTg) {
+  usuarios.solicitudes = usuarios.solicitudes || {};
+  if (!usuarios.solicitudes[id]) { usuarios.solicitudes[id] = { nombre: nombreTg, usuario: de.username || "", fechaISO: new Date().toISOString() }; tgUsuariosGuardar_(usuarios); }
 }
 function tgMensaje_(m) {
   var de = m.from || {}, id = String(de.id || ""), chat = m.chat.id, nombreTg = [de.first_name, de.last_name].filter(Boolean).join(" ");
-  // Puente 73: también en grupos. En un grupo solo atiende a las personas autorizadas y no responde a la charla:
-  // fotos/PDF = comprobantes; texto solo si empieza con «gasto» o «/gasto» (ej. «gasto 35 taxi»).
+  // En un grupo solo atiende a las personas autorizadas y no responde a la charla:
+  // fotos/PDF = comprobantes; texto solo con «gasto …», /resumen, /buscar, /cobro.
   var grupo = m.chat.type === "group" || m.chat.type === "supergroup";
   if (!grupo && m.chat.type !== "private") return;
   var usuarios = tgUsuarios_(), yo = (usuarios.permitidos || {})[id];
   var texto = String(m.text || m.caption || "").trim().replace(/@[A-Za-z0-9_]+bot\b/i, "").trim();
-  if (grupo) {
-    var cmd = /^\/(start|ayuda|help)/i.test(texto);
-    if (!yo) {
-      if (cmd) {
-        usuarios.solicitudes = usuarios.solicitudes || {};
-        if (!usuarios.solicitudes[id]) { usuarios.solicitudes[id] = { nombre: nombreTg, usuario: de.username || "", fechaISO: new Date().toISOString() }; tgUsuariosGuardar_(usuarios); }
-        tgEnviar_(chat, "👋 " + tgEsc_(nombreTg) + ", tu pedido de acceso le llegó al administrador (Panel → Egresos → Bot de Telegram).");
-      }
-      return;
-    }
-    if (cmd) { tgEnviar_(chat, "🧾 Mándenme aquí la <b>foto</b> o el <b>PDF</b> del comprobante del gasto. Gasto sin comprobante: <code>gasto 35 taxi al banco</code>."); return; }
-    if (m.photo || m.document) return tgComprobante_(m, yo, texto, true);
-    var g = texto.match(/^\/?gasto\s+(.+)$/i); if (!g) return;
-    texto = g[1].trim();
-    var tg = texto.match(/^\s*(?:bs\.?\s*)?(\d+(?:[.,]\d{1,2})?)\s+(.{2,})$/i);
-    if (!tg) { tgEnviar_(chat, "Escríbelo así: <code>gasto 35 taxi al banco</code>"); return; }
-    return tgCrear_(chat, yo, { importe: pasNum_(tg[1]), detalle: tg[2].trim(), cuentaContable: "", tipoPago: "EFECTIVO", fecha: tgHoy_() });
-  }
+  var cmd = (texto.match(/^\/([a-z]+)/i) || [])[1]; cmd = cmd ? cmd.toLowerCase() : "";
   if (!yo) {
-    usuarios.solicitudes = usuarios.solicitudes || {};
-    if (!usuarios.solicitudes[id]) { usuarios.solicitudes[id] = { nombre: nombreTg, usuario: de.username || "", fechaISO: new Date().toISOString() }; tgUsuariosGuardar_(usuarios); }
-    tgEnviar_(chat, "👋 Hola " + tgEsc_(nombreTg) + ". Este bot es solo para el equipo de CONTAX.\n\nTu pedido de acceso ya le llegó al administrador: lo autoriza en <b>Panel → Egresos → Bot de Telegram</b>. Cuando te autorice, vuelve a escribir.");
+    if (!grupo || cmd === "start" || cmd === "ayuda" || cmd === "help") {
+      tgSolicitar_(usuarios, id, de, nombreTg);
+      tgEnviar_(chat, "👋 Hola " + tgEsc_(nombreTg) + ". Este bot es solo para el equipo de CONTAX.\n\nTu pedido de acceso ya le llegó al administrador (Panel → Configuración → Bot de Telegram). Cuando te autorice, vuelve a escribir.");
+    }
     return;
   }
-  if (/^\/(start|ayuda|help)/i.test(texto) || (!m.photo && !m.document && !texto)) {
-    tgEnviar_(chat, "🧾 <b>Bot de Egresos · CONTAX</b>\n\n" +
-      "• Mándame la <b>foto</b> o el <b>PDF</b> del comprobante del gasto. Puedes escribir algo junto a la foto (ej. «compra de tóner»).\n" +
-      "• Gasto sin comprobante: escribe el monto y el detalle, ej. <code>35 taxi al banco</code>.\n\n" +
-      "Lo anoto en <b>Panel → Egresos</b> y te muestro botones para elegir la cuenta o anularlo.");
+  var arg = texto.replace(/^\/[a-z]+\s*/i, "").trim();
+  if (cmd === "start" || cmd === "ayuda" || cmd === "help") { tgEnviar_(chat, TG_AYUDA); return; }
+  if (cmd === "resumen") return tgResumen_(chat, arg);
+  if (cmd === "buscar" || cmd === "cliente") return arg ? tgBuscar_(chat, arg) : tgEnviar_(chat, "Escribe el nombre o el NIT, ej. <code>/buscar juan perez</code>");
+  if (cmd === "cobro") {
+    CacheService.getScriptCache().put("tg_modo_" + id, "cobro", 900);
+    tgEnviar_(chat, "📥 Mándame la <b>foto o PDF</b> del comprobante del cobro (en los próximos 15 minutos). Si sabes el NIT o el nombre del cliente, escríbelo junto a la foto.");
     return;
   }
-  if (m.photo || m.document) return tgComprobante_(m, yo, texto);
-  var t = texto.match(/^\s*(?:bs\.?\s*)?(\d+(?:[.,]\d{1,2})?)\s+(.{2,})$/i);
-  if (!t) { tgEnviar_(chat, "No entendí 🤔. Mándame la foto o PDF del comprobante, o escribe el monto y el detalle, ej. <code>35 taxi al banco</code>."); return; }
-  tgCrear_(chat, yo, { importe: pasNum_(t[1]), detalle: t[2].trim(), cuentaContable: "", tipoPago: "EFECTIVO", fecha: tgHoy_() });
+  if (m.photo || m.document) {
+    var modo = CacheService.getScriptCache().get("tg_modo_" + id);
+    var esCobro = modo === "cobro" || /^(cobro|ingreso)\b/i.test(texto);
+    if (esCobro) CacheService.getScriptCache().remove("tg_modo_" + id);
+    return tgComprobante_(m, yo, texto.replace(/^(cobro|ingreso)\b[\s:,-]*/i, ""), grupo, esCobro);
+  }
+  if (grupo) {
+    var g = texto.match(/^\/?gasto\s+(.+)$/i); if (!g) return;
+    return tgGastoTexto_(chat, yo, g[1].trim(), true);
+  }
+  if (!texto) { tgEnviar_(chat, TG_AYUDA); return; }
+  if (/^\s*(?:bs\.?\s*)?\d+(?:[.,]\d{1,2})?\s+\S/i.test(texto) && !/^\d{5,}\s*$/.test(texto)) return tgGastoTexto_(chat, yo, texto, false);
+  return tgBuscar_(chat, texto);
 }
-function tgComprobante_(m, yo, texto, enGrupo) {
-  var chat = m.chat.id, fileId, mime;
+function tgGastoTexto_(chat, yo, texto, enGrupo) {
+  var t = texto.match(/^\s*(?:bs\.?\s*)?(\d+(?:[.,]\d{1,2})?)\s+(.{2,})$/i);
+  if (!t) { tgEnviar_(chat, enGrupo ? "Escríbelo así: <code>gasto 35 taxi al banco</code>" : "Escribe el monto y el detalle, ej. <code>35 taxi al banco</code>"); return; }
+  var ef = tgOrigenes_().filter(function (o) { return /EFECTIVO|CAJA/i.test(o); })[0] || "";
+  tgCrear_(chat, yo, { importe: pasNum_(t[1]), detalle: t[2].trim(), cuentaContable: "", tipoPago: "EFECTIVO", fecha: tgHoy_(), cuentaOrigen: ef });
+}
+function tgDescargar_(m) {
+  var fileId, mime;
   if (m.photo) { fileId = m.photo[m.photo.length - 1].file_id; mime = "image/jpeg"; }
   else {
     mime = String(m.document.mime_type || "");
-    if (!/^image\/|pdf$/.test(mime)) { if (!enGrupo) tgEnviar_(chat, "Solo puedo leer fotos (JPG/PNG) o PDF."); return; }
-    if (Number(m.document.file_size || 0) > 10 * 1024 * 1024) { tgEnviar_(chat, "El archivo pesa más de 10 MB. Mándame una foto o un PDF más liviano."); return; }
+    if (!/^image\/|pdf$/.test(mime)) return { error: "Solo puedo leer fotos (JPG/PNG) o PDF." };
+    if (Number(m.document.file_size || 0) > 10 * 1024 * 1024) return { error: "El archivo pesa más de 10 MB. Mándame una foto o un PDF más liviano." };
     fileId = m.document.file_id;
   }
-  tgApi_("sendChatAction", { chat_id: chat, action: "typing" });
   var f = tgApi_("getFile", { file_id: fileId });
   if (!f.ok) throw new Error("Telegram no me dio el archivo.");
   var bytes = UrlFetchApp.fetch("https://api.telegram.org/file/bot" + tgToken_() + "/" + f.result.file_path).getContent();
-  var dataUrl = "data:" + mime + ";base64," + Utilities.base64Encode(bytes);
-  var cuentas = tgCuentas_();
+  return { dataUrl: "data:" + mime + ";base64," + Utilities.base64Encode(bytes) };
+}
+function tgComprobante_(m, yo, texto, enGrupo, esCobro) {
+  var chat = m.chat.id;
+  var arch = tgDescargar_(m);
+  if (arch.error) { if (!enGrupo) tgEnviar_(chat, arch.error); return; }
+  tgApi_("sendChatAction", { chat_id: chat, action: "typing" });
+  if (esCobro) return tgCobro_(chat, yo, texto, arch.dataUrl, m);
+  var dataUrl = arch.dataUrl, cuentas = tgCuentas_(), origenes = tgOrigenes_();
   var prompt = "Eres un asistente contable en Bolivia. El archivo (imagen o PDF) es un comprobante de un GASTO de la empresa: factura, recibo, nota de venta o comprobante de pago/transferencia. " +
     "Responde ÚNICAMENTE con un JSON válido (sin texto extra, sin ```), con estas claves exactas: " +
-    '{"esComprobante":true,"proveedor":"","concepto":"","importe":"","moneda":"","fecha":"","nroFactura":"","nroOperacion":"","banco":"","depositante":"","metodo":"","cuenta":""}. ' +
+    '{"esComprobante":true,"proveedor":"","concepto":"","importe":"","moneda":"","fecha":"","nroFactura":"","nroOperacion":"","banco":"","depositante":"","metodo":"","cuenta":"","origenBanco":"","origenCuenta":"","origenTitular":"","origen":""}. ' +
     "importe = el TOTAL pagado, solo el número (ej. 150.00). fecha en formato dd/mm/aaaa. proveedor = a quién se le pagó. concepto = qué se compró o pagó, corto. " +
     "metodo: \"QR\", \"TRANSFERENCIA\", \"EFECTIVO\" o \"TARJETA\". cuenta = la cuenta contable que mejor corresponde, elegida EXACTAMENTE de esta lista: " + JSON.stringify(cuentas) + " (si ninguna corresponde, cadena vacía). " +
+    "CUENTA DE ORIGEN (de dónde SALIÓ el dinero, quien pagó u ordenó la transferencia; NO la cuenta que recibió): origenBanco = banco o billetera de origen, origenCuenta = número de la cuenta de origen tal como aparece (aunque esté oculto en parte, ej. ****1332), origenTitular = nombre del titular que pagó. " +
+    "origen = la cuenta de origen elegida EXACTAMENTE de esta lista solo si coincide claramente por banco y titular o por los últimos dígitos: " + JSON.stringify(origenes) + "; si no se ve o no estás seguro, cadena vacía. " +
     "esComprobante=false si la imagen no es un comprobante de gasto. Si un dato no aparece, cadena vacía." +
-    (texto ? " El usuario escribió junto al archivo: «" + texto.slice(0, 300) + "» (úsalo para el concepto y la cuenta)." : "");
+    (texto ? " El usuario escribió junto al archivo: «" + texto.slice(0, 300) + "» (úsalo para el concepto, la cuenta y la cuenta de origen)." : "");
   var ia = pasIALeer_(dataUrl, prompt, "Egreso Telegram");
   if (ia.error) { tgEnviar_(chat, ia.error === "sin_clave" ? "Falta la clave de la IA en Panel → Configuración → IA." : "La IA está ocupada en este momento 😕. Vuelve a mandarme el comprobante en un minuto."); return; }
   var x = ia.data || {};
-  if (x.esComprobante === false) { if (!enGrupo) tgEnviar_(chat, "Eso no parece un comprobante de gasto. Si lo es, mándame una foto más clara."); return; }
+  if (x.esComprobante === false) { if (!enGrupo) tgEnviar_(chat, "Eso no parece un comprobante de gasto. Si lo es, mándame una foto más clara. (Si es un cobro, usa /cobro.)"); return; }
   var nroOp = String(x.nroOperacion || "").replace(/\s/g, "");
   if (nroOp) {
     var ya = fsQuery_("egresos", [["compNroOperacion", "EQUAL", nroOp]], 1);
     if (ya.length) { tgEnviar_(chat, "⚠️ Ese comprobante ya está registrado (Gasto N° " + tgEsc_(ya[0].data.nroGasto) + "). No lo anoté de nuevo."); return; }
   }
-  var url = ""; try { url = tgGuardarDrive_(dataUrl, "egreso_" + Utilities.formatDate(new Date(), "America/La_Paz", "yyyy-MM-dd_HHmmss")); } catch (e) { console.error(e); }
+  var arch2 = null; try { arch2 = tgGuardarDrive_(dataUrl, "egreso_" + Utilities.formatDate(new Date(), "America/La_Paz", "yyyy-MM-dd_HHmmss"), "NUMMEROS · Egresos - Comprobantes"); } catch (e) { console.error(e); }
   var cuenta = cuentas.indexOf(String(x.cuenta || "").trim()) >= 0 ? String(x.cuenta).trim() : "";
   var detalle = [x.concepto, x.proveedor ? "· " + x.proveedor : "", x.nroFactura ? "· Fact. " + x.nroFactura : ""].filter(Boolean).join(" ").trim() || texto || "Gasto";
   var met = String(x.metodo || "").toUpperCase();
@@ -2837,15 +2876,30 @@ function tgComprobante_(m, yo, texto, enGrupo) {
     tipoPago: /QR|TRANSF/.test(met) ? "TRANSFERENCIA" : met === "TARJETA" ? "TARJETA" : met === "EFECTIVO" ? "EFECTIVO" : "",
     fecha: /^\d{2}\/\d{2}\/\d{4}$/.test(String(x.fecha || "")) ? x.fecha : tgHoy_(),
     proveedor: String(x.proveedor || ""), nroFactura: String(x.nroFactura || ""),
-    compBanco: String(x.banco || ""), compDepositante: String(x.depositante || ""), compNroOperacion: nroOp, compFecha: String(x.fecha || ""), compUrl: url
+    compBanco: String(x.banco || ""), compDepositante: String(x.depositante || ""), compNroOperacion: nroOp, compFecha: String(x.fecha || ""), compUrl: arch2 ? arch2.url : "",
+    cuentaOrigen: tgOrigenDe_(x, origenes, met),
+    origenLeido: { banco: String(x.origenBanco || ""), cuenta: String(x.origenCuenta || ""), titular: String(x.origenTitular || "") }
   });
 }
-function tgGuardarDrive_(dataUrl, nombre) {
-  var nom = "NUMMEROS · Egresos - Comprobantes", it = DriveApp.getFoldersByName(nom);
-  var carpeta = it.hasNext() ? it.next() : DriveApp.createFolder(nom);
+// Cuenta de origen: la que eligió la IA de la lista; con los últimos 4 dígitos se confirma o se corrige.
+function tgOrigenDe_(x, origenes, met) {
+  var dig = String(x.origenCuenta || "").replace(/\D/g, "");
+  if (dig.length >= 4) {
+    var porDig = origenes.filter(function (o) { var d = (o.match(/(\d{4,})/) || [])[1]; return d && dig.slice(-d.length) === d; });
+    if (porDig.length === 1) return porDig[0];
+  }
+  var o = String(x.origen || "").trim();
+  if (origenes.indexOf(o) >= 0) return o;
+  if (met === "EFECTIVO" && !x.origenBanco) return origenes.filter(function (z) { return /EFECTIVO|CAJA/i.test(z); })[0] || "";
+  return "";
+}
+function tgGuardarDrive_(dataUrl, nombre, carpetaNom) {
+  var it = DriveApp.getFoldersByName(carpetaNom);
+  var carpeta = it.hasNext() ? it.next() : DriveApp.createFolder(carpetaNom);
   var mime = (dataUrl.match(/^data:([^;]+);base64,/) || [])[1] || "image/jpeg";
   var blob = Utilities.newBlob(Utilities.base64Decode(dataUrl.replace(/^data:[^;]+;base64,/, "")), mime, nombre + (mime === "application/pdf" ? ".pdf" : mime.indexOf("png") >= 0 ? ".png" : ".jpg"));
-  return carpeta.createFile(blob).getUrl();
+  var f = carpeta.createFile(blob);
+  return { url: f.getUrl(), id: f.getId(), mime: mime };
 }
 function tgCrear_(chat, yo, e) {
   if (!(e.importe > 0)) { tgEnviar_(chat, "No pude leer el importe 😕. Escríbelo junto con el detalle, ej. <code>150 compra de tóner</code>, o regístralo en el Panel."); return; }
@@ -2856,33 +2910,49 @@ function tgCrear_(chat, yo, e) {
     tipoPago: e.tipoPago || "", atencion: yo.nombre || "",
     compBanco: e.compBanco || "", compDepositante: e.compDepositante || "", compNroOperacion: e.compNroOperacion || "", compFecha: e.compFecha || "",
     compUrl: e.compUrl || "", proveedor: e.proveedor || "", nroFactura: e.nroFactura || "",
+    cuentaOrigen: e.cuentaOrigen || "", origenLeido: e.origenLeido || {}, origenPendiente: !e.cuentaOrigen,
     origen: "telegram", porRevisar: true, registradoPorUid: "telegram", registradoPorNombre: (yo.nombre || "") + " (Telegram)"
   };
   var doc = fsCreate_("egresos", eg), id = String(doc.name || "").split("/").pop();
-  tgEnviar_(chat, tgResumen_(eg), tgBotones_(id, eg.cuentaContable));
+  var env = tgEnviar_(chat, tgResumenEg_(eg), tgBotones_(id, eg.cuentaContable));
+  if (env && env.result) { try { fsUpsert_("egresos/" + id, { tgChat: String(chat), tgMsg: env.result.message_id }); } catch (er) {} }
+  if (!eg.cuentaOrigen) tgPreguntarOrigen_(chat, id, eg);
 }
-function tgResumen_(eg) {
+function tgPreguntarOrigen_(chat, id, eg) {
+  var l = eg.origenLeido || {}, leido = [l.banco, l.cuenta, l.titular].filter(Boolean).join(" · ");
+  tgEnviar_(chat, "🏦 <b>¿De qué cuenta salió el pago?</b>\nGasto N° " + eg.nroGasto + " · Bs " + tgEsc_(pasFmt_(eg.importe)) +
+    (leido ? "\nEn el comprobante leí: <i>" + tgEsc_(leido) + "</i>" : "\nNo pude ver la cuenta de origen en el comprobante."), tgBotonesOrigen_(id, eg.cuentaOrigen));
+}
+function tgResumenEg_(eg) {
   return "✅ <b>Gasto N° " + eg.nroGasto + " registrado</b>\n" +
     "💵 Bs " + tgEsc_(pasFmt_(eg.importe)) + "\n📅 " + tgEsc_(eg.fecha) + "\n📝 " + tgEsc_(eg.detalle) +
     "\n📂 Cuenta: " + (eg.cuentaContable ? "<b>" + tgEsc_(eg.cuentaContable) + "</b>" : "<i>sin elegir — elígela abajo</i>") +
+    "\n🏦 Sale de: " + (eg.cuentaOrigen ? "<b>" + tgEsc_(eg.cuentaOrigen) + "</b>" : "<i>falta elegir</i>") +
     (eg.tipoPago ? "\n💳 " + tgEsc_(eg.tipoPago) : "") +
     "\n\nSi algo está mal, corrígelo en Panel → Egresos.";
 }
-function tgBotones_(id, actual) {
-  var c = tgCuentas_(), filas = [], fila = [];
-  c.slice(0, 18).forEach(function (n, i) {
-    fila.push({ text: (n === actual ? "✔ " : "") + n, callback_data: "c|" + id + "|" + i });
-    if (fila.length === 3) { filas.push(fila); fila = []; }
+function tgFilas_(lista, actual, pref, id, porFila) {
+  var filas = [], fila = [];
+  lista.slice(0, 24).forEach(function (n, i) {
+    fila.push({ text: (n === actual ? "✔ " : "") + n, callback_data: pref + "|" + id + "|" + i });
+    if (fila.length === porFila) { filas.push(fila); fila = []; }
   });
   if (fila.length) filas.push(fila);
-  filas.push([{ text: "🗑 Anular este registro", callback_data: "a|" + id }]);
   return filas;
 }
+function tgBotones_(id, actual) {
+  var filas = tgFilas_(tgCuentas_(), actual, "c", id, 3);
+  filas.push([{ text: "🏦 Cuenta de origen", callback_data: "O|" + id }, { text: "🗑 Anular", callback_data: "a|" + id }]);
+  return filas;
+}
+function tgBotonesOrigen_(id, actual) { return tgFilas_(tgOrigenes_(), actual, "o", id, 1); }
 function tgBoton_(q) {
   var id = String((q.from || {}).id || ""), yo = (tgUsuarios_().permitidos || {})[id];
   var resp = function (t) { tgApi_("answerCallbackQuery", { callback_query_id: q.id, text: t || "" }); };
   if (!yo) { resp("No estás autorizado."); return; }
   var p = String(q.data || "").split("|"), docId = p[1], msg = q.message || {};
+  if (p[0] === "b") { resp(""); return tgFichaCliente_(msg.chat.id, docId); }
+  if (p[0] === "k") return tgCobroAnular_(q, docId, yo, resp);
   if (!/^[A-Za-z0-9]{10,40}$/.test(docId || "")) { resp(""); return; }
   var eg = fsGet_("egresos/" + docId);
   if (!eg) { resp("Ese registro ya no existe."); tgApi_("editMessageReplyMarkup", { chat_id: msg.chat.id, message_id: msg.message_id, reply_markup: { inline_keyboard: [] } }); return; }
@@ -2890,16 +2960,201 @@ function tgBoton_(q) {
     var cuenta = tgCuentas_()[Number(p[2])]; if (!cuenta) { resp(""); return; }
     fsUpsert_("egresos/" + docId, { cuentaContable: cuenta, cuentaPor: yo.nombre || "" });
     eg.cuentaContable = cuenta;
-    tgApi_("editMessageText", { chat_id: msg.chat.id, message_id: msg.message_id, text: tgResumen_(eg), parse_mode: "HTML", reply_markup: { inline_keyboard: tgBotones_(docId, cuenta) } });
+    tgEditar_(msg.chat.id, msg.message_id, tgResumenEg_(eg), tgBotones_(docId, cuenta));
     resp("Cuenta: " + cuenta);
+  } else if (p[0] === "O") {
+    tgPreguntarOrigen_(msg.chat.id, docId, eg); resp("");
+  } else if (p[0] === "o") {
+    var org = tgOrigenes_()[Number(p[2])]; if (!org) { resp(""); return; }
+    fsUpsert_("egresos/" + docId, { cuentaOrigen: org, origenPendiente: false, origenPor: yo.nombre || "" });
+    eg.cuentaOrigen = org;
+    tgEditar_(msg.chat.id, msg.message_id, "🏦 Gasto N° " + eg.nroGasto + " · Bs " + tgEsc_(pasFmt_(eg.importe)) + "\nSale de: <b>" + tgEsc_(org) + "</b> ✅", []);
+    if (eg.tgChat && eg.tgMsg) { try { tgEditar_(eg.tgChat, eg.tgMsg, tgResumenEg_(eg), tgBotones_(docId, eg.cuentaContable)); } catch (e) {} }
+    resp("Sale de: " + org);
   } else if (p[0] === "a") {
     fsReq_(fsBase_() + "/egresos/" + docId, "delete");
     try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "egreso_anulado", nombre: "Gasto N° " + eg.nroGasto, detalle: "Anulado desde Telegram: Bs " + pasFmt_(eg.importe) + " · " + (eg.detalle || ""), porUid: "telegram", porNombre: (yo.nombre || "") + " (Telegram)" }); } catch (e) {}
-    tgApi_("editMessageText", { chat_id: msg.chat.id, message_id: msg.message_id, text: "🗑 <b>Gasto N° " + eg.nroGasto + " anulado</b> (Bs " + tgEsc_(pasFmt_(eg.importe)) + " · " + tgEsc_(eg.detalle) + ")", parse_mode: "HTML" });
+    tgEditar_(msg.chat.id, msg.message_id, "🗑 <b>Gasto N° " + eg.nroGasto + " anulado</b> (Bs " + tgEsc_(pasFmt_(eg.importe)) + " · " + tgEsc_(eg.detalle) + ")", []);
     resp("Anulado");
   } else resp("");
 }
-// Panel → Egresos → Bot de Telegram (solo Admin)
+// ---------- Cobros (ingresos) ----------
+function tgCobro_(chat, yo, texto, dataUrl, m) {
+  var prompt = "Eres un asistente contable en Bolivia. El archivo (imagen o PDF) es el comprobante de un PAGO QUE RECIBIÓ la empresa CONTAX de un cliente (QR, transferencia o depósito). " +
+    "Responde ÚNICAMENTE con un JSON válido (sin texto extra, sin ```), con estas claves exactas: " +
+    '{"esComprobante":true,"importe":"","fecha":"","banco":"","nroOperacion":"","depositante":"","destino":"","concepto":"","metodo":""}. ' +
+    "importe = monto pagado, solo el número. fecha dd/mm/aaaa. depositante = nombre de quien PAGÓ. destino = cuenta o titular que recibió. concepto = la glosa o referencia, si hay. metodo: \"QR\", \"TRANSFERENCIA\" o \"DEPOSITO\". " +
+    "esComprobante=false si no es un comprobante de pago. Si un dato no aparece, cadena vacía.";
+  var ia = pasIALeer_(dataUrl, prompt, "Cobro Telegram");
+  if (ia.error) { tgEnviar_(chat, ia.error === "sin_clave" ? "Falta la clave de la IA en Panel → Configuración → IA." : "La IA está ocupada en este momento 😕. Vuelve a mandarme el comprobante en un minuto (escribe /cobro antes)."); return; }
+  var x = ia.data || {};
+  if (x.esComprobante === false) { tgEnviar_(chat, "Eso no parece un comprobante de pago. Mándame una foto más clara (escribe /cobro antes)."); return; }
+  var nroOp = String(x.nroOperacion || "").replace(/\s/g, "");
+  if (nroOp) {
+    var r1 = fsQuery_("recepciones", [["compNroOperacion", "EQUAL", nroOp]], 1);
+    if (r1.length) { tgEnviar_(chat, "⚠️ Ese comprobante ya está registrado en la recepción N° " + tgEsc_(r1[0].data.nroRecepcion) + " (" + tgEsc_(r1[0].data.clienteNombre || "") + ")."); return; }
+    var r2 = fsQuery_("tgCobros", [["nroOperacion", "EQUAL", nroOp]], 1);
+    if (r2.length && r2[0].data.estado !== "descartado") { tgEnviar_(chat, "⚠️ Ese comprobante ya me lo mandaron antes y está en Panel → Recepción → Cobros de Telegram."); return; }
+  }
+  // Cliente: NIT escrito junto a la foto, o el depositante si coincide con un solo cliente
+  var cli = null, nitTxt = (String(texto || "").match(/\b(\d{6,13})\b/) || [])[1];
+  if (nitTxt) { var c = pasClientePorNit_(nitTxt); if (c) cli = { nit: nitTxt, nombre: c.nombre, codigo: c.codigoId }; }
+  if (!cli) {
+    var q = tgNorm_(texto && !nitTxt ? texto : x.depositante), pal = q.split(" ").filter(function (w) { return w.length > 1; });
+    if (pal.length >= 2) {
+      var hits = tgIndice_().filter(function (k) { var n = tgNorm_(k.n); return pal.every(function (w) { return n.indexOf(w) >= 0; }); });
+      if (hits.length === 1) cli = { nit: hits[0].t, nombre: hits[0].n, codigo: hits[0].c };
+    }
+  }
+  var arch = null; try { arch = tgGuardarDrive_(dataUrl, "cobro_" + Utilities.formatDate(new Date(), "America/La_Paz", "yyyy-MM-dd_HHmmss"), "NUMMEROS · Cobros Telegram"); } catch (e) { console.error(e); }
+  var cob = {
+    fechaISO: new Date().toISOString(), estado: "pendiente", importe: pasNum_(x.importe), fecha: String(x.fecha || ""), banco: String(x.banco || ""),
+    nroOperacion: nroOp, depositante: String(x.depositante || ""), destino: String(x.destino || ""), concepto: String(x.concepto || ""), metodo: String(x.metodo || ""),
+    nota: String(texto || "").slice(0, 300), clienteNit: cli ? String(cli.nit) : "", clienteNombre: cli ? cli.nombre : "", clienteCodigo: cli ? String(cli.codigo || "") : "",
+    compUrl: arch ? arch.url : "", fileId: arch ? arch.id : "", mime: arch ? arch.mime : "", enviadoPor: yo.nombre || "", tgChat: String(m.chat.id)
+  };
+  var d = fsCreate_("tgCobros", cob), id = String(d.name || "").split("/").pop();
+  tgEnviar_(chat, "📥 <b>Cobro recibido</b>\n💵 Bs " + tgEsc_(pasFmt_(cob.importe)) + (cob.fecha ? " · " + tgEsc_(cob.fecha) : "") +
+    "\n👤 Pagó: " + tgEsc_(cob.depositante || "—") + "\n🧾 Cliente: " + (cli ? "<b>" + tgEsc_(cli.nombre) + "</b> (NIT " + tgEsc_(cli.nit) + ")" : "<i>no lo reconocí — lo eligen al registrar</i>") +
+    "\n\nQueda en <b>Panel → Recepción → Registrar → «📥 Cobros de Telegram»</b> para registrarlo. Te aviso cuando lo registren.",
+    [[{ text: "🗑 Anular", callback_data: "k|" + id }]]);
+}
+function tgCobroAnular_(q, id, yo, resp) {
+  var msg = q.message || {};
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id || "")) { resp(""); return; }
+  var c = fsGet_("tgCobros/" + id);
+  if (!c || c.estado !== "pendiente") { resp(c ? "Ya fue registrado o anulado." : "Ya no existe."); return; }
+  fsUpsert_("tgCobros/" + id, { estado: "descartado", descartadoPor: (yo.nombre || "") + " (Telegram)", descartadoISO: new Date().toISOString() });
+  tgEditar_(msg.chat.id, msg.message_id, "🗑 Cobro de Bs " + tgEsc_(pasFmt_(c.importe)) + " anulado.", []);
+  resp("Anulado");
+}
+// ---------- /resumen ----------
+function tgMesDe_(e) {
+  var m = String(e.fecha || "").match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (m) return m[3] + "-" + m[2];
+  return e.fechaISO ? Utilities.formatDate(new Date(e.fechaISO), "America/La_Paz", "yyyy-MM") : "";
+}
+function tgResumen_(chat, arg) {
+  var hoy = new Date(), cur = Utilities.formatDate(hoy, "America/La_Paz", "yyyy-MM");
+  var am = String(arg || "").match(/^(\d{1,2})[\/-](\d{4})$/); if (am) cur = am[2] + "-" + ("0" + am[1]).slice(-2);
+  var y = Number(cur.slice(0, 4)), mo = Number(cur.slice(5, 7)), prev = mo === 1 ? (y - 1) + "-12" : y + "-" + ("0" + (mo - 1)).slice(-2);
+  var desde = new Date(Date.UTC(Number(prev.slice(0, 4)), Number(prev.slice(5, 7)) - 2, 1)).toISOString();   // un mes de margen
+  var docs = fsQuery_("egresos", [["fechaISO", "GREATER_THAN_OR_EQUAL", desde]], 3000).map(function (x) { return x.data; });
+  var sum = function (mes) {
+    var t = 0, n = 0, porC = {}, porO = {}, rev = 0;
+    docs.forEach(function (e) {
+      if (tgMesDe_(e) !== mes) return;
+      var v = Number(e.importe) || 0; t += v; n++;
+      var c = e.cuentaContable || "SIN CUENTA", o = e.cuentaOrigen || "SIN CUENTA DE ORIGEN";
+      porC[c] = (porC[c] || 0) + v; porO[o] = (porO[o] || 0) + v; if (e.porRevisar) rev++;
+    });
+    return { t: t, n: n, porC: porC, porO: porO, rev: rev };
+  };
+  var a = sum(cur), b = sum(prev);
+  var nomMes = function (k) { return PAS_MESES[Number(k.slice(5, 7)) - 1] + " " + k.slice(0, 4); };
+  var dif = function (x, y2) { if (!y2) return ""; var p = Math.round((x - y2) / y2 * 100); return " (" + (p > 0 ? "▲ +" : p < 0 ? "▼ " : "= ") + p + " %)"; };
+  var lineas = function (obj, ant) {
+    return Object.keys(obj).sort(function (k1, k2) { return obj[k2] - obj[k1]; }).map(function (k) {
+      return "• " + tgEsc_(k) + ": <b>Bs " + pasFmt_(obj[k]) + "</b>" + (ant ? "  <i>ant. " + pasFmt_(ant[k] || 0) + "</i>" : "");
+    }).join("\n");
+  };
+  var txt = "📊 <b>Gastos de " + nomMes(cur) + "</b>\nTotal: <b>Bs " + pasFmt_(a.t) + "</b> en " + a.n + " gastos" + dif(a.t, b.t) +
+    "\n" + nomMes(prev) + ": Bs " + pasFmt_(b.t) + " en " + b.n + " gastos\n\n" +
+    (a.n ? "<b>Por cuenta contable</b>\n" + lineas(a.porC, b.porC) + "\n\n<b>Por cuenta de origen</b>\n" + lineas(a.porO) : "Todavía no hay gastos este mes.") +
+    (a.rev ? "\n\n🔎 " + a.rev + " gasto(s) por revisar en Panel → Egresos." : "") +
+    "\n\n<i>Otro mes: /resumen 11/2026</i>";
+  tgEnviar_(chat, txt);
+}
+// ---------- /buscar ----------
+// Índice liviano de la BD (30 min en caché): t = NIT, n = nombre, c = código, l = celular, i = C.I., e = estado, s = tipo de suscriptor
+function tgIndice_() {
+  var k = "tg_indice", c = pasCache_(k); if (c) return c;
+  var campos = pasCamposBD_(), out = [];
+  fsListar_("bdclientes", 5000).forEach(function (r) {
+    var v = function (h) { var x = h ? r[h] : ""; return x == null ? "" : String(x).trim(); };
+    var n = v(campos.nombre) || v(campos.razon); if (!n) return;
+    out.push({ t: v(campos.nit), n: n, c: v(campos.codigoId), l: v(campos.celular), i: v(campos.ci || "4. C.I."), e: v(campos.estado), s: v(campos.suscriptor || SUSC_CAMPO) });
+  });
+  pasCachePut_(k, out, 1800);
+  return out;
+}
+function tgBuscar_(chat, q) {
+  q = String(q || "").trim(); if (!q) return;
+  var idx = tgIndice_(), dig = q.replace(/\D/g, ""), hits;
+  if (/^\d{4,}$/.test(q.replace(/[\s.-]/g, ""))) {
+    hits = idx.filter(function (k) { return [k.t, k.i, k.c].some(function (z) { return String(z).replace(/\D/g, "") === dig; }) || (dig.length >= 7 && String(k.l).replace(/\D/g, "").indexOf(dig) >= 0); });
+  } else {
+    var pal = tgNorm_(q).split(" ").filter(function (w) { return w.length > 1; });
+    if (!pal.length) { tgEnviar_(chat, "Escribe al menos una palabra del nombre o el NIT."); return; }
+    hits = idx.filter(function (k) { var n = tgNorm_(k.n); return pal.every(function (w) { return n.indexOf(w) >= 0; }); });
+  }
+  if (!hits.length) { tgEnviar_(chat, "🔍 No encontré clientes con «" + tgEsc_(q) + "»."); return; }
+  if (hits.length === 1) return tgFichaCliente_(chat, hits[0].t || ("#" + hits[0].c));
+  hits.sort(function (a, b) { return (a.e === "ACTIVO" ? 0 : 1) - (b.e === "ACTIVO" ? 0 : 1); });
+  tgEnviar_(chat, "🔍 Encontré " + hits.length + " clientes" + (hits.length > 8 ? " (muestro 8; escribe más palabras)" : "") + ". Elige uno:",
+    hits.slice(0, 8).map(function (k) { return [{ text: k.n.slice(0, 40) + (k.t ? " · " + k.t : "") + (k.e && k.e !== "ACTIVO" ? " · " + k.e.toLowerCase() : ""), callback_data: "b|" + (k.t || ("#" + k.c)) }]; }));
+}
+function tgFichaCliente_(chat, clave) {
+  clave = String(clave || "");
+  var k = tgIndice_().filter(function (z) { return clave.charAt(0) === "#" ? String(z.c) === clave.slice(1) : String(z.t) === clave; })[0];
+  if (!k) { tgEnviar_(chat, "No encontré ese cliente."); return; }
+  var recs = [];
+  if (k.t) recs = fsQuery_("recepciones", [["nit", "EQUAL", String(k.t)]], 200).map(function (x) { return x.data; });
+  if (!recs.length && k.c) recs = fsQuery_("recepciones", [["clienteId", "EQUAL", String(k.c)]], 200).map(function (x) { return x.data; });
+  recs = recs.filter(function (r) { return !r.eliminado && !(r.pasarela && r.pasarela.estado === "rechazado"); })
+    .sort(function (a, b) { return String(b.fechaISO || "").localeCompare(String(a.fechaISO || "")); });
+  var u = recs[0], rev = recs.filter(function (r) { return r.pasarela && r.pasarela.estado === "revision"; }).length;
+  var txt = "👤 <b>" + tgEsc_(k.n) + "</b>\n" +
+    (k.t ? "NIT: <code>" + tgEsc_(k.t) + "</code>\n" : "Sin NIT\n") + (k.c ? "ID: " + tgEsc_(k.c) + "\n" : "") +
+    "Estado: <b>" + tgEsc_(k.e || "—") + "</b>\n" + (k.s ? "Tipo: " + tgEsc_(k.s) + "\n" : "") + (k.l ? "Celular: " + tgEsc_(k.l) + "\n" : "") +
+    "\n💳 <b>Último pago:</b> " + (u ? tgEsc_(Utilities.formatDate(new Date(u.fechaISO), "America/La_Paz", "dd/MM/yyyy")) + " · " + tgEsc_(u.servicio || "") +
+      (u.mesRecepcion ? " " + tgEsc_(u.mesRecepcion) : "") + " · Bs " + pasFmt_(u.importe) + (u.tipoPago === "DEUDOR" ? " (DEUDOR)" : "") : "ninguno registrado") +
+    (rev ? "\n🔎 " + rev + " pago(s) en revisión en la pasarela" : "") +
+    "\n📋 Recepciones registradas: " + recs.length +
+    (k.t ? "\n\n🔗 Pasarela: " + TG_PASARELA_URL + encodeURIComponent(k.t) : "");
+  tgEnviar_(chat, txt);
+}
+// ---------- Avisos al celular ----------
+// Cada persona autorizada elige sus avisos en Panel → Configuración → Bot de Telegram (permitidos[id].avisos).
+// Solo llegan si esa persona le escribió /start al bot en su chat privado (Telegram no deja escribirle primero).
+function tgAvisar_(tipo, texto, botones) {
+  if (!tgToken_()) return;
+  var p = tgUsuarios_().permitidos || {};
+  Object.keys(p).forEach(function (id) {
+    if (p[id] && p[id].avisos && p[id].avisos[tipo]) { try { tgEnviar_(id, texto, botones); } catch (e) { console.error(e); } }
+  });
+}
+function tgAvisoPago_(cli, cot, estado, motivos, nroRec) {
+  tgAvisar_("pasarela", (estado === "aprobado" ? "✅ <b>Pago por la pasarela (aprobado)</b>" : "🔎 <b>Pago por la pasarela EN REVISIÓN</b>") +
+    "\n👤 " + tgEsc_(cli.nombre || "") + (cli.nitBuscado ? " · NIT " + tgEsc_(cli.nitBuscado) : "") +
+    "\n🧾 " + tgEsc_(cot.servicio || "") + (cot.periodo && cot.periodo.texto ? " · " + tgEsc_(cot.periodo.texto) : "") +
+    "\n💵 Bs " + pasFmt_(cot.monto) + " · Recepción N° " + nroRec +
+    (estado !== "aprobado" && motivos && motivos.length ? "\n⚠️ " + tgEsc_(motivos.join(" · ")) + "\nRevísalo en Panel → Pasarela → Pagos en revisión." : ""));
+}
+function tgDiarioSiToca_() {
+  var p = tgProps_(), hoy = Utilities.formatDate(new Date(), "America/La_Paz", "yyyy-MM-dd");
+  if (Number(Utilities.formatDate(new Date(), "America/La_Paz", "H")) < 8 || p.getProperty("TG_DIARIO") === hoy) return;
+  p.setProperty("TG_DIARIO", hoy);
+  var per = tgUsuarios_().permitidos || {};
+  if (!Object.keys(per).some(function (id) { return per[id] && per[id].avisos && per[id].avisos.diario; })) return;
+  var fin = new Date(hoy + "T04:00:00Z"), ini = new Date(fin.getTime() - 86400000);   // ayer 00:00 a 24:00 hora Bolivia
+  var rango = [["fechaISO", "GREATER_THAN_OR_EQUAL", ini.toISOString()], ["fechaISO", "LESS_THAN", fin.toISOString()]];
+  var recs = fsQuery_("recepciones", rango, 1000).map(function (x) { return x.data; }).filter(function (r) { return !r.eliminado; });
+  var pas = recs.filter(function (r) { return r.origen === "pasarela" || r.atencion === "PASARELA"; });
+  var ing = recs.reduce(function (s, r) { return s + (r.tipoPago === "DEUDOR" ? 0 : Number(r.importe) || 0); }, 0);
+  var egs = fsQuery_("egresos", rango, 1000).map(function (x) { return x.data; });
+  var gas = egs.reduce(function (s, e) { return s + (Number(e.importe) || 0); }, 0);
+  var rev = fsCount_("recepciones", [["pasarela.estado", "EQUAL", "revision"]]);
+  var ret = fsCount_("retiros", [["estado", "EQUAL", "pendiente"]]);
+  var egRev = fsCount_("egresos", [["porRevisar", "EQUAL", true]]);
+  var cob = fsCount_("tgCobros", [["estado", "EQUAL", "pendiente"]]);
+  var ayer = Utilities.formatDate(ini, "America/La_Paz", "dd/MM/yyyy");
+  tgAvisar_("diario", "☀️ <b>Buenos días. Resumen de ayer (" + ayer + ")</b>\n\n" +
+    "📥 Recepciones: <b>" + recs.length + "</b> · Bs " + pasFmt_(ing) + (pas.length ? "  (" + pas.length + " por la pasarela)" : "") +
+    "\n📤 Gastos: <b>" + egs.length + "</b> · Bs " + pasFmt_(gas) +
+    "\n\n<b>Pendientes hoy</b>\n🔎 Pagos en revisión: " + rev + "\n💸 Retiros de billetera: " + ret + "\n🧾 Gastos por revisar: " + egRev + "\n📥 Cobros de Telegram por registrar: " + cob);
+}
+// ---------- Panel → Configuración → Bot de Telegram (solo Admin) ----------
 function admTelegram_(d) {
   var u = tgUsuarios_(); u.permitidos = u.permitidos || {}; u.solicitudes = u.solicitudes || {};
   var op = String(d.op || "estado"), tid = String(d.tgId || "").replace(/\D/g, "");
@@ -2908,15 +3163,45 @@ function admTelegram_(d) {
     if (!/^\d{6,}:[A-Za-z0-9_-]{30,}$/.test(tk)) return { ok: false, error: "Ese no parece un token de BotFather (debe verse así: 123456789:ABC…)." };
     var me = tgApi_("getMe", {}, tk);
     if (!me.ok) return { ok: false, error: "Telegram no aceptó ese token. Cópialo de nuevo desde @BotFather." };
-    tgApi_("deleteWebhook", {}, tk);
+    tgApi_("deleteWebhook", {}, tk); tgComandos_(tk);
     tgProps_().setProperty("TG_TOKEN", tk); tgProps_().setProperty("TG_BOT", me.result.username || "");
   } else if (op === "autorizar" && tid) {
     var s = u.solicitudes[tid] || {};
-    u.permitidos[tid] = { nombre: String(d.nombre || s.nombre || "").trim() || "Sin nombre", usuario: s.usuario || "", desde: new Date().toISOString(), por: d._yo || "" };
+    u.permitidos[tid] = { nombre: String(d.nombre || s.nombre || "").trim() || "Sin nombre", usuario: s.usuario || "", desde: new Date().toISOString(), por: d._yo || "", avisos: {} };
     delete u.solicitudes[tid]; tgUsuariosGuardar_(u);
-    if (tgToken_()) try { tgEnviar_(tid, "✅ Ya estás autorizado. Mándame la foto o PDF de un comprobante de gasto, o escribe /ayuda."); } catch (e) {}
+    if (tgToken_()) try { tgEnviar_(tid, "✅ Ya estás autorizado.\n\n" + TG_AYUDA); } catch (e) {}
   } else if (op === "quitar" && tid) { delete u.permitidos[tid]; tgUsuariosGuardar_(u); }
   else if (op === "rechazar" && tid) { delete u.solicitudes[tid]; tgUsuariosGuardar_(u); }
-  return { ok: true, configurado: !!tgToken_(), bot: tgProps_().getProperty("TG_BOT") || "", permitidos: u.permitidos, solicitudes: u.solicitudes,
-           ultimaRevision: tgProps_().getProperty("TG_OFFSET") ? true : false };
+  else if (op === "avisos" && tid && u.permitidos[tid]) {
+    var a = d.avisos || {};
+    u.permitidos[tid].avisos = { pasarela: !!a.pasarela, retiros: !!a.retiros, diario: !!a.diario };
+    tgUsuariosGuardar_(u);
+  }
+  return { ok: true, configurado: !!tgToken_(), bot: tgProps_().getProperty("TG_BOT") || "", permitidos: u.permitidos, solicitudes: u.solicitudes };
+}
+// ---------- Panel → Recepción → «📥 Cobros de Telegram» (cualquier rol del Panel) ----------
+function admTgCobros_(d, yo) {
+  var op = String(d.op || "listar"), id = String(d.id || "");
+  if (op === "listar") {
+    return { ok: true, cobros: fsQuery_("tgCobros", [["estado", "EQUAL", "pendiente"]], 100).map(function (x) { var c = x.data; c.id = x.id; delete c.fileId; return c; })
+      .sort(function (a, b) { return String(b.fechaISO).localeCompare(String(a.fechaISO)); }) };
+  }
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return { ok: false, error: "Cobro no válido." };
+  var c = fsGet_("tgCobros/" + id); if (!c) return { ok: false, error: "Ese cobro ya no existe." };
+  if (op === "archivo") {
+    if (!c.fileId) return { ok: false, error: "El comprobante no se guardó en Drive." };
+    var f = DriveApp.getFileById(c.fileId), b = f.getBlob();
+    return { ok: true, dataUrl: "data:" + b.getContentType() + ";base64," + Utilities.base64Encode(b.getBytes()), nombre: f.getName() };
+  }
+  if (op === "registrado") {
+    if (c.estado !== "pendiente") return { ok: true };
+    fsUpsert_("tgCobros/" + id, { estado: "registrado", nroRecepcion: String(d.nroRecepcion || ""), registradoPor: yo.nombre, registradoISO: new Date().toISOString() });
+    if (c.tgChat) try { tgEnviar_(c.tgChat, "✅ El cobro de Bs " + pasFmt_(c.importe) + (c.depositante ? " de " + tgEsc_(c.depositante) : "") + " ya se registró: recepción N° " + tgEsc_(d.nroRecepcion || "") + " (" + tgEsc_(yo.nombre) + ")."); } catch (e) {}
+    return { ok: true };
+  }
+  if (op === "descartar") {
+    fsUpsert_("tgCobros/" + id, { estado: "descartado", descartadoPor: yo.nombre, descartadoISO: new Date().toISOString(), motivo: String(d.motivo || "").slice(0, 200) });
+    return { ok: true };
+  }
+  return { ok: false, error: "Acción desconocida." };
 }

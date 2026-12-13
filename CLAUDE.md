@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v172; puente versión 73, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v173; puente versión 74, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -318,3 +318,11 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Puente 73**: el bot también funciona en **grupos**. Ahí solo atiende a personas autorizadas, no responde a la charla: fotos/PDF = comprobantes (si la IA dice que no es comprobante, se calla); texto solo con «gasto 35 taxi». Para que el bot vea las fotos del grupo hay que desactivar la privacidad en @BotFather (/setprivacy → Disable) o hacerlo administrador del grupo.
 - **v171:** el cuadro del bot (token, pedidos de acceso, autorizados) pasó de Egresos a **Configuración → «🤖 Bot de Telegram»** (subpestaña solo para el admin; `tgPintar` se llama al abrirla). Egresos solo muestra los gastos.
 - **v172:** texto del cuadro del bot: «se anota solo en Egresos».
+
+### v173 · Bot de Telegram: cuenta de origen, /resumen, avisos, cobros y buscar cliente (puente 74, 13/12/2026)
+- **Cuenta de origen** de cada egreso (`cuentaOrigen`; `origenLeido` {banco, cuenta, titular}; `origenPendiente`). Lista en `config/app.egOrigenes` (una por línea, la 1.ª es la principal: BANCO GANADERO ·1332 · MARIA SOLEDAD MASAPAIJA; luego Yolo, PE$O, Mercantil de Soledad y de Jhonny, y EFECTIVO (CAJA); `EG_ORIGENES_DEF` / `TG_ORIGENES_DEF`). La IA la elige; los últimos 4 dígitos mandan (`tgOrigenDe_`). Si no la reconoce, el bot pregunta con botones (`o|id|i`); botón «🏦 Cuenta de origen» para cambiarla. Gasto por texto = EFECTIVO (CAJA). Panel → Egresos: columna «Sale de», campo en el formulario y en la descarga. Se editan en Configuración → Bot de Telegram.
+- **/resumen [mm/aaaa]** (`tgResumen_`): gastos del mes por cuenta contable (con el mes anterior) y por cuenta de origen; por revisar.
+- **/buscar** o escribir un nombre/NIT en el chat privado (`tgBuscar_`, `tgFichaCliente_`): índice de la BD en caché 30 min (`tgIndice_`), estado, tipo, celular, último pago, pagos en revisión y enlace de la pasarela. No muestra contraseñas.
+- **Avisos** (`tgAvisar_`; por persona en Configuración: `permitidos[id].avisos` {pasarela, retiros, diario}): cada pago de la pasarela (`pasConfirmar` → `tgAvisoPago_`), cada pedido de retiro (`portalRetiro_`) y resumen diario a las 8:00 (`tgDiarioSiToca_`, dentro de `tgRevisar`, `TG_DIARIO`). Solo llegan a quien le escribió /start al bot en privado.
+- **Cobros** (/cobro y luego la foto, o «cobro …» junto a la foto; `tgCobro_`): la IA lee el pago recibido, busca el cliente (NIT escrito o depositante = un solo cliente), guarda el archivo en Drive «NUMMEROS · Cobros Telegram» y crea `tgCobros/{id}` (`estado` pendiente / registrado / descartado). Panel → Recepción → Registrar → «📥 Cobros de Telegram» (`tgCobrosPintar`, acción `admin_tgcobros`, cualquier rol; la colección solo la toca el puente, sin cambiar reglas): «Usar este» carga el comprobante al formulario (la IA lo lee como siempre) y al registrar se marca `registrado` con el N° y se avisa en Telegram.
+- `fsCampo_` acepta campos con punto (`pasarela.estado`) en consultas.

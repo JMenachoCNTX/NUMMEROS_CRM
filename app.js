@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "172";
+const APP_VERSION = "173";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -3476,6 +3476,7 @@ function paintRecepcion() {
     const formHTML = !canEdit ? '<div class="note">Tu rol puede ver la recepción pero no registrar.</div>' : `
       <div class="formcard" style="max-width:none">
         <div style="border:1.5px dashed var(--accent);border-radius:12px;padding:12px 14px;margin:0 0 14px;background:var(--panel2)">
+          <div id="r_tgcob"></div>
           <div class="fs" style="margin-top:0">1) 📷 Empieza por el comprobante — la IA llena los datos</div>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:start">
             <div>
@@ -3637,8 +3638,10 @@ function paintRecepcion() {
         if (p) p.innerHTML = dataUrl.indexOf("data:application/pdf") === 0 ? `<span class="badge ok" style="padding:6px 10px">📄 PDF: ${escape(nombre || "comprobante.pdf")}</span>` : `<img src="${dataUrl}" style="max-height:130px;border-radius:8px;border:1px solid var(--line)">`;
         if (el("r_compread")) { el("r_compread").disabled = false; el("r_compread").click(); }
       };
+      tgCobrosPintar(setCompPrev);
       if (el("r_compfile")) el("r_compfile").onchange = async () => {
         const f = el("r_compfile").files && el("r_compfile").files[0]; if (!f) return;
+        TG_COBRO_USO = null;
         const m = el("r_compmsg"); if (m) { m.className = "msg"; m.textContent = "Preparando imagen…"; }
         try {
           if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
@@ -4052,6 +4055,7 @@ async function registrarRecepcion1() {
     RECEP.unshift(Object.assign({}, rec));
     recFlash = (reactivado ? `✓ Cliente reactivado a ACTIVO. ` : "") + (fichaNueva && fichaNueva.tipo === "creado" ? `✓ Cliente nuevo creado en la Base de Datos (Código de ID ${fichaNueva.codigo}; se creó una tarea para completar sus datos). ` : fichaNueva && fichaNueva.tipo === "unido" ? `✓ Unido a su ficha de la Base de Datos (Código de ID ${fichaNueva.codigo}). ` : "") + `✓ Recepción N° ${nroRec} registrada` + (rec.clienteCorreo ? (enviado ? " y Orden enviada al correo." : " (no se pudo enviar el PDF; revisa la URL de recibos en Configuración).") : " (el cliente no tiene correo: no se envió PDF).") + ` — míralo en la pestaña "Lista".` + notaRef;
     recLastRec = rec;
+    if (TG_COBRO_USO) { const idc = TG_COBRO_USO; TG_COBRO_USO = null; tgCobroLlamar({ op: "registrado", id: idc, nroRecepcion: String(nroRec) }).catch(() => {}); }
     recCli = null; recComprobante = null; recCompData = null;
     paintRecepcion();
     cxPopupOk("¡Registrado!", `Recepción N° ${nroRec}` + (rec.clienteNombre ? ` · ${rec.clienteNombre}` : ""),
@@ -4281,6 +4285,7 @@ function paintEgresos() {
        <td><b>${escape(r.cuentaContable || "—")}</b></td>
        <td>${escape(r.detalle || "—")}${r.origen === "telegram" ? ` <span class="badge" title="Registrado desde el bot de Telegram">🤖 Telegram</span>` : ""}${r.compUrl ? ` <a class="mini" href="${escape(r.compUrl)}" target="_blank" rel="noopener">📎 Ver</a>` : ""}${r.porRevisar ? ` <span class="badge warn" title="Lo leyó la IA: revisa importe y cuenta">Por revisar</span>${canEdit ? ` <button class="mini" data-egrev="${r.id}">✓ Revisado</button>` : ""}` : ""}</td>
        <td>${escape(r.tipoPago || "—")}</td>
+       <td>${r.cuentaOrigen ? escape(r.cuentaOrigen) : (r.origenPendiente ? `<span class="badge warn">Falta elegir</span>` : "—")}</td>
        <td>${escape(r.atencion || "—")}</td>
        <td class="mono" style="text-align:right">${money(r.importe)}</td>
        <td style="text-align:right">${isAdmin() ? `<button class="mini" data-dele="${r.id}">✕</button>` : ''}</td></tr>`).join("");
@@ -4301,6 +4306,7 @@ function paintEgresos() {
           <div class="field"><label>Detalle</label><input id="e_det" placeholder="Ej. alquiler oficina octubre"></div>
           <div class="field"><label>Atención / responsable</label><select id="e_at"><option value="">—</option>${L.atencion.map(s => `<option>${escape(s)}</option>`).join("")}</select></div>
         </div>
+        <div class="field"><label>Cuenta de origen (de dónde salió el pago)</label><select id="e_origen">${egOrigenes(cfg).map(s => `<option>${escape(s)}</option>`).join("")}</select></div>
         <div class="field" style="margin-top:4px;border:1px dashed var(--line);border-radius:10px;padding:12px">
           <label style="font-weight:600">📷 Comprobante (opcional) — la IA extrae los datos</label>
           <p class="note" style="margin:2px 0 8px">Toma o sube la foto del comprobante. Desde el celular abre la cámara. La IA llena el <b>importe</b> y el <b>detalle</b> (banco, depositante, N° de operación); tú solo eliges la <b>cuenta contable</b>.</p>
@@ -4319,8 +4325,8 @@ function paintEgresos() {
         <div class="kpi"><div class="n" style="color:var(--danger)">${money(total)}</div><div class="l">Total egresos</div></div>
       </div>
       <div class="toolbar"><button class="btn sec" id="e_export" style="border:1px solid var(--line)">⬇ Exportar</button></div>
-      <table><thead><tr><th>Fecha</th><th>N° Gasto</th><th>Cuenta</th><th>Detalle</th><th>Pago</th><th>Resp.</th><th style="text-align:right">Importe</th><th></th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="8" style="color:var(--muted)">Sin egresos todavía.</td></tr>`}</tbody></table>`;
+      <table><thead><tr><th>Fecha</th><th>N° Gasto</th><th>Cuenta</th><th>Detalle</th><th>Pago</th><th>Sale de</th><th>Resp.</th><th style="text-align:right">Importe</th><th></th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="9" style="color:var(--muted)">Sin egresos todavía.</td></tr>`}</tbody></table>`;
     if (el("e_save")) el("e_save").onclick = registrarEgreso;
     if (el("e_compfile")) el("e_compfile").onchange = async () => {
       const f = el("e_compfile").files && el("e_compfile").files[0]; if (!f) return;
@@ -4353,8 +4359,8 @@ function paintEgresos() {
       msg.className = "msg ok"; msg.textContent = "✓ Datos extraídos. Revisa y elige la cuenta contable.";
     };
     if (el("e_export")) el("e_export").onclick = () => {
-      const H = ["Fecha", "N Gasto", "Cuenta contable", "Detalle", "Forma pago", "Responsable", "Importe"];
-      const rws = EGRESOS.map(r => [r.fecha || fmtFecha(r.fechaISO), r.nroGasto || "", r.cuentaContable || "", r.detalle || "", r.tipoPago || "", r.atencion || "", (Number(r.importe) || 0)]);
+      const H = ["Fecha", "N Gasto", "Cuenta contable", "Detalle", "Forma pago", "Cuenta de origen", "Responsable", "Importe"];
+      const rws = EGRESOS.map(r => [r.fecha || fmtFecha(r.fechaISO), r.nroGasto || "", r.cuentaContable || "", r.detalle || "", r.tipoPago || "", r.cuentaOrigen || "", r.atencion || "", (Number(r.importe) || 0)]);
       downloadCSV("CONTAX-Egresos-" + hoyISO() + ".csv", H, rws);
     };
     el("v-egresos").querySelectorAll("[data-egrev]").forEach(b => b.onclick = async () => {
@@ -4369,6 +4375,10 @@ function paintEgresos() {
     });
   });
 }
+// v173 · Cuentas de donde salen los pagos (la 1.ª es la principal). Se editan en Configuración → Bot de Telegram.
+const EG_ORIGENES_DEF = ["BANCO GANADERO ·1332 · MARIA SOLEDAD MASAPAIJA", "YOLO · SOLEDAD MASAPAIJA", "YOLO · JHONNY MENACHO",
+  "PE$O · SOLEDAD MASAPAIJA", "PE$O · JHONNY MENACHO", "MERCANTIL · SOLEDAD MASAPAIJA", "MERCANTIL · JHONNY MENACHO", "EFECTIVO (CAJA)"];
+function egOrigenes(cfg) { const l = ((cfg && cfg.egOrigenes) || []).map(x => String(x || "").trim()).filter(Boolean); return l.length ? l : EG_ORIGENES_DEF; }
 // v170 · Bot de Telegram para egresos (puente 72): el admin pega el token de @BotFather (se guarda en el script,
 // nunca vuelve al Panel), autoriza a las personas que le escriben al bot y las puede quitar.
 async function tgLlamar(datos) {
@@ -4392,9 +4402,16 @@ async function tgPintar(r) {
       <p class="note" style="margin:6px 0 0">El token se guarda escondido en el puente (Apps Script) y no se vuelve a mostrar.</p></details>
     ${S.length ? `<h4 style="margin:10px 0 6px">Piden acceso (${S.length})</h4><table data-tbl-no><tbody>${S.map(([id, x]) => `<tr><td><input class="mini tg-nom" data-id="${escape(id)}" value="${escape(x.nombre || "")}" style="width:200px"></td><td class="note">${x.usuario ? "@" + escape(x.usuario) : ""} · ${escape(fmtFecha(x.fechaISO))}</td>
       <td style="text-align:right"><button class="mini" data-tgok="${escape(id)}">✓ Autorizar</button> <button class="mini" data-tgno="${escape(id)}">Rechazar</button></td></tr>`).join("")}</tbody></table>` : ""}
-    <h4 style="margin:10px 0 6px">Autorizados (${P.length})</h4>
-    ${P.length ? `<table data-tbl-no><tbody>${P.map(([id, x]) => `<tr><td><b>${escape(x.nombre || "")}</b></td><td class="note">${x.usuario ? "@" + escape(x.usuario) : ""}</td><td style="text-align:right"><button class="mini" data-tgdel="${escape(id)}">Quitar</button></td></tr>`).join("")}</tbody></table>`
+    <h4 style="margin:10px 0 6px">Autorizados (${P.length}) · avisos al celular</h4>
+    ${P.length ? `<table data-tbl-no><thead><tr><th>Persona</th><th></th><th title="Cada pago que entra por la pasarela">💳 Pagos pasarela</th><th title="Cuando un cliente pide retirar su saldo">💸 Retiros</th><th title="Cada mañana a las 8:00">☀️ Resumen 8:00</th><th></th></tr></thead><tbody>${P.map(([id, x]) => { const a = x.avisos || {}; return `<tr><td><b>${escape(x.nombre || "")}</b></td><td class="note">${x.usuario ? "@" + escape(x.usuario) : ""}</td>
+      ${["pasarela", "retiros", "diario"].map(k => `<td style="text-align:center"><input type="checkbox" class="tg-av" data-id="${escape(id)}" data-k="${k}" ${a[k] ? "checked" : ""}></td>`).join("")}
+      <td style="text-align:right"><button class="mini" data-tgdel="${escape(id)}">Quitar</button></td></tr>`; }).join("")}</tbody></table>
+      <p class="note" style="margin:6px 0 0">Los avisos llegan al chat privado con el bot: esa persona debe haberle escrito /start al bot en privado (no solo en el grupo).</p>`
       : `<p class="note" style="margin:0">Nadie todavía. Pídele a la persona que le escriba al bot: su pedido aparece aquí para autorizarlo.</p>`}
+    <h4 style="margin:16px 0 6px">🏦 Cuentas de donde salen los pagos</h4>
+    <p class="note" style="margin:0 0 6px">Una por línea; la <b>primera es la principal</b>. Pon los últimos 4 dígitos de la cuenta (ej. ·1332) para que la IA la reconozca. Si en el comprobante no se ve la cuenta, el bot pregunta con botones.</p>
+    <textarea id="tg_orig" style="width:100%;min-height:170px;padding:10px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--text)">${escape(egOrigenes(await loadConfigDoc()).join("\n"))}</textarea>
+    <button class="btn" id="tg_origsave">Guardar cuentas</button>
     <div class="msg" id="tg_msg"></div>`;
   const run = async (datos, btn) => {
     const m = el("tg_msg"); if (btn) btn.disabled = true; m.className = "msg"; m.textContent = "Guardando…";
@@ -4404,6 +4421,58 @@ async function tgPintar(r) {
   box.querySelectorAll("[data-tgok]").forEach(b => b.onclick = () => { const n = box.querySelector(`.tg-nom[data-id="${b.dataset.tgok}"]`); run({ op: "autorizar", tgId: b.dataset.tgok, nombre: n ? n.value : "" }, b); });
   box.querySelectorAll("[data-tgno]").forEach(b => b.onclick = () => run({ op: "rechazar", tgId: b.dataset.tgno }, b));
   box.querySelectorAll("[data-tgdel]").forEach(b => b.onclick = () => { if (confirm("¿Quitarle el acceso al bot?")) run({ op: "quitar", tgId: b.dataset.tgdel }, b); });
+  box.querySelectorAll(".tg-av").forEach(c => c.onchange = () => {
+    const id = c.dataset.id, av = {}; box.querySelectorAll(`.tg-av[data-id="${id}"]`).forEach(x => av[x.dataset.k] = x.checked);
+    run({ op: "avisos", tgId: id, avisos: av });
+  });
+  el("tg_origsave").onclick = async () => {
+    const m = el("tg_msg"), l = el("tg_orig").value.split("\n").map(x => x.trim()).filter(Boolean);
+    if (!l.length) { m.className = "msg err"; m.textContent = "Escribe al menos una cuenta."; return; }
+    try { await setDoc(doc(db, "config", "app"), { egOrigenes: l, updatedAt: serverTimestamp() }, { merge: true }); m.className = "msg ok"; m.textContent = "✓ Cuentas guardadas (el bot las usa en 2 minutos)."; }
+    catch (e) { m.className = "msg err"; m.textContent = "No se pudo guardar: " + (e.code || e.message); }
+  };
+}
+// v173 · Cobros enviados por el bot de Telegram (/cobro): el puente los guarda en «tgCobros»; aquí se elige uno, su
+// comprobante entra al formulario de Recepción (lo lee la IA como siempre) y al registrar se marca «registrado».
+let TG_COBRO_USO = null;
+async function tgCobroLlamar(datos) {
+  const url = await recibosUrlGet(); if (!url) throw new Error("Falta la URL del puente.");
+  const idToken = await auth.currentUser.getIdToken();
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action: "admin_tgcobros", idToken }, datos)) }).then(x => x.json());
+  if (!r || !r.ok) throw new Error((r && r.error) || "El puente no respondió.");
+  return r;
+}
+async function tgCobrosPintar(setCompPrev) {
+  const box = el("r_tgcob"); if (!box) return;
+  let r; try { r = await tgCobroLlamar({ op: "listar" }); } catch (e) { return; }
+  const L = r.cobros || []; if (!el("r_tgcob")) return;
+  if (!L.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<details open style="margin:0 0 12px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--panel)">
+    <summary style="cursor:pointer;font-weight:600">📥 Cobros de Telegram por registrar (${L.length})</summary>
+    <table data-tbl-no style="margin-top:8px"><tbody>${L.map(c => `<tr${TG_COBRO_USO === c.id ? ` style="background:rgba(35,83,71,.12)"` : ""}>
+      <td class="mono">${escape(c.fecha || fmtFecha(c.fechaISO))}</td><td class="mono" style="text-align:right"><b>${money(c.importe)}</b></td>
+      <td>${escape(c.depositante || "—")}${c.clienteNombre ? `<div class="note">Cliente: ${escape(c.clienteNombre)}${c.clienteNit ? " · " + escape(c.clienteNit) : ""}</div>` : ""}${c.nota ? `<div class="note">«${escape(c.nota)}»</div>` : ""}</td>
+      <td class="note">${escape(c.banco || "")}${c.nroOperacion ? " · Op. " + escape(c.nroOperacion) : ""}<div>Envió: ${escape(c.enviadoPor || "")}</div></td>
+      <td style="text-align:right;white-space:nowrap">${c.compUrl ? `<a class="mini" href="${escape(c.compUrl)}" target="_blank" rel="noopener">📎 Ver</a> ` : ""}<button class="mini" data-tgusar="${escape(c.id)}">Usar este</button> <button class="mini" data-tgdesc="${escape(c.id)}">Descartar</button></td></tr>`).join("")}</tbody></table>
+    <div class="msg" id="r_tgcobmsg"></div></details>`;
+  box.querySelectorAll("[data-tgusar]").forEach(b => b.onclick = async () => {
+    const c = L.find(x => x.id === b.dataset.tgusar), m = el("r_tgcobmsg");
+    b.disabled = true; m.className = "msg"; m.textContent = "Trayendo el comprobante…";
+    try {
+      const a = await tgCobroLlamar({ op: "archivo", id: c.id });
+      TG_COBRO_USO = c.id;
+      const busca = el("r_clibusca");
+      if (busca && !recCli && c.clienteNombre) { busca.value = (c.clienteCodigo ? c.clienteCodigo + " · " : "") + c.clienteNombre; if (busca.oninput) busca.oninput(); }
+      setCompPrev(a.dataUrl, a.nombre);
+      m.className = "msg ok"; m.textContent = "✓ Comprobante cargado. Revisa los datos y toca «Registrar recepción»: el cobro se marcará como registrado y se avisa en Telegram.";
+    } catch (e) { b.disabled = false; m.className = "msg err"; m.textContent = e.message; }
+  });
+  box.querySelectorAll("[data-tgdesc]").forEach(b => b.onclick = async () => {
+    const mot = prompt("¿Por qué se descarta este cobro? (ej. ya registrado, no es de un cliente)"); if (mot === null) return;
+    b.disabled = true;
+    try { await tgCobroLlamar({ op: "descartar", id: b.dataset.tgdesc, motivo: mot }); if (TG_COBRO_USO === b.dataset.tgdesc) TG_COBRO_USO = null; tgCobrosPintar(setCompPrev); }
+    catch (e) { b.disabled = false; alert(e.message); }
+  });
 }
 async function registrarEgreso() {
   const msg = el("e_msg");
@@ -4416,7 +4485,7 @@ async function registrarEgreso() {
     const eg = {
       nroGasto: nro, fechaISO: now.toISOString(), fecha: el("e_fecha").value.trim(),
       cuentaContable: el("e_cuenta").value, detalle: el("e_det").value.trim(), importe: imp,
-      tipoPago: el("e_pago").value, atencion: el("e_at").value,
+      tipoPago: el("e_pago").value, atencion: el("e_at").value, cuentaOrigen: el("e_origen") ? el("e_origen").value : "",
       compBanco: (egCompData && egCompData.banco) || "", compDepositante: (egCompData && egCompData.depositante) || "",
       compNroOperacion: (egCompData && egCompData.nroOperacion) || "", compFecha: (egCompData && egCompData.fecha) || "",
       registradoPorUid: (ME && ME.uid) || "", registradoPorNombre: (ME && (ME.name || ME.email)) || "", createdAt: serverTimestamp()
