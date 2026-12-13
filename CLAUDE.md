@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v171; puente versión 73, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v172; puente versión 73, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -317,3 +317,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - Panel → Egresos: etiqueta «🤖 Telegram», «📎 Ver» (comprobante en Drive) y «Por revisar» con botón «✓ Revisado» (`porRevisar: false`, `revisadoPor`, `revisadoISO`).
 - **Puente 73**: el bot también funciona en **grupos**. Ahí solo atiende a personas autorizadas, no responde a la charla: fotos/PDF = comprobantes (si la IA dice que no es comprobante, se calla); texto solo con «gasto 35 taxi». Para que el bot vea las fotos del grupo hay que desactivar la privacidad en @BotFather (/setprivacy → Disable) o hacerlo administrador del grupo.
 - **v171:** el cuadro del bot (token, pedidos de acceso, autorizados) pasó de Egresos a **Configuración → «🤖 Bot de Telegram»** (subpestaña solo para el admin; `tgPintar` se llama al abrirla). Egresos solo muestra los gastos.
+- **v172:** texto del cuadro del bot: «se anota solo en Egresos».

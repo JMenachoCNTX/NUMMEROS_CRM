@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "171";
+const APP_VERSION = "172";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -4383,7 +4383,7 @@ async function tgPintar(r) {
   if (!r) { try { r = await tgLlamar({ op: "estado" }); } catch (e) { box.innerHTML = `<h3 style="margin:0 0 6px">🤖 Bot de Telegram para egresos</h3><p class="msg err">${escape(e.message)}${/acción|action|desconocid/i.test(e.message) ? " (falta publicar el puente 72)" : ""}</p>`; return; } }
   const P = Object.entries(r.permitidos || {}), S = Object.entries(r.solicitudes || {});
   box.innerHTML = `<h3 style="margin:0 0 6px">🤖 Bot de Telegram para egresos</h3>
-    <p class="note" style="margin:0 0 10px">Tu equipo le manda al bot la foto o el PDF del comprobante (o un texto como «35 taxi») y se anota aquí solo, marcado «Por revisar». Solo pueden usarlo las personas que autorices.</p>
+    <p class="note" style="margin:0 0 10px">Tu equipo le manda al bot la foto o el PDF del comprobante (o un texto como «35 taxi») y se anota solo en <b>Egresos</b>, marcado «Por revisar». Solo pueden usarlo las personas que autorices.</p>
     ${r.configurado ? `<p style="margin:0 0 10px">Estado: <span class="badge ok">Conectado</span> ${r.bot ? `<a href="https://t.me/${escape(r.bot)}" target="_blank" rel="noopener"><b>@${escape(r.bot)}</b></a>` : ""}</p>`
       : `<p style="margin:0 0 10px">Estado: <span class="badge warn">Falta conectar el bot</span></p>`}
     <details ${r.configurado ? "" : "open"} style="margin-bottom:12px"><summary class="note" style="cursor:pointer">${r.configurado ? "Cambiar el token del bot" : "Pegar el token del bot"}</summary>
