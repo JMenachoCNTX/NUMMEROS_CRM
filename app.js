@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "169";
+const APP_VERSION = "170";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -4276,7 +4276,7 @@ function paintEgresos() {
        <td class="mono">${escape(r.fecha || fmtFecha(r.fechaISO))}</td>
        <td class="mono">${escape(String(r.nroGasto || "—"))}</td>
        <td><b>${escape(r.cuentaContable || "—")}</b></td>
-       <td>${escape(r.detalle || "—")}</td>
+       <td>${escape(r.detalle || "—")}${r.origen === "telegram" ? ` <span class="badge" title="Registrado desde el bot de Telegram">🤖 Telegram</span>` : ""}${r.compUrl ? ` <a class="mini" href="${escape(r.compUrl)}" target="_blank" rel="noopener">📎 Ver</a>` : ""}${r.porRevisar ? ` <span class="badge warn" title="Lo leyó la IA: revisa importe y cuenta">Por revisar</span>${canEdit ? ` <button class="mini" data-egrev="${r.id}">✓ Revisado</button>` : ""}` : ""}</td>
        <td>${escape(r.tipoPago || "—")}</td>
        <td>${escape(r.atencion || "—")}</td>
        <td class="mono" style="text-align:right">${money(r.importe)}</td>
@@ -4315,6 +4315,7 @@ function paintEgresos() {
         <div class="kpi"><div class="n">${EGRESOS.length}</div><div class="l">Egresos</div></div>
         <div class="kpi"><div class="n" style="color:var(--danger)">${money(total)}</div><div class="l">Total egresos</div></div>
       </div>
+      ${isAdminStrict() ? `<div class="formcard" style="max-width:none" id="tg_box"><h3 style="margin:0 0 6px">🤖 Bot de Telegram para egresos</h3><p class="note" style="margin:0"><span class="cx-spin"></span> Cargando…</p></div>` : ""}
       <div class="toolbar"><button class="btn sec" id="e_export" style="border:1px solid var(--line)">⬇ Exportar</button></div>
       <table><thead><tr><th>Fecha</th><th>N° Gasto</th><th>Cuenta</th><th>Detalle</th><th>Pago</th><th>Resp.</th><th style="text-align:right">Importe</th><th></th></tr></thead>
       <tbody>${rows || `<tr><td colspan="8" style="color:var(--muted)">Sin egresos todavía.</td></tr>`}</tbody></table>`;
@@ -4354,12 +4355,54 @@ function paintEgresos() {
       const rws = EGRESOS.map(r => [r.fecha || fmtFecha(r.fechaISO), r.nroGasto || "", r.cuentaContable || "", r.detalle || "", r.tipoPago || "", r.atencion || "", (Number(r.importe) || 0)]);
       downloadCSV("CONTAX-Egresos-" + hoyISO() + ".csv", H, rws);
     };
+    el("v-egresos").querySelectorAll("[data-egrev]").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await updateDoc(doc(db, "egresos", b.dataset.egrev), { porRevisar: false, revisadoPor: (ME && (ME.name || ME.email)) || "", revisadoISO: new Date().toISOString() }); await egLoad(); paintEgresos(); }
+      catch (e) { b.disabled = false; alert("No se pudo marcar: " + (e.code || e.message)); }
+    });
+    if (el("tg_box")) tgPintar();
     el("v-egresos").querySelectorAll("[data-dele]").forEach(b => b.onclick = async () => {
       const r = EGRESOS.find(x => x.id === b.dataset.dele); if (!r) return;
       if (!confirm(`¿Eliminar el egreso N° ${r.nroGasto} (${money(r.importe)})?`)) return;
       try { await deleteDoc(doc(db, "egresos", r.id)); await egLoad(); paintEgresos(); } catch (e) { alert("No se pudo eliminar."); }
     });
   });
+}
+// v170 · Bot de Telegram para egresos (puente 72): el admin pega el token de @BotFather (se guarda en el script,
+// nunca vuelve al Panel), autoriza a las personas que le escriben al bot y las puede quitar.
+async function tgLlamar(datos) {
+  const url = await recibosUrlGet(); if (!url) throw new Error("Falta la URL del puente en Configuración → Conexiones.");
+  const idToken = await auth.currentUser.getIdToken();
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action: "admin_telegram", idToken }, datos)) }).then(x => x.json());
+  if (!r || !r.ok) throw new Error((r && r.error) || "El puente no respondió.");
+  return r;
+}
+async function tgPintar(r) {
+  const box = el("tg_box"); if (!box) return;
+  if (!r) { try { r = await tgLlamar({ op: "estado" }); } catch (e) { box.innerHTML = `<h3 style="margin:0 0 6px">🤖 Bot de Telegram para egresos</h3><p class="msg err">${escape(e.message)}${/acción|action|desconocid/i.test(e.message) ? " (falta publicar el puente 72)" : ""}</p>`; return; } }
+  const P = Object.entries(r.permitidos || {}), S = Object.entries(r.solicitudes || {});
+  box.innerHTML = `<h3 style="margin:0 0 6px">🤖 Bot de Telegram para egresos</h3>
+    <p class="note" style="margin:0 0 10px">Tu equipo le manda al bot la foto o el PDF del comprobante (o un texto como «35 taxi») y se anota aquí solo, marcado «Por revisar». Solo pueden usarlo las personas que autorices.</p>
+    ${r.configurado ? `<p style="margin:0 0 10px">Estado: <span class="badge ok">Conectado</span> ${r.bot ? `<a href="https://t.me/${escape(r.bot)}" target="_blank" rel="noopener"><b>@${escape(r.bot)}</b></a>` : ""}</p>`
+      : `<p style="margin:0 0 10px">Estado: <span class="badge warn">Falta conectar el bot</span></p>`}
+    <details ${r.configurado ? "" : "open"} style="margin-bottom:12px"><summary class="note" style="cursor:pointer">${r.configurado ? "Cambiar el token del bot" : "Pegar el token del bot"}</summary>
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><input id="tg_token" type="password" autocomplete="off" placeholder="Token que te dio @BotFather (123456789:ABC…)" style="flex:1;min-width:260px">
+      <button class="btn" id="tg_tsave" style="margin:0">Guardar token</button></div>
+      <p class="note" style="margin:6px 0 0">El token se guarda escondido en el puente (Apps Script) y no se vuelve a mostrar.</p></details>
+    ${S.length ? `<h4 style="margin:10px 0 6px">Piden acceso (${S.length})</h4><table data-tbl-no><tbody>${S.map(([id, x]) => `<tr><td><input class="mini tg-nom" data-id="${escape(id)}" value="${escape(x.nombre || "")}" style="width:200px"></td><td class="note">${x.usuario ? "@" + escape(x.usuario) : ""} · ${escape(fmtFecha(x.fechaISO))}</td>
+      <td style="text-align:right"><button class="mini" data-tgok="${escape(id)}">✓ Autorizar</button> <button class="mini" data-tgno="${escape(id)}">Rechazar</button></td></tr>`).join("")}</tbody></table>` : ""}
+    <h4 style="margin:10px 0 6px">Autorizados (${P.length})</h4>
+    ${P.length ? `<table data-tbl-no><tbody>${P.map(([id, x]) => `<tr><td><b>${escape(x.nombre || "")}</b></td><td class="note">${x.usuario ? "@" + escape(x.usuario) : ""}</td><td style="text-align:right"><button class="mini" data-tgdel="${escape(id)}">Quitar</button></td></tr>`).join("")}</tbody></table>`
+      : `<p class="note" style="margin:0">Nadie todavía. Pídele a la persona que le escriba al bot: su pedido aparece aquí para autorizarlo.</p>`}
+    <div class="msg" id="tg_msg"></div>`;
+  const run = async (datos, btn) => {
+    const m = el("tg_msg"); if (btn) btn.disabled = true; m.className = "msg"; m.textContent = "Guardando…";
+    try { await tgPintar(await tgLlamar(datos)); } catch (e) { m.className = "msg err"; m.textContent = e.message; if (btn) btn.disabled = false; }
+  };
+  el("tg_tsave").onclick = () => { const t = el("tg_token").value.trim(); if (!t) return; run({ op: "token", token: t }, el("tg_tsave")); };
+  box.querySelectorAll("[data-tgok]").forEach(b => b.onclick = () => { const n = box.querySelector(`.tg-nom[data-id="${b.dataset.tgok}"]`); run({ op: "autorizar", tgId: b.dataset.tgok, nombre: n ? n.value : "" }, b); });
+  box.querySelectorAll("[data-tgno]").forEach(b => b.onclick = () => run({ op: "rechazar", tgId: b.dataset.tgno }, b));
+  box.querySelectorAll("[data-tgdel]").forEach(b => b.onclick = () => { if (confirm("¿Quitarle el acceso al bot?")) run({ op: "quitar", tgId: b.dataset.tgdel }, b); });
 }
 async function registrarEgreso() {
   const msg = el("e_msg");

@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v169; puente versión 71, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v170; puente versión 72, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -308,3 +308,10 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Usuarios:** subpestañas «👥 Usuarios», «➕ Crear usuario» y «🔐 Permisos por rol» (solo admin) (`USR_TAB`). En Permisos, la barra «Guardar permisos» queda fija abajo (`position: sticky`) y al marcar algo dice «Hay cambios sin guardar» (`PERM_SUCIO`; lo marcado no se pierde al cambiar de subpestaña).
 - **Cambios sin guardar** (`SIN_GUARDAR`, `sinGuardarRegistrar(vista, fn)`, `VISTA_ACTUAL`): `switchView` pregunta «Guardar y salir / Salir sin guardar / Quedarme» si la vista actual tiene algo pendiente; al cerrar o recargar la pestaña del navegador sale el aviso del navegador. Hoy lo usan Permisos por rol (vista `users`) y Conocimiento IA (vista `config`). Para otra vista: registrar una función que devuelva `{ que, guardar }` o `null`.
 - **Configuración:** «Conocimiento IA» ocupa todo el ancho y casi toda la altura de la pantalla, con contador de caracteres (la IA lee hasta 40.000). «Recepción» (numeración y listas desplegables) a todo el ancho con cuadros más altos.
+
+### v170 · Bot de Telegram para Egresos (puente 72, 13/12/2026)
+- El equipo le manda al bot la **foto o PDF** de un comprobante de gasto (con texto opcional) o un texto «35 taxi al banco» (gasto en efectivo sin comprobante). La IA (`pasIALeer_`, misma clave Gemini) lee proveedor, concepto, importe, fecha, N° de factura/operación, forma de pago y elige la cuenta de `config/app.recListas.cuentas`. Se crea el egreso en `egresos` (N° con `fsContador_("nextGasto")`, `origen: "telegram"`, `porRevisar: true`, `compUrl` = archivo en Drive «NUMMEROS · Egresos - Comprobantes», `atencion` = nombre de la persona autorizada). No repite un N° de operación ya registrado.
+- El bot responde con el resumen y botones: una por cuenta contable (cambia `cuentaContable`) y «🗑 Anular» (borra el egreso y deja `bdlog` `egreso_anulado`).
+- Funciones al final de `PASARELA.gs`: `tgRevisar` (activador de tiempo **cada minuto**, lee `getUpdates`; no usa webhook; marca `tg_corriendo` en caché, no el candado del script), `tgMensaje_`, `tgComprobante_`, `tgCrear_`, `tgBoton_`, `admTelegram_` (acción `admin_telegram`, solo Admin: `estado`, `token`, `autorizar`, `rechazar`, `quitar`).
+- **Token y usuarios en Propiedades del script** (`TG_TOKEN`, `TG_BOT`, `TG_USUARIOS` {permitidos, solicitudes}, `TG_OFFSET`). El token lo pega el admin en Panel → Egresos → «🤖 Bot de Telegram» y nunca vuelve al Panel. Quien le escribe al bot sin permiso queda en «Piden acceso» para que el admin lo autorice.
+- Panel → Egresos: etiqueta «🤖 Telegram», «📎 Ver» (comprobante en Drive) y «Por revisar» con botón «✓ Revisado» (`porRevisar: false`, `revisadoPor`, `revisadoISO`).
