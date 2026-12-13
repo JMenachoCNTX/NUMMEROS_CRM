@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "176";
+const APP_VERSION = "177";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -5053,7 +5053,7 @@ function paintComunicados() {
       <button class="btn sec" id="co_prueba" style="border:1px solid var(--line)">Enviarme una prueba</button>
       <button class="btn" id="co_env" ${L.con.length ? "" : "disabled"}>Enviar a ${L.con.length}</button>
     </div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;align-items:center;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)">
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;align-items:center;margin:8px 0 80px;padding-top:8px;border-top:1px dashed var(--line)">
       <span class="note" style="margin:0 auto 0 0">📲 <b>Telegram</b> (bot de clientes, gratis e instantáneo): ${CO.tgNits == null ? '<span class="cx-spin"></span> revisando quién lo vinculó…' : CO.tgNits === false ? "no se pudo revisar (¿falta conectar el bot de clientes en Configuración?)" : `<b>${coTgDest(L).length}</b> de esta lista vincularon su Telegram (tienen o no correo). Llega el mismo asunto y mensaje, con los adjuntos.`}</span>
       <button class="btn sec" id="co_tg" style="border:1px solid var(--line)" ${CO.tgNits && coTgDest(L).length ? "" : "disabled"}>📲 Enviar por Telegram a ${CO.tgNits ? coTgDest(L).length : 0}</button>
     </div>`;
