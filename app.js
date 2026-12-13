@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "165";
+const APP_VERSION = "166";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -4442,12 +4442,12 @@ function dashComparaHTML(ALL, mesesTodos, mesAct, fLocal, verBs) {
   const resumen = k => { const o = { n: 0, m: 0, cat: {} }; ALL.forEach(r => { if (fLocal(r.fechaISO) !== k) return; const v = Number(r.importe) || 0, c = cat(r); o.n++; o.m += v; o.cat[c] = o.cat[c] || { n: 0, m: 0 }; o.cat[c].n++; o.cat[c].m += v; }); return o; };
   const rA = resumen(A), rB = resumen(B), rY = resumen(anioAnt);
   const v = (o) => verBs ? o.m : o.n, fmt = x => verBs ? money(x) : String(x);
-  const dif = (a, b) => { const d = a - b, p = b ? Math.round(d / b * 1000) / 10 : null; const col = d > 0 ? "var(--green)" : d < 0 ? "var(--danger)" : "var(--muted)"; return `<span style="color:${col};font-weight:700">${d > 0 ? "▲ +" : d < 0 ? "▼ " : ""}${verBs ? money(d) : d}${p == null ? "" : ` (${p > 0 ? "+" : ""}${String(p).replace(".", ",")} %)`}</span>`; };
+  const dif = (a, b) => { const d = a - b, p = b ? Math.round(d / b * 1000) / 10 : null; const col = d > 0 ? "var(--green)" : d < 0 ? "var(--danger)" : "var(--muted)"; return `<span style="color:${col};font-weight:700">${d > 0 ? "▲ +" : d < 0 ? "▼ −" : ""}${verBs ? money(Math.abs(d)) : Math.abs(d)}${p == null ? "" : ` (${p > 0 ? "+" : p < 0 ? "−" : ""}${String(Math.abs(p)).replace(".", ",")} %)`}</span>`; };
   const opc = sel => mesesTodos.map(k => `<option value="${k}" ${k === sel ? "selected" : ""}>${recPeriodoTxt(k)}</option>`).join("");
   const cats = [...new Set(Object.keys(rA.cat).concat(Object.keys(rB.cat)))].sort();
   const vc = (o, c) => o.cat[c] ? (verBs ? o.cat[c].m : o.cat[c].n) : 0;
   return `<div class="formcard" style="max-width:none" id="dash_cmp"><h3 style="margin:0 0 10px">Comparar ${verBs ? "ingresos" : "recepciones"} entre meses</h3>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><select id="dash_cmpA">${opc(A)}</select><b>vs.</b><select id="dash_cmpB">${opc(B)}</select></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><select id="dash_cmpA" style="width:auto;flex:1;min-width:140px">${opc(A)}</select><b>vs.</b><select id="dash_cmpB" style="width:auto;flex:1;min-width:140px">${opc(B)}</select></div>
     <table><thead><tr><th>Servicio</th><th style="text-align:right">${escape(recPeriodoTxt(A))}</th><th style="text-align:right">${escape(recPeriodoTxt(B))}</th><th style="text-align:right">Diferencia</th></tr></thead>
       <tbody>${cats.map(c => `<tr><td>${escape(c)}</td><td class="mono" style="text-align:right">${fmt(vc(rA, c))}</td><td class="mono" style="text-align:right">${fmt(vc(rB, c))}</td><td class="mono" style="text-align:right">${dif(vc(rA, c), vc(rB, c))}</td></tr>`).join("") || '<tr><td class="note" colspan="4">Sin datos</td></tr>'}</tbody>
       <tfoot><tr><td><b>Total</b>${verBs ? `<div class="note" style="margin:0">${rA.n} y ${rB.n} recepciones</div>` : ""}</td><td class="mono" style="text-align:right"><b>${fmt(v(rA))}</b></td><td class="mono" style="text-align:right"><b>${fmt(v(rB))}</b></td><td class="mono" style="text-align:right">${dif(v(rA), v(rB))}</td></tr></tfoot></table>
@@ -9307,7 +9307,7 @@ function avRevQuizas(espera) {
 }
 function avVentana(id, html) {
   let bg = el(id);
-  if (!bg) { bg = document.createElement("div"); bg.id = id; bg.style = "position:fixed;inset:0;background:rgba(5,31,32,.6);z-index:200;display:flex;align-items:center;justify-content:center;padding:20px"; document.body.appendChild(bg); }
+  if (!bg) { bg = document.createElement("div"); bg.id = id; bg.style = "position:fixed;inset:0;background:rgba(5,31,32,.6);z-index:" + (id === "av_ret" ? 201 : 200) + ";display:flex;align-items:center;justify-content:center;padding:20px"; document.body.appendChild(bg); }
   bg.innerHTML = `<div style="background:#fff;color:#051F20;border-radius:16px;max-width:620px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 18px 50px rgba(0,0,0,.35);border-top:8px solid #235347">${html}</div>`;
   return bg;
 }
@@ -9318,7 +9318,7 @@ function avRevMostrar() {
   const bg = avVentana("av_rev", `<div style="padding:18px 20px">
     <div style="display:flex;gap:10px;align-items:flex-start"><div style="font-size:30px;line-height:1">⏳</div><div style="flex:1"><h3 style="margin:0;color:#0B2B26">${n === 1 ? "Hay 1 pago de la pasarela en revisión" : "Hay " + n + " pagos de la pasarela en revisión"}</h3>
       <p style="margin:4px 0 0;font-size:13px;color:#163832">Revísalos y apruébalos o recházalos en <b>Pasarela → Pagos en revisión</b>. Esta ventana vuelve a salir hasta que no quede ninguno.</p></div></div>
-    <table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:12px"><thead><tr style="background:#0B2B26;color:#fff"><th style="padding:6px 8px;text-align:left">Fecha</th><th style="padding:6px 8px;text-align:left">Cliente</th><th style="padding:6px 8px;text-align:left">Servicio</th><th style="padding:6px 8px;text-align:right">Importe</th></tr></thead><tbody>${filas}</tbody>
+    <table data-tbl-no style="width:100%;border-collapse:collapse;font-size:13px;margin-top:12px"><thead><tr style="background:#0B2B26;color:#fff"><th style="padding:6px 8px;text-align:left">Fecha</th><th style="padding:6px 8px;text-align:left">Cliente</th><th style="padding:6px 8px;text-align:left">Servicio</th><th style="padding:6px 8px;text-align:right">Importe</th></tr></thead><tbody>${filas}</tbody>
       <tfoot><tr><td colspan="3" style="padding:6px 8px;text-align:right">Total</td><td style="padding:6px 8px;text-align:right"><b>${avBs(total)}</b></td></tr></tfoot></table>
     <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px">
       <button class="btn sec" id="av_rev_x" style="border:1px solid #8EB69B">Cerrar (recordar en 5 min)</button>
@@ -9353,7 +9353,7 @@ function avRetMostrar(lista) {
   const fila = (k, v, grande) => `<tr><td style="padding:8px 10px;color:#235347;font-size:13px;width:38%;border-bottom:1px solid #DAF1DE">${k}</td><td style="padding:8px 10px;border-bottom:1px solid #DAF1DE;${grande ? "font-size:24px;font-weight:800;color:#0B2B26" : "font-size:15px;font-weight:600"}">${v}</td></tr>`;
   const bg = avVentana("av_ret", `<div style="padding:18px 20px">
     <div style="background:#0B2B26;color:#DAF1DE;border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:10px"><div style="font-size:28px">💸</div><div><div style="font-size:18px;font-weight:800;color:#fff">Solicitud de retiro de billetera</div><div style="font-size:12px">NUMMEROS by CONTAX · saldo de referidos</div></div></div>
-    <table style="width:100%;border-collapse:collapse;margin-top:10px">
+    <table data-tbl-no style="width:100%;border-collapse:collapse;margin-top:10px">
       ${fila("Cliente", escape(r.nombre || "—"))}${fila("NIT", escape(String(r.nit || "—")))}${fila("Celular", escape(String(r.celular || "—")))}
       ${fila("Monto a pagar", avBs(r.monto), true)}${fila("Cuenta / datos para el pago", escape(r.cuenta || "—").replace(/\n/g, "<br>"))}${fila("Solicitado", escape(avFechaHora(r.fechaISO)))}</table>
     <p style="font-size:12.5px;color:#163832;margin:10px 0 0">Saca captura y avisa al grupo. El pago se marca en <b>Pasarela → Premios → Referidos y billeteras</b>.${quedan ? ` <b>Hay ${quedan} retiro${quedan === 1 ? "" : "s"} más esperando.</b>` : ""}</p>
