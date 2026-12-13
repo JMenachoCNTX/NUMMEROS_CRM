@@ -164,12 +164,12 @@ function pasarelaHandle_(d) {
   if (a === "pas_config") return pasConfigPublica();
   if (a === "pas_buscar") return pasBuscar(d.nit);
   if (a === "pas_externo") return pasRegistrarExterno(d);
-  if (a === "pas_cotizar") { var r = pasCotizar(d); if (r.ok) { r.qr = pasQR_(r.monto); if (!r.qr && r.monto > 0 && r.tipo !== "eeff") { r.qr = pasQRLibre_(); r.qrLibre = !!r.qr; } } return r; }
+  if (a === "pas_cotizar") { var r = pasCotizar(d); if (r.ok) { pasPonerQR_(r); } return r; }
   if ((a === "pas_reservar" || a === "pas_verificar") && d.servicio === "eeff") {
     var lz = Date.parse(pasCfg().lanzamiento || "");
     if (!isNaN(lz) && Date.now() < lz) return { ok: false, error: "La venta de balances todavía no abrió. Podrás pagar cuando termine la cuenta regresiva." };
   }
-  if (a === "pas_reservar") { var rr = pasReservar(d); if (rr.ok) rr.qr = pasQR_(rr.monto); return rr; }
+  if (a === "pas_reservar") { var rr = pasReservar(d); if (rr.ok) pasPonerQR_(rr); return rr; }
   if (a === "pas_verificar") return pasVerificar(d);
   if (a === "pas_confirmar") return pasConfirmar(d.token);
   if (a === "pas_cumple") return pasCumple(d);
@@ -677,6 +677,16 @@ function pasMesesTexto_(l) {   // [{anio, mes, texto}] → "Agosto, Septiembre y
 }
 // QR sin importe (el cliente escribe el monto): para totales que no tienen su propio QR, como varios meses juntos
 function pasQRLibre_() { var d = fsGet_("config/qr_libre"); return d && d.img ? d.img : ""; }
+// Panel v166 (puente 70): por defecto la pasarela muestra SIEMPRE el QR sin importe (config/app.pasarela.qrModo
+// "libre"); solo con qrModo "monto" usa el QR de cada importe (modo anterior). Si falta el QR sin importe, usa el del importe.
+function pasPonerQR_(r) {
+  var libreSiempre = String(pasCfg().qrModo || "libre") !== "monto";
+  r.qr = ""; r.qrLibre = false;
+  if (r.monto > 0 && (libreSiempre || r.tipo !== "eeff")) {
+    if (libreSiempre || !(r.qr = pasQR_(r.monto))) { r.qr = pasQRLibre_(); r.qrLibre = !!r.qr; }
+  }
+  if (!r.qr) { r.qr = pasQR_(r.monto); r.qrLibre = false; }
+}
 function pasQR_(monto) {
   var m = Math.round(Number(monto));
   var d = fsGet_("config/qr_m" + m);

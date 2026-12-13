@@ -7275,7 +7275,7 @@ function paintPasarela() {
   const link = location.origin + location.pathname.replace(/[^/]*$/, "") + "pagos.html";
   const conPremio = todos.filter(r => r.premios && r.premios.length).sort((a, b) => (b.fechaISO || "").localeCompare(a.fechaISO || ""));
   const conCumple = todos.filter(r => r.cumple).sort((a, b) => (b.fechaISO || "").localeCompare(a.fechaISO || ""));
-  const tabs = [["revision", `Pagos en revisión (${revision.length})`], ["ultimos", "Últimos pagos"], ["config", "Precios y cupos"], ["balances", "Balances y beneficios"], ["premios", `Premios (${conPremio.filter(r => !r.premiosEntregado).length} por entregar${conCumple.filter(r => (r.cumpleRevision || "pendiente") === "pendiente").length ? " · 🎂 " + conCumple.filter(r => (r.cumpleRevision || "pendiente") === "pendiente").length : ""})`], ["nocli", `No clientes (${(PA_UI.noCli || []).length})`], ["qr", "QR por importe"]];
+  const tabs = [["revision", `Pagos en revisión (${revision.length})`], ["ultimos", "Últimos pagos"], ["config", "Precios y cupos"], ["balances", "Balances y beneficios"], ["premios", `Premios (${conPremio.filter(r => !r.premiosEntregado).length} por entregar${conCumple.filter(r => (r.cumpleRevision || "pendiente") === "pendiente").length ? " · 🎂 " + conCumple.filter(r => (r.cumpleRevision || "pendiente") === "pendiente").length : ""})`], ["nocli", `No clientes (${(PA_UI.noCli || []).length})`], ["qr", "QR de pago"]];
   let body = "";
   if (PA_UI.tab === "revision") {
     body = `<p class="note" style="margin:0 0 10px">La IA no pudo confirmar estos comprobantes. Revisa la imagen y apruébalos (pasan a la lista que corresponde y se envía el correo) o recházalos.</p>
@@ -7412,20 +7412,31 @@ function paintPasarela() {
         ${admin ? `<button class="mini" id="pm_add" style="margin-top:8px">+ Agregar premio</button>
         <div style="margin-top:12px"><button class="btn" id="pm_save">Guardar premios</button> <span class="msg" id="pm_msg"></span></div>` : ""}</div>`;
   } else {
-    const ms = paMontos();
-    body = `<p class="note" style="margin:0 0 10px">Sube el QR de tu banco para cada importe (con el monto ya fijado). La página de pagos muestra el que corresponde. Si cambias un precio, sube el QR del nuevo monto.</p>
+    const ms = paMontos(), modoMonto = c.qrModo === "monto";
+    body = `<div class="formcard" style="max-width:none;margin:0 0 14px"><h3 style="margin:0 0 6px">¿Qué QR ve el cliente?</h3>
+        ${admin ? `<select id="pa_qrmodo"><option value="libre" ${modoMonto ? "" : "selected"}>Un solo QR sin importe: el cliente escribe el monto (recomendado)</option><option value="monto" ${modoMonto ? "selected" : ""}>Un QR por cada importe (modo anterior)</option></select>` : `<b>${modoMonto ? "Un QR por cada importe" : "Un solo QR sin importe"}</b>`}
+        <p class="note" style="margin:6px 0 0">${modoMonto ? "La pasarela muestra el QR del importe exacto; si ese importe no tiene QR, muestra el QR sin importe." : "La pasarela muestra siempre el QR sin importe y le pide al cliente escribir el monto exacto (sirve para cualquier monto: varios meses, cashback, billetera, referidos). La IA revisa que el comprobante tenga ese monto; si no coincide, el pago queda en revisión."}</p></div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px">
+      ${(() => { const img = (PA_UI.qr || {}).libre; return `<div class="formcard" style="max-width:none;margin:0;display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center;border-color:var(--accent)">
+        <div style="font-family:Akshar,sans-serif;font-size:22px;font-weight:700">QR sin importe</div><div class="note" style="margin:0;min-height:32px">El cliente escribe el monto. ${modoMonto ? "Se usa cuando el total no tiene QR propio (varios meses, saldo, etc.)." : "Es el que ve el cliente para cualquier pago."}</div>
+        ${img ? `<img src="${img}" alt="QR sin importe" style="width:150px;height:150px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff">` : `<div style="width:150px;height:150px;border:2px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--warn);font-weight:700;font-size:13px">Falta QR</div>`}
+        ${admin ? `<label class="mini" style="cursor:pointer">${img ? "Cambiar QR" : "Subir QR"}<input type="file" accept="image/*" data-qr="libre" style="display:none"></label>` : ""}</div>`; })()}
+      </div>
+      ${modoMonto ? `<h4 style="margin:16px 0 8px">QR por importe</h4><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px">
       ${ms.map(x => { const img = (PA_UI.qr || {})["m" + x.m]; return `<div class="formcard" style="max-width:none;margin:0;display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center">
         <div style="font-family:Akshar,sans-serif;font-size:26px;font-weight:700">Bs ${x.m}</div><div class="note" style="margin:0;min-height:32px">${escape(x.uso)}</div>
         ${img ? `<img src="${img}" alt="QR Bs ${x.m}" style="width:150px;height:150px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff">` : `<div style="width:150px;height:150px;border:2px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--warn);font-weight:700;font-size:13px">Falta QR</div>`}
         ${admin ? `<label class="mini" style="cursor:pointer">${img ? "Cambiar QR" : "Subir QR"}<input type="file" accept="image/*" data-qr="${x.m}" style="display:none"></label>` : ""}</div>`; }).join("")}
-      ${(() => { const img = (PA_UI.qr || {}).libre; return `<div class="formcard" style="max-width:none;margin:0;display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center;border-color:var(--accent)">
-        <div style="font-family:Akshar,sans-serif;font-size:22px;font-weight:700">QR sin importe</div><div class="note" style="margin:0;min-height:32px">El cliente escribe el monto. Se usa cuando paga varios meses juntos (o un total sin QR propio).</div>
-        ${img ? `<img src="${img}" alt="QR sin importe" style="width:150px;height:150px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff">` : `<div style="width:150px;height:150px;border:2px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--warn);font-weight:700;font-size:13px">Falta QR</div>`}
-        ${admin ? `<label class="mini" style="cursor:pointer">${img ? "Cambiar QR" : "Subir QR"}<input type="file" accept="image/*" data-qr="libre" style="display:none"></label>` : ""}</div>`; })()}
-      </div><div class="msg" id="pa_qrmsg"></div>`;
+      </div>` : `<details style="margin-top:14px"><summary class="note" style="cursor:pointer">Ver los QR por importe guardados (no se usan en este modo)</summary><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px;margin-top:10px">
+      ${ms.map(x => { const img = (PA_UI.qr || {})["m" + x.m]; return `<div class="formcard" style="max-width:none;margin:0;display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center">
+        <div style="font-family:Akshar,sans-serif;font-size:26px;font-weight:700">Bs ${x.m}</div><div class="note" style="margin:0;min-height:32px">${escape(x.uso)}</div>
+        ${img ? `<img src="${img}" alt="QR Bs ${x.m}" style="width:150px;height:150px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff">` : `<div style="width:150px;height:150px;border:2px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--warn);font-weight:700;font-size:13px">Falta QR</div>`}
+        ${admin ? `<label class="mini" style="cursor:pointer">${img ? "Cambiar QR" : "Subir QR"}<input type="file" accept="image/*" data-qr="${x.m}" style="display:none"></label>` : ""}</div>`; }).join("")}
+      </div></details>`}
+      <div class="msg" id="pa_qrmsg"></div>`;
   }
-  const faltanQR = paMontos().filter(x => !(PA_UI.qr || {})["m" + x.m]).length;
+  // v166 · Ya no se pide un QR por importe: solo avisa si falta el QR sin importe (o, en el modo anterior, los de cada importe)
+  const faltanQR = c.qrModo === "monto" ? paMontos().filter(x => !(PA_UI.qr || {})["m" + x.m]).length : (PA_UI.qr && !PA_UI.qr.libre ? 1 : 0);
   el("v-pasarela").innerHTML = `<h1>Pasarela de pagos</h1>
     <div class="formcard" style="max-width:none;display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
       <div style="flex:1;min-width:240px"><div class="note" style="margin:0">Link para tus clientes</div><b class="mono" style="font-size:15px">${escape(link)}</b>
@@ -7433,7 +7444,7 @@ function paintPasarela() {
       <button class="mini" id="pa_copy">Copiar link</button><a class="mini" href="${escape(link)}" target="_blank" rel="noopener">Abrir como cliente</a>
       ${c.activo ? `<span class="badge ok">Activa</span>` : `<span class="badge danger">Pausada</span>`}
     </div>
-    ${faltanQR ? `<div class="formcard" style="max-width:none;border-color:var(--warn);margin-bottom:14px"><b style="color:var(--warn)">Faltan ${faltanQR} QR.</b> <span class="note">Súbelos en la pestaña "QR por importe" para que los clientes puedan pagar esos montos.</span></div>` : ""}
+    ${faltanQR ? `<div class="formcard" style="max-width:none;border-color:var(--warn);margin-bottom:14px">${c.qrModo === "monto" ? `<b style="color:var(--warn)">Faltan ${faltanQR} QR.</b> <span class="note">Súbelos en la pestaña "QR de pago" para que los clientes puedan pagar esos montos.</span>` : `<b style="color:var(--warn)">Falta el QR sin importe.</b> <span class="note">Súbelo en la pestaña "QR de pago": es el que ve el cliente para pagar.</span>`}</div>` : ""}
     <div class="kpis"><div class="kpi"><div class="n">${deHoy.length}</div><div class="l">Pagos por la pasarela hoy</div></div>
       <div class="kpi"><div class="n">${deHoy.filter(r => (r.pasarela || {}).estado === "aprobado").length}</div><div class="l">Recepcionados solos hoy</div></div>
       <div class="kpi"><div class="n" style="color:var(--warn)">${revision.length}</div><div class="l">En revisión</div></div>
@@ -7502,6 +7513,11 @@ function paintPasarela() {
   V.querySelectorAll(".pa-del").forEach(b => b.onclick = () => { PA_UI.cupos.splice(Number(b.dataset.i), 1); paintPasarela(); });
   if (el("pa_addcupo")) el("pa_addcupo").onclick = () => { const u = PA_UI.cupos[PA_UI.cupos.length - 1]; PA_UI.cupos.push({ precio: u ? Number(u.precio) + 50 : 250, capacidad: 30 }); paintPasarela(); };
   if (el("pa_save")) el("pa_save").onclick = paGuardar;
+  if (el("pa_qrmodo")) el("pa_qrmodo").onchange = async () => {
+    const v = el("pa_qrmodo").value; el("pa_qrmodo").disabled = true;
+    try { await setDoc(doc(db, "config", "app"), { pasarela: { qrModo: v }, updatedAt: serverTimestamp() }, { merge: true }); c.qrModo = v; PA_UI.cfg.qrModo = v; paintPasarela(); }
+    catch (e) { alert("No se pudo guardar: " + (e.code || e.message)); el("pa_qrmodo").disabled = false; }
+  };
   V.querySelectorAll("[data-qr]").forEach(inp => inp.onchange = async () => {
     const f = inp.files && inp.files[0]; if (!f) return;
     const m = el("pa_qrmsg"); m.className = "msg"; m.textContent = "Subiendo QR…";
