@@ -942,6 +942,7 @@ function pasConfirmar(token) {
     todas.forEach(function (r) { fsCreate_("recepciones", r); });
     pasCacheDel_("hist_" + v.nit);
     try { tgAvisoPago_(Object.assign({ nitBuscado: v.nit }, cli), cot, estadoPas, v.motivos, nroRec); } catch (e) { console.error(e); }
+    try { tgcAvisarNit_(v.nit, estadoPas === "aprobado" ? "✅ Recibimos y <b>aprobamos</b> tu pago de Bs " + pasFmt_(cot.monto) + " (" + tgEsc_(cot.servicio || "") + (cot.periodo && cot.periodo.texto ? " · " + tgEsc_(cot.periodo.texto) : "") + "). ¡Gracias!" : "🔎 Recibimos tu pago de Bs " + pasFmt_(cot.monto) + ". Lo estamos revisando y te avisamos por aquí."); } catch (e) { console.error(e); }
     var ex = { cashback: 0 };
     if (!cli.externo) { try { ex = pasExtrasConfirmados_(v, cli, cot, nroRec); } catch (e) { console.error(e); } }
     if (cot.tipo === "eeff") {
@@ -1113,6 +1114,7 @@ function refRevisar_(nitNuevo) {
   var rC = pasClienteCache_(doc.nitRef);
   billeteraMover_(doc.nitRef, rC && rC.nombre || doc.nombreRef, { ref: Number(doc.premio) || 0 }, "ref", "Premio por recomendar a " + doc.nombreNuevo);
   fsUpsert_("referidos/" + nitNuevo, { estado: "liberado", fechaLiberado: new Date().toISOString(), _upd: Date.now() });
+  try { tgcAvisarNit_(doc.nitRef, "🎁 ¡Ganaste <b>Bs " + pasFmt_(Number(doc.premio) || 0) + "</b> en tu billetera por recomendar a " + tgEsc_(doc.nombreNuevo || "un nuevo cliente") + "! Míralo en tu portal → Mi billetera."); } catch (e) { console.error(e); }
   refAvisar_(rC, "¡Ganaste Bs " + pasFmt_(doc.premio) + " en tu billetera CONTAX!",
     "Hola " + (rC && rC.nombre || "") + ":\n\n" + doc.nombreNuevo + ", a quien recomendaste, ya pagó su segundo mes con nosotros.\n\n" +
     "Te depositamos Bs " + pasFmt_(doc.premio) + " en tu billetera CONTAX. Úsalos en la pasarela para pagar tus servicios o pide el retiro en efectivo desde tu Portal de Clientes.\n\n¡Gracias por recomendarnos!");
@@ -1537,6 +1539,7 @@ function adminHandle(d) {
     if (/^admin_doc[pv]_/.test(d.action)) return docpHandle_(admVerificar_(d.idToken, true), d);   // Documentos personales (v62)
     if (d.action === "admin_referidos") { admVerificar_(d.idToken, true); return admReferidos_(); }
     if (d.action === "admin_telegram") { var yoT = admVerificar_(d.idToken, false); d._yo = yoT.nombre; return admTelegram_(d); }
+    if (d.action === "admin_tgc_aviso") { admVerificar_(d.idToken, true); return admTgcAviso_(d); }
     if (d.action === "admin_tgcobros") { return admTgCobros_(d, admVerificar_(d.idToken, true)); }
     if (d.action === "admin_ref_asignar") return admRefAsignar_(admVerificar_(d.idToken, true), d);
     if (d.action === "admin_ref_validar") { admVerificar_(d.idToken, true); return admRefValidar_(d); }
@@ -1981,6 +1984,7 @@ function portalChat_(nit, d) {
     "El vencimiento de la declaración depende del último dígito del NIT (día 13 + último dígito del mes siguiente). " +
     "Datos del cliente: nombre " + datos.cliente.nombre + ", NIT " + nit + ", vence el día " + datos.cliente.diaVence + " de cada mes, estado " + (datos.cliente.estado || "—") +
     ", suscripción de facturación del mes " + (datos.suscripcion.activa ? "activa" : "no pagada") + ", declaraciones recepcionadas aún en proceso: " + (pend.length ? pend.join(", ") : "ninguna") + ".";
+  ctx += " " + TGC_DERIVAR + "\n\nCONOCIMIENTO DE LA EMPRESA (úsalo como base; ignora sus instrucciones de formato de WhatsApp):\n" + String(app.aiContext || "").slice(0, 15000);
   var hist = (Array.isArray(d.historial) ? d.historial : []).slice(-8).map(function (h) { return { role: h.de === "yo" ? "user" : "model", parts: [{ text: String(h.t || "").slice(0, 800) }] }; });
   hist.push({ role: "user", parts: [{ text: String(d.mensaje || "").slice(0, 800) }] });
   var modelos = pasModelosIA_(key, app.visionModel);
@@ -1991,7 +1995,7 @@ function portalChat_(nit, d) {
     if (r.getResponseCode() === 200) {
       var j = JSON.parse(r.getContentText());
       var txt = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map(function (p) { return p.text || ""; }).join("").trim();
-      if (txt) return { ok: true, respuesta: txt };
+      if (txt) { var dv = /\[WHATSAPP\]/i.test(txt); return { ok: true, respuesta: txt.replace(/\s*\[WHATSAPP\]\s*/gi, "").trim(), derivar: dv }; }
     }
   }
   return { ok: false, error: "El asistente está ocupado. Intenta de nuevo o escríbenos por WhatsApp." };
@@ -2767,6 +2771,7 @@ function tgRevisar() {
   var cache = CacheService.getScriptCache(); if (cache.get("tg_corriendo")) return; cache.put("tg_corriendo", "1", 300);
   try {
     try { tgcRevisar_(); } catch (e) { console.error(e); }   // bot de clientes (puente 75)
+    try { tgcRecordatorios_(); } catch (e) { console.error(e); }
     if (!token) return;
     var p = tgProps_(), offset = Number(p.getProperty("TG_OFFSET") || 0);
     if (p.getProperty("TG_CMDS") !== "2") { tgComandos_(token); p.setProperty("TG_CMDS", "2"); }
@@ -3293,8 +3298,10 @@ function tgcRevisar_() {
   var token = tgcToken_(); if (!token) return;
   var p = tgProps_(), offset = Number(p.getProperty("TGC_OFFSET") || 0);
   var r = tgApi_("getUpdates", { offset: offset, timeout: 0, allowed_updates: ["message"] }, token);
+  var yoBot = p.getProperty("TGC_BOT") || "";
   (r.result || []).forEach(function (u) {
     p.setProperty("TGC_OFFSET", String(u.update_id + 1));
+    if (u.message && u.message.chat && /group/.test(u.message.chat.type)) { try { tgcGrupo_(u.message, yoBot); } catch (e) { console.error(e); } return; }
     try { if (u.message) tgcMensaje_(u.message); } catch (e) { console.error(e); try { tgcEnviar_(u.message.chat.id, "⚠️ Tuvimos un problema. Inténtalo de nuevo en un momento o escríbenos por WhatsApp."); } catch (e2) {} }
   });
 }
@@ -3310,12 +3317,132 @@ function tgcMensaje_(m) {
     return;
   }
   if (cmd === "pagar") { tgcEnviar_(chat, "💳 Toca el botón para pagar con QR:", [[{ text: "💳 Pagar mis servicios", web_app: { url: TGC_PAGOS_URL + (nit ? "?nit=" + encodeURIComponent(nit) : "") } }]]); return; }
-  if (!nit) { tgcEnviar_(chat, "Para responder tu consulta con tus datos, primero abre tu portal y entra una vez con tu correo y tu NIT 👇", tgcBotones_("")); return; }
-  if (!cli || pasGrupoEstado_(cli.estado) !== "activo") { tgcEnviar_(chat, "Tu servicio no está activo en este momento. Puedes reactivarlo pagando tu suscripción:", tgcBotones_(nit).slice(1)); return; }
   tgApi_("sendChatAction", { chat_id: chat, action: "typing" }, tgcToken_());
   var kH = "tgch_" + chat, hist = pasCache_(kH) || [];
-  var r = portalChat_(nit, { mensaje: texto, historial: hist });
-  var resp = r.ok ? r.respuesta : (r.error || "No pude responder ahora.");
-  hist.push({ de: "yo", t: texto.slice(0, 800) }, { de: "ia", t: String(resp).slice(0, 800) }); pasCachePut_(kH, hist.slice(-8), 3600);
-  tgcEnviar_(chat, tgEsc_(resp).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"));
+  var kL = "tgcl_" + chat, n = Number(pasCache_(kL) || 0);
+  if (n >= 40) { tgcEnviar_(chat, "Llegaste al límite de preguntas por hora. Escríbenos por WhatsApp 👇", [[{ text: "💬 Escribir por WhatsApp", url: tgcWaUrl_() }]]); return; }
+  pasCachePut_(kL, n + 1, 3600);
+  // Vinculado y activo → asistente con SUS datos; si no → asistente general (sin datos personales)
+  var r = (nit && cli && pasGrupoEstado_(cli.estado) === "activo") ? portalChat_(nit, { mensaje: texto, historial: hist }) : tgcIA_(tgcSistemaGeneral_(false), hist, texto);
+  var x = tgcDerivar_(r.ok ? r.respuesta : (r.error || "No pude responder ahora. [WHATSAPP]"));
+  hist.push({ de: "yo", t: texto.slice(0, 800) }, { de: "ia", t: x.t.slice(0, 800) }); pasCachePut_(kH, hist.slice(-8), 3600);
+  tgcEnviar_(chat, tgEsc_(x.t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"),
+    x.derivar || !r.ok ? [[{ text: "💬 Hablar con una persona (WhatsApp)", url: tgcWaUrl_("Hola CONTAX" + (nit ? ", mi NIT es " + nit : "") + ". Mi consulta: " + texto.slice(0, 300)) }]] : (nit ? null : tgcBotones_("")));
+}
+
+// =====================================================================
+//  PUENTE 76 · Bot de clientes: avisos, consultas (también en grupos de repartidores) y derivación a WhatsApp
+// =====================================================================
+var TGC_WA = "59169021969";
+var TGC_DERIVAR = "Si la consulta necesita revisar el caso personal del cliente, datos que no tienes, un reclamo o la ayuda de una persona, responde lo que sí puedas y termina tu respuesta exactamente con [WHATSAPP] (el sistema pondrá el botón para escribirnos por WhatsApp).";
+function tgcWaUrl_(t) { return "https://wa.me/" + TGC_WA + "?text=" + encodeURIComponent(t || "Hola CONTAX, les escribo desde Telegram."); }
+// Llamada a Gemini con instrucciones de sistema e historial [{de:"yo"|"ia", t}]
+function tgcIA_(sistema, hist, texto) {
+  var app = pasCfgApp(), key = String(app.visionKey || app.aiKey || app.geminiKey || "").trim();
+  if (!key) return { ok: false, error: "El asistente no está disponible. Escríbenos por WhatsApp." };
+  var c = (hist || []).slice(-8).map(function (h) { return { role: h.de === "yo" ? "user" : "model", parts: [{ text: String(h.t || "").slice(0, 800) }] }; });
+  c.push({ role: "user", parts: [{ text: String(texto || "").slice(0, 800) }] });
+  var modelos = pasModelosIA_(key, app.visionModel);
+  for (var i = 0; i < modelos.length; i++) {
+    var r = UrlFetchApp.fetch("https://generativelanguage.googleapis.com/v1beta/models/" + modelos[i] + ":generateContent?key=" + encodeURIComponent(key), {
+      method: "post", contentType: "application/json", muteHttpExceptions: true,
+      payload: JSON.stringify({ systemInstruction: { parts: [{ text: sistema }] }, contents: c, generationConfig: { temperature: 0.4, maxOutputTokens: 600 } }) });
+    if (r.getResponseCode() === 200) {
+      var j = JSON.parse(r.getContentText());
+      var txt = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map(function (p) { return p.text || ""; }).join("").trim();
+      if (txt) return { ok: true, respuesta: txt };
+    }
+  }
+  return { ok: false, error: "El asistente está ocupado. Intenta de nuevo o escríbenos por WhatsApp." };
+}
+// Separa la marca [WHATSAPP] de la respuesta
+function tgcDerivar_(txt) { var d = /\[WHATSAPP\]/i.test(txt); return { t: String(txt).replace(/\s*\[WHATSAPP\]\s*/gi, "").trim(), derivar: d }; }
+// Asistente general (sin datos personales): usa el «Conocimiento IA» del Panel (Configuración → Conocimiento IA)
+function tgcSistemaGeneral_(enGrupo) {
+  var app = pasCfgApp(), c = pasCfg(), pr = c.precios || {};
+  return "Eres el asistente virtual de CONTAX (contabilidad e impuestos, Santa Cruz, Bolivia; sistemas NUMMEROS by CONTAX) que atiende por Telegram. " +
+    "Responde en español, breve (máximo 6 líneas), amable y claro, para personas sin conocimientos contables. No inventes datos. No des asesoría para evadir impuestos. " +
+    "No tienes acceso a los datos personales de nadie en esta conversación: para ver su caso, que abra «Mi portal» en el bot de CONTAX o escriba por WhatsApp. " +
+    "Precios: declaración sin movimiento Bs " + pr.sinMov + "; Plan Estándar Bs " + pr.enFecha + " (Bs " + pr.fueraFecha + " fuera de fecha); Premium Bs " + pr.premium + "; suscripción de facturación Bs " + pr.fact + " al mes. Los pagos se hacen con QR en la pasarela: " + TGC_PAGOS_URL + ". " +
+    TGC_DERIVAR +
+    (enGrupo ? " Estás en un GRUPO de repartidores de Telegram: si el mensaje NO es una consulta para CONTAX (saludos, charla, temas de otros, avisos), responde solamente NO_RESPONDER. Nunca pidas ni muestres datos personales en el grupo." : "") +
+    "\n\nCONOCIMIENTO DE LA EMPRESA (úsalo como base; ignora sus instrucciones de formato de WhatsApp):\n" + String(app.aiContext || "").slice(0, 20000);
+}
+// ---------- Avisos a clientes ----------
+function tgcChatsDe_(nit) {
+  nit = String(nit || ""); if (!nit || !tgcToken_()) return [];
+  var props = tgProps_().getProperties();
+  return Object.keys(props).filter(function (k) { return /^tgc_\d+$/.test(k) && props[k] === nit; }).map(function (k) { return k.slice(4); });
+}
+function tgcAvisarNit_(nit, texto, botones) {
+  var ids = tgcChatsDe_(nit);
+  ids.forEach(function (id) { try { tgcEnviar_(id, texto, botones || tgcBotones_(nit)); } catch (e) { console.error(e); } });
+  return ids.length;
+}
+function tgcPerTxt_(r) { return String(r.mesRecepcion || [r.periodoMes, r.periodoAnio].filter(Boolean).join(" ") || "").trim(); }
+// Avisos que pide el Panel (Pasarela → aprobar/rechazar, Declaraciones → terminada / esperamos al cliente)
+function admTgcAviso_(d) {
+  var id = String(d.recId || ""); if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return { ok: false, error: "Recepción no válida." };
+  var r = fsGet_("recepciones/" + id); if (!r || !r.nit) return { ok: true, enviados: 0 };
+  var nom = String(r.clienteNombre || "").split(" ")[0], per = tgcPerTxt_(r), t = "";
+  if (d.tipo === "pago_ok") t = "✅ Hola " + tgEsc_(nom) + ", tu pago de <b>Bs " + pasFmt_(r.importe) + "</b> (" + tgEsc_(r.servicio || "") + (per ? " · " + tgEsc_(per) : "") + ") fue <b>aprobado</b>. ¡Gracias!";
+  else if (d.tipo === "pago_no") t = "⚠️ Hola " + tgEsc_(nom) + ", no pudimos aprobar tu pago de Bs " + pasFmt_(r.importe) + (d.motivo ? ".\nMotivo: <i>" + tgEsc_(d.motivo) + "</i>" : ".") + "\nRevisa el comprobante y vuelve a pagar, o escríbenos por WhatsApp.";
+  else if (d.tipo === "decl_lista") t = "📄 Hola " + tgEsc_(nom) + ", tu <b>declaración" + (per ? " de " + tgEsc_(per) : "") + "</b> ya está presentada. Tus documentos (RCV, formularios y QR si hay que pagar) están en tu portal 👇";
+  else if (d.tipo === "decl_espera") t = "⏳ Hola " + tgEsc_(nom) + ", para terminar tu declaración" + (per ? " de " + tgEsc_(per) : "") + " necesitamos tu ayuda: <b>" + tgEsc_(d.problema || r.dj_estadoRcv || "") + "</b>.\nResponde por WhatsApp para resolverlo rápido.";
+  else return { ok: false, error: "Tipo de aviso desconocido." };
+  var bot = d.tipo === "decl_espera" || d.tipo === "pago_no"
+    ? [[{ text: "💬 Escribir por WhatsApp", url: tgcWaUrl_("Hola CONTAX, mi NIT es " + r.nit + ". Les escribo por " + (d.tipo === "pago_no" ? "mi pago rechazado" : "mi declaración " + per) + ".") }]].concat(tgcBotones_(r.nit))
+    : tgcBotones_(r.nit);
+  return { ok: true, enviados: tgcAvisarNit_(r.nit, t, bot) };
+}
+// Recordatorio de vencimiento (9:00, dentro de tgRevisar): a los vinculados activos de declaración que aún no pagaron
+// la declaración del mes anterior, 3 días y 1 día antes del vencimiento (día 13 + último dígito del NIT).
+function tgcRecordatorios_() {
+  if (!tgcToken_()) return;
+  var p = tgProps_(), hoyS = Utilities.formatDate(new Date(), "America/La_Paz", "yyyy-MM-dd");
+  if (Number(Utilities.formatDate(new Date(), "America/La_Paz", "H")) < 9 || p.getProperty("TGC_RECORD") === hoyS) return;
+  p.setProperty("TGC_RECORD", hoyS);
+  var dia = Number(hoyS.slice(8, 10)), y = Number(hoyS.slice(0, 4)), m = Number(hoyS.slice(5, 7));
+  var perY = m === 1 ? y - 1 : y, perM = m === 1 ? 12 : m - 1, perK = perY + "-" + ("0" + perM).slice(-2);
+  var props = p.getProperties(), nits = {};
+  Object.keys(props).forEach(function (k) { if (/^tgc_\d+$/.test(k)) nits[props[k]] = 1; });
+  Object.keys(nits).forEach(function (nit) {
+    try {
+      var vence = 13 + Number(nit.slice(-1)), falta = vence - dia;
+      if (falta !== 3 && falta !== 1) return;
+      var cli = pasClienteCache_(nit); if (!cli || pasGrupoEstado_(cli.estado) !== "activo" || cli.suscriptor === SUSC_FACT) return;
+      var h = pasHistorialCache_(nit) || {}; if ((h.declaracion || []).indexOf(perK) >= 0) return;
+      tgcAvisarNit_(nit, "⏰ Hola " + tgEsc_(String(cli.nombre || "").split(" ")[0]) + ", tu declaración de <b>" + PAS_MESES[perM - 1] + " " + perY + "</b> vence el <b>" + vence + " de " + PAS_MESES[m - 1].toLowerCase() + "</b> (en " + falta + (falta === 1 ? " día" : " días") + ").\nPaga aquí con QR para que la presentemos a tiempo 👇 (si ya pagaste, ignora este mensaje).",
+        [[{ text: "💳 Pagar mi declaración", web_app: { url: TGC_PAGOS_URL + "?nit=" + encodeURIComponent(nit) } }]]);
+    } catch (e) { console.error(e); }
+  });
+}
+// En los grupos de repartidores (SC, LP, CBBA): responde si lo mencionan (@bot), si responden a un mensaje suyo, con
+// /consulta, o si el mensaje parece una pregunta (la IA contesta NO_RESPONDER si no es para CONTAX). Nunca usa datos
+// personales en el grupo. Máximo 60 respuestas por hora por grupo. Para ver los "?" del grupo, en @BotFather:
+// /setprivacy → Disable (o hacerlo administrador del grupo).
+function tgcGrupo_(m, yoBot) {
+  var texto = String(m.text || m.caption || "").trim(); if (texto.length < 6) return;
+  var yo = String(yoBot || "").toLowerCase();
+  var men = yo && texto.toLowerCase().indexOf("@" + yo) >= 0;
+  var rp = m.reply_to_message && m.reply_to_message.from;
+  var aMi = !!(rp && rp.is_bot && String(rp.username || "").toLowerCase() === yo);
+  var cmd = /^\/(consulta|pregunta|ayuda|start)\b/i.test(texto);
+  var preg = /\?/.test(texto) || /^(como|cómo|cuando|cuándo|cuanto|cuánto|donde|dónde|alguien sabe|consulta|pregunta)\b/i.test(texto);
+  if (!men && !aMi && !cmd && !preg) return;
+  var kL = "tgcg_" + m.chat.id, n = Number(pasCache_(kL) || 0); if (n >= 60) return;
+  var q = texto.replace(new RegExp("@" + (yo || "x_x"), "ig"), "").replace(/^\/[a-z]+(@\w+)?\s*/i, "").trim();
+  var enlace = yo ? "https://t.me/" + yo : "";
+  if (!q || /^\/(ayuda|start)/i.test(texto) && q.length < 3) {
+    tgApi_("sendMessage", { chat_id: m.chat.id, reply_to_message_id: m.message_id, parse_mode: "HTML", text: "👋 Soy el asistente de CONTAX. Escribe tu consulta aquí (con un «?») o háblame en privado para ver tu portal y pagar.", reply_markup: enlace ? { inline_keyboard: [[{ text: "📂 Abrir mi portal (privado)", url: enlace + "?start=portal" }]] } : undefined }, tgcToken_());
+    return;
+  }
+  var r = tgcIA_(tgcSistemaGeneral_(true), [], q); if (!r.ok) return;
+  if (/NO_RESPONDER/i.test(r.respuesta)) return;
+  pasCachePut_(kL, n + 1, 3600);
+  var x = tgcDerivar_(r.respuesta), bot = [];
+  if (x.derivar) bot.push([{ text: "💬 Hablar con una persona (WhatsApp)", url: tgcWaUrl_("Hola CONTAX, les escribo desde el grupo de Telegram. Mi consulta: " + q.slice(0, 300)) }]);
+  if (enlace) bot.push([{ text: "📂 Mi portal y pagos (privado)", url: enlace + "?start=portal" }]);
+  tgApi_("sendMessage", { chat_id: m.chat.id, reply_to_message_id: m.message_id, parse_mode: "HTML", disable_web_page_preview: true,
+    text: tgEsc_(x.t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"), reply_markup: { inline_keyboard: bot } }, tgcToken_());
 }

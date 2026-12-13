@@ -673,16 +673,16 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
     if (!S.chatAbierto) { box.innerHTML = ""; return; }
     if (!S.chat.length) S.chat.push({ de: "ia", t: "Hola, " + primerNombre(S.d.cliente.nombre) + ". Soy el asistente de CONTAX. Puedo ayudarte con tus declaraciones, vencimientos, precios y pagos. ¿Qué necesitas?" });
     box.innerHTML = '<div class="chat" role="dialog" aria-label="Asistente de CONTAX"><div class="hd"><img src="marca/logos/contax-isotipo-blanco.svg" alt="" style="object-fit:contain"><b>Asistente CONTAX</b><button id="cX" aria-label="Cerrar">' + ic("x", 20) + "</button></div>" +
-      '<div class="ms" id="cMs">' + S.chat.map(function (m) { return '<div class="m ' + (m.de === "yo" ? "yo" : "ia") + '">' + esc(m.t) + "</div>"; }).join("") + (S.pensando ? '<div class="m ia">Escribiendo…</div>' : "") + "</div>" +
+      '<div class="ms" id="cMs">' + S.chat.map(function (m) { return '<div class="m ' + (m.de === "yo" ? "yo" : "ia") + '">' + esc(m.t) + (m.wa ? '<div style="margin-top:8px"><a href="' + wa("Hola CONTAX, mi NIT es " + S.d.cliente.nit + ". Mi consulta: " + m.wa) + '" target="_blank" rel="noopener" style="color:var(--acento);font-weight:700">💬 Hablar con una persona por WhatsApp</a></div>' : "") + "</div>"; }).join("") + (S.pensando ? '<div class="m ia">Escribiendo…</div>' : "") + "</div>" +
       (S.chat.length < 2 ? '<div class="sug">' + ["¿Cuándo vence mi declaración?", "¿Cuánto cuesta el balance?", "¿Cómo pago con QR?"].map(function (q) { return '<button data-q="' + esc(q) + '">' + esc(q) + "</button>"; }).join("") + "</div>" : "") +
       '<form id="cF"><input id="cIn" placeholder="Escribe tu pregunta…" autocomplete="off" maxlength="500"><button class="btn" aria-label="Enviar">' + ic("enviar") + "</button></form></div>";
     var ms = document.getElementById("cMs"); ms.scrollTop = ms.scrollHeight;
     document.getElementById("cX").onclick = function () { S.chatAbierto = false; pintarChat(); };
     var enviar = function (t) {
       t = String(t || "").trim(); if (!t || S.pensando) return;
-      var hist = S.chat.slice(1); S.chat.push({ de: "yo", t: t }); S.pensando = true; pintarChat();
+      var hist = S.chat.slice(1).map(function (m) { return { de: m.de, t: m.t }; }); S.chat.push({ de: "yo", t: t }); S.pensando = true; pintarChat();
       apiS({ action: "portal_chat", mensaje: t, historial: hist }).then(function (r) {
-        S.pensando = false; S.chat.push({ de: "ia", t: r.ok ? r.respuesta : (r.error || "No pude responder ahora.") }); pintarChat();
+        S.pensando = false; S.chat.push({ de: "ia", t: r.ok ? r.respuesta : (r.error || "No pude responder ahora."), wa: (!r.ok || r.derivar) ? t.slice(0, 300) : "" }); pintarChat();
       });
     };
     document.getElementById("cF").onsubmit = function (e) { e.preventDefault(); enviar(document.getElementById("cIn").value); };

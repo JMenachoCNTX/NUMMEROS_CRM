@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "174";
+const APP_VERSION = "175";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -4414,6 +4414,7 @@ async function tgPintar(r) {
     <button class="btn" id="tg_origsave">Guardar cuentas</button>
     <hr style="border:0;border-top:1px solid var(--line);margin:20px 0">
     <h3 style="margin:0 0 6px">📲 Bot para clientes (Portal dentro de Telegram)</h3>
+    <p class="note" style="margin:0 0 10px"><b>Avisos automáticos al cliente</b> (si vinculó su Telegram): pago recibido / aprobado / rechazado, declaración presentada, «esperamos tu respuesta» (al poner un problema en la declaración), premio por referido y recordatorio 3 días y 1 día antes del vencimiento. En los <b>grupos de repartidores</b> responde las preguntas (con «?», mencionándolo o con /consulta); para eso en @BotFather: /setprivacy → Disable. Lo que no puede resolver lo manda a WhatsApp.</p>
     <p class="note" style="margin:0 0 10px">Es <b>otro bot</b>, para tus clientes. Tiene el botón «Mi portal» (el Portal del Cliente se abre dentro de Telegram; la 1.ª vez entran con correo y NIT y luego entran directo), «Pagar» (la pasarela) y responde consultas con el asistente del portal.</p>
     ${r.cliConfigurado ? `<p style="margin:0 0 10px">Estado: <span class="badge ok">Conectado</span> ${r.cliBot ? `<a href="https://t.me/${escape(r.cliBot)}" target="_blank" rel="noopener"><b>@${escape(r.cliBot)}</b></a> · enlace para compartir: <code>t.me/${escape(r.cliBot)}</code>` : ""} · <b>${r.cliVinculados || 0}</b> cliente(s) vinculado(s)</p>`
       : `<p style="margin:0 0 10px">Estado: <span class="badge warn">Falta conectar el bot de clientes</span></p>`}
@@ -4440,6 +4441,14 @@ async function tgPintar(r) {
     try { await setDoc(doc(db, "config", "app"), { egOrigenes: l, updatedAt: serverTimestamp() }, { merge: true }); m.className = "msg ok"; m.textContent = "✓ Cuentas guardadas (el bot las usa en 2 minutos)."; }
     catch (e) { m.className = "msg err"; m.textContent = "No se pudo guardar: " + (e.code || e.message); }
   };
+}
+// v175 · Avisos al cliente por el bot de clientes de Telegram (en segundo plano; si no vinculó su Telegram no pasa nada)
+async function tgcAviso(datos) {
+  try {
+    const url = await recibosUrlGet(); if (!url || !auth.currentUser) return;
+    const idToken = await auth.currentUser.getIdToken();
+    fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ action: "admin_tgc_aviso", idToken }, datos)) }).catch(() => {});
+  } catch (e) {}
 }
 // v173 · Cobros enviados por el bot de Telegram (/cobro): el puente los guarda en «tgCobros»; aquí se elige uno, su
 // comprobante entra al formulario de Recepción (lo lee la IA como siempre) y al registrar se marca «registrado».
@@ -5999,6 +6008,9 @@ function openDDJJ(r, alGuardar) {
       if (bdLoaded && BD.length) if (iueNum(d.dj_compIUE) !== iueNum(r.dj_compIUE) || (iueNum(d.dj_compIUE) && !iueEntradas().some(e => e.usos.some(u => u.recId === r.id)))) {
         try { const falta = await iueRegistrarUso(r, d.dj_compIUE); if (falta > 0) alert("Ojo: pusiste Bs " + iueFmt(iueNum(d.dj_compIUE)) + " de IUE, pero el cliente solo tenía saldo para Bs " + iueFmt(iueNum(d.dj_compIUE) - falta) + " en la lista «IUE a compensar»."); } catch (e) { console.warn("IUE:", e); }
       }
+      // v175 · Aviso al cliente por Telegram (si vinculó su Telegram al portal)
+      if (djEstado(Object.assign({}, r, d)) === "terminado" && djEstado(r) !== "terminado") tgcAviso({ tipo: "decl_lista", recId: r.id });
+      else if (d.dj_estadoRcv && d.dj_estadoRcv !== (r.dj_estadoRcv || "")) tgcAviso({ tipo: "decl_espera", recId: r.id, problema: d.dj_estadoRcv });
       Object.assign(r, d, { dj_editadoAt: Date.now() }); rcPoner(r.id, Object.assign({}, d, { dj_editadoAt: Date.now() }));
       quitar(); (alGuardar || paintDDJJ)();
     } catch (e) { m.className = "msg err"; m.textContent = "No se pudo guardar: " + (e.code || e.message); }
@@ -7732,6 +7744,7 @@ async function paResolver(id, aprobar) {
     await setDoc(doc(db, "recepciones", id), datos, { merge: true });
     if (aprobar && r.pasarela && r.pasarela.estado !== "aprobado") { eeffContar(r, 1); bdEnsureLoaded(() => bdSuscActualizar(r)); }
     rcPoner(id, datos); LT_DATA = null; recepLoaded = false;
+    tgcAviso({ tipo: aprobar ? "pago_ok" : "pago_no", recId: id, motivo });
     if (aprobar && r.clienteCorreo) {
       const ok = await postRecibo(Object.assign({}, r, datos));
       if (ok) { try { await setDoc(doc(db, "recepciones", id), { reciboEnviado: true, _upd: Date.now() }, { merge: true }); rcPoner(id, { reciboEnviado: true }); } catch (e) {} }
