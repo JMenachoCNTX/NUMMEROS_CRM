@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "168";
+const APP_VERSION = "169";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -440,7 +440,38 @@ document.addEventListener("click", e => {
   if (e.target.closest("#fj_cambiar")) { fjAbrirBuscador(); return; }
   if (e.target.closest("#fj_ficha") && FJ.fijo) { switchView("ficha", document.querySelector('nav.tabs button[data-v="ficha"]')); }
 });
+// v169 · Cambios sin guardar: cada vista registra una función que dice si tiene algo pendiente
+// ({ que, guardar }) o null. Al cambiar de sección pregunta «Guardar y salir / Salir sin guardar / Quedarme»;
+// al cerrar o recargar la pestaña del navegador, el navegador muestra su propio aviso.
+const SIN_GUARDAR = {};
+let VISTA_ACTUAL = "inicio";
+function sinGuardarRegistrar(vista, fn) { SIN_GUARDAR[vista] = fn; }
+function sinGuardarPendiente(vista) { try { const f = SIN_GUARDAR[vista]; return f ? f() : null; } catch (e) { return null; } }
+window.addEventListener("beforeunload", e => { if (sinGuardarPendiente(VISTA_ACTUAL)) { e.preventDefault(); e.returnValue = ""; } });
+function sinGuardarPreguntar(p, seguir) {
+  const bg = document.createElement("div");
+  bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:300;display:flex;align-items:center;justify-content:center;padding:20px";
+  bg.innerHTML = `<div class="formcard" style="margin:0;max-width:440px;width:100%"><h3 style="margin:0 0 8px">Tienes cambios sin guardar</h3>
+    <p class="note" style="margin:0 0 16px">Cambiaste ${escape(p.que)} y todavía no lo guardaste. ¿Qué hacemos?</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+      <button class="btn sec" data-r="quedar" style="border:1px solid var(--line)">Quedarme</button>
+      <button class="btn sec" data-r="salir" style="border:1px solid var(--danger);color:var(--danger)">Salir sin guardar</button>
+      <button class="btn" data-r="guardar">Guardar y salir</button></div><div class="msg" id="sg_msg"></div></div>`;
+  document.body.appendChild(bg);
+  bg.onclick = async e => {
+    const r = e.target && e.target.dataset && e.target.dataset.r; if (!r && e.target !== bg) return;
+    if (!r || r === "quedar") { bg.remove(); return; }
+    if (r === "salir") { bg.remove(); seguir(); return; }
+    bg.querySelectorAll("button").forEach(b => b.disabled = true); el("sg_msg").textContent = "Guardando…";
+    try { await p.guardar(); } catch (err) {}
+    if (sinGuardarPendiente(VISTA_ACTUAL)) { el("sg_msg").className = "msg err"; el("sg_msg").textContent = "No se pudo guardar. Revisa el mensaje en la pantalla."; bg.querySelectorAll("button").forEach(b => b.disabled = false); return; }
+    bg.remove(); seguir();
+  };
+}
 function switchView(v, btn) {
+  const pend = v !== VISTA_ACTUAL ? sinGuardarPendiente(VISTA_ACTUAL) : null;
+  if (pend) { sinGuardarPreguntar(pend, () => { delete SIN_GUARDAR[VISTA_ACTUAL]; switchView(v, btn); }); return; }
+  VISTA_ACTUAL = v;
   document.querySelectorAll('nav.tabs button').forEach(b =>b.classList.remove('active'));
   if (btn) btn.classList.add('active');
   try { const _t = document.getElementById("pgTitle"); if (_t) { const _s = btn && btn.querySelector("span"); _t.textContent = _s ? _s.textContent : (v.charAt(0).toUpperCase() + v.slice(1)); } } catch (e) {}
@@ -794,6 +825,8 @@ async function renderReports() {
 }
 
 // ---------- Usuarios ----------
+// v169 · Usuarios en subpestañas (lista, crear, permisos); la pestaña elegida se recuerda mientras la página está abierta
+let USR_TAB = "lista";
 async function renderUsers() {
   await loadAll();
   // PINs guardados (caja privada, solo admin). Si no es admin, no se cargan.
@@ -831,6 +864,12 @@ async function renderUsers() {
     <td style="white-space:nowrap">${isAdmin ? `<button class="mini" data-acceso="${u.uid}" data-nombre="${escape(u.name || "")}" data-correo="${escape(u.email || "")}" data-rol="${escape(ROLE_LABELS[u.role] || u.role || "")}" data-ctrl="${ctrlRolDe(u) ? "1" : ""}" title="Copia un mensaje con los accesos para enviar por WhatsApp">${ICO("copy")} Copiar accesos</button> ` : ""}${u.uid === ME.uid ? "" : `<button class="mini" data-toggle="${u.uid}" data-s="${u.active}">${u.active ? "Desactivar" : "Activar"}</button>`}</td></tr>`;
   }).join("");
   el("v-users").innerHTML = `<h1>Usuarios</h1><p class="lead">Crea las cuentas de tu equipo y define qué ve cada rol. <b>Estos mismos usuarios sirven para todos los sistemas internos</b>: el Panel, el CRM (extensión de WhatsApp) y CONTROL (Portal de repartidores). En la columna <b>CONTROL</b> eliges con qué permiso entra cada uno; «Automático» lo decide según su rol del panel.</p>
+    <div class="subtabs" id="u_tabs">
+      <button class="subtab ${USR_TAB === "lista" ? "on" : ""}" data-t="lista">👥 Usuarios (${USERS.length})</button>
+      <button class="subtab ${USR_TAB === "crear" ? "on" : ""}" data-t="crear">➕ Crear usuario</button>
+      ${isAdminStrict() ? `<button class="subtab ${USR_TAB === "permisos" ? "on" : ""}" data-t="permisos">🔐 Permisos por rol</button>` : ""}
+    </div>
+    <div class="u-pane" data-t="crear" style="display:${USR_TAB === "crear" ? "block" : "none"}">
     <div class="formcard">
       <h3 style="margin:0 0 14px">Crear usuario</h3>
       <label>Nombre</label><input id="u_name" placeholder="Ej. María López">
@@ -842,13 +881,21 @@ async function renderUsers() {
       <div class="msg" id="u_msg"></div>
       <p class="note" style="margin-top:8px">El usuario queda activo al instante. Comparte con esa persona su correo y PIN para que entre a la extensión.</p>
     </div>
+    </div>
+    <div class="u-pane" data-t="lista" style="display:${USR_TAB === "lista" ? "block" : "none"}">
     <table><thead><tr><th>Usuario</th><th>Rol</th><th>PIN / Contraseña</th><th title="Panel del Portal de repartidores">CONTROL</th><th>Estado</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     ${isAdmin ? `<div class="note" style="margin-top:12px;line-height:1.6">
       <b>PIN / Contraseña</b> = tu <b>cuaderno privado</b> (solo lo ve el admin). Firebase cifra la contraseña real y nadie la puede leer, así que aquí solo la <b>anotas</b>para recordarla. <b>Anotar NO cambia la contraseña.</b><br>
       <b>¿Alguien olvidó su contraseña?</b>Toca <b>Restablecer</b>: le llega un correo a esa cuenta con un enlace para poner una nueva. Cuando la ponga, anótala aquí con el para tenerla a mano.<br>
       <span style="color:var(--muted)">Nota: para crear usuarios nuevos, el PIN que escribes sí es el de acceso desde el inicio. El problema es solo con los usuarios viejos cuya contraseña ya nadie recuerda.</span>
     </div>` : ""}
-    ${isAdminStrict() ? `<div id="u_permisos" style="margin-top:26px"></div>` : ""}`;
+    </div>
+    ${isAdminStrict() ? `<div class="u-pane" data-t="permisos" id="u_permisos" style="display:${USR_TAB === "permisos" ? "block" : "none"}"></div>` : ""}`;
+  el("v-users").querySelectorAll("#u_tabs .subtab").forEach(b => b.onclick = () => {
+    USR_TAB = b.dataset.t;
+    el("v-users").querySelectorAll("#u_tabs .subtab").forEach(x => x.classList.toggle("on", x === b));
+    el("v-users").querySelectorAll(".u-pane").forEach(p => p.style.display = p.dataset.t === USR_TAB ? "block" : "none");
+  });
   if (isAdminStrict()) renderPermisosMatrix();
 
   el("u_create").onclick = async () => {
@@ -863,7 +910,7 @@ async function renderUsers() {
       await signOut(auth2);
       msg.className = "msg ok"; msg.textContent = "✓ Usuario creado. Dale su correo y PIN.";
       el("u_name").value = ""; el("u_email").value = ""; el("u_pin").value = "";
-      renderUsers();
+      USR_TAB = "lista"; renderUsers();
     } catch (e) {
       msg.className = "msg err";
       msg.textContent = e.code === "auth/email-already-in-use" ? "Ese correo ya está registrado." : ("Error: " + (e.code || e.message));
@@ -942,11 +989,12 @@ async function renderUsers() {
 // ---------- Permisos por rol (qué pestañas ve cada rol) ----------
 const PERM_ROLES = ["supervisor", "editor", "cajero", "lector"]; // admin siempre ve todo
 let permWork = null; // copia de trabajo { rol: [views] }
+let PERM_SUCIO = false;
 async function renderPermisosMatrix() {
   const box = el("u_permisos"); if (!box) return;
-  // Copia de trabajo desde lo configurado (o defaults)
-  permWork = {};
-  PERM_ROLES.forEach(r => { permWork[r] = (roleViewsFor(r) || []).slice(); });
+  // Copia de trabajo desde lo configurado (o defaults). Si hay cambios sin guardar, se conservan.
+  if (!PERM_SUCIO || !permWork) { permWork = {}; PERM_ROLES.forEach(r => { permWork[r] = (roleViewsFor(r) || []).slice(); }); }
+  sinGuardarRegistrar("users", () => PERM_SUCIO ? { que: "los Permisos por rol", guardar: () => el("perm_save") && el("perm_save").onclick() } : null);
   paintPermisosMatrix();
 }
 function paintPermisosMatrix() {
@@ -966,8 +1014,8 @@ function paintPermisosMatrix() {
     <h3 style="margin:0 0 6px">Permisos por rol — qué pestañas ve cada quién</h3>
     <p class="note" style="margin:0 0 12px">Marca las pestañas que cada rol puede <b>ver</b>. <b>Admin</b> siempre ve todo. Cuando un usuario entre, solo verá lo marcado para su rol. (La edición/borrado sigue protegida por rol y por las reglas de seguridad de Firestore.)</p>
     <div style="overflow-x:auto"><table style="min-width:520px"><thead>${head}</thead><tbody>${body}</tbody></table></div>
-    <div style="display:flex;gap:8px;align-items:center;margin-top:14px;flex-wrap:wrap">
-      <button class="btn" id="perm_save">Guardar permisos</button>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:14px;flex-wrap:wrap;position:sticky;bottom:0;z-index:5;background:var(--panel);padding:12px 0;border-top:1px solid var(--line)">
+      <button class="btn" id="perm_save" style="margin:0">Guardar permisos</button>
       <button class="btn sec" id="perm_reset" style="border:1px solid var(--line)">Restaurar valores por defecto</button>
       <span class="msg" id="perm_msg"></span>
     </div>
@@ -976,15 +1024,16 @@ function paintPermisosMatrix() {
     const r = c.dataset.role, v = c.dataset.view;
     const arr = permWork[r]; const i = arr.indexOf(v);
     if (c.checked && i < 0) arr.push(v); else if (!c.checked && i >= 0) arr.splice(i, 1);
+    PERM_SUCIO = true; const m = el("perm_msg"); m.className = "msg err"; m.textContent = "Hay cambios sin guardar.";
   });
-  el("perm_reset").onclick = () => { PERM_ROLES.forEach(r => { permWork[r] = (DEFAULT_ROLE_VIEWS[r] || []).slice(); }); paintPermisosMatrix(); };
+  el("perm_reset").onclick = () => { PERM_ROLES.forEach(r => { permWork[r] = (DEFAULT_ROLE_VIEWS[r] || []).slice(); }); PERM_SUCIO = true; paintPermisosMatrix(); const m = el("perm_msg"); m.className = "msg err"; m.textContent = "Valores por defecto puestos: falta guardar."; };
   el("perm_save").onclick = async () => {
     const msg = el("perm_msg"); msg.className = "msg"; msg.textContent = "Guardando…";
     const perms = { admin: ALL_VIEWS.slice() };
     PERM_ROLES.forEach(r => { perms[r] = permWork[r].slice(); });
     try {
       await setDoc(doc(db, "config", "app"), { rolePerms: perms, updatedAt: serverTimestamp() }, { merge: true });
-      ROLE_VIEWS = perms;
+      ROLE_VIEWS = perms; PERM_SUCIO = false;
       buildNav(); // refleja los cambios en el menú de inmediato
       msg.className = "msg ok"; msg.textContent = "✓ Permisos guardados. Cada rol verá solo lo marcado la próxima vez que entre.";
     } catch (e) { msg.className = "msg err"; msg.textContent = "Error: " + (e.code || e.message) + " (solo el administrador puede cambiar permisos)."; }
@@ -1075,7 +1124,7 @@ async function renderConfig() {
     </div>
     </div>
     <div class="cfgpane" data-pane="recepcion" style="display:none">
-    <div class="formcard">
+    <div class="formcard" style="max-width:none">
       <h3 style="margin:0 0 6px">Recepción — Numeración automática</h3>
       <p class="note" style="margin:0 0 12px">Define desde qué número siguen el <b>N° de Recepción</b>y el <b>N° de Comprobante/Recibo</b>, y el <b>N° de Gasto</b>(Egresos). El sistema usa el número y sube +1 solo en cada registro.</p>
       <div class="grid3">
@@ -1086,32 +1135,32 @@ async function renderConfig() {
       <button class="btn" id="c_numsave">Guardar numeración</button>
       <div class="msg" id="c_nummsg"></div>
     </div>
-    <div class="formcard">
+    <div class="formcard" style="max-width:none">
       <h3 style="margin:0 0 6px">Recepción — Listas desplegables</h3>
       <p class="note" style="margin:0 0 12px">Un valor por línea. Estas listas aparecen en Recepción y Egresos. Si dejas una vacía, se usan los valores por defecto. El <b>Detalle de servicio</b> ahora está separado por categoría: en Recepción se muestra solo el detalle que corresponde al servicio elegido.</p>
-      <div class="field"><label>Servicios (SERVICIOS CONTAX)</label><textarea id="c_l_servicios" style="min-height:90px">${escape((recListas(cfg).servicios).join("\n"))}</textarea></div>
+      <div class="field"><label>Servicios (SERVICIOS CONTAX)</label><textarea id="c_l_servicios" style="min-height:170px">${escape((recListas(cfg).servicios).join("\n"))}</textarea></div>
       <div class="grid2">
-        <div class="field"><label>Detalle — Declaraciones</label><textarea id="c_l_detdecl" style="min-height:110px">${escape((recListas(cfg).detallesDeclaracion).join("\n"))}</textarea></div>
-        <div class="field"><label>Detalle — Trámites</label><textarea id="c_l_dettram" style="min-height:110px">${escape((recListas(cfg).detallesTramite).join("\n"))}</textarea></div>
-        <div class="field"><label>Detalle — Balances (EEFF)</label><textarea id="c_l_detbal" style="min-height:110px">${escape((recListas(cfg).detallesBalance).join("\n"))}</textarea></div>
-        <div class="field"><label>Detalle — Facturación</label><textarea id="c_l_detfact" style="min-height:110px">${escape((recListas(cfg).detallesFacturacion).join("\n"))}</textarea></div>
+        <div class="field"><label>Detalle — Declaraciones</label><textarea id="c_l_detdecl" style="min-height:220px">${escape((recListas(cfg).detallesDeclaracion).join("\n"))}</textarea></div>
+        <div class="field"><label>Detalle — Trámites</label><textarea id="c_l_dettram" style="min-height:220px">${escape((recListas(cfg).detallesTramite).join("\n"))}</textarea></div>
+        <div class="field"><label>Detalle — Balances (EEFF)</label><textarea id="c_l_detbal" style="min-height:220px">${escape((recListas(cfg).detallesBalance).join("\n"))}</textarea></div>
+        <div class="field"><label>Detalle — Facturación</label><textarea id="c_l_detfact" style="min-height:220px">${escape((recListas(cfg).detallesFacturacion).join("\n"))}</textarea></div>
       </div>
       <div class="grid3">
-        <div class="field"><label>Formas de pago</label><textarea id="c_l_pagos" style="min-height:90px">${escape((recListas(cfg).pagos).join("\n"))}</textarea></div>
-        <div class="field"><label>Atención (personas)</label><textarea id="c_l_atencion" style="min-height:90px">${escape((recListas(cfg).atencion).join("\n"))}</textarea></div>
-        <div class="field"><label>Cuentas contables (Egresos)</label><textarea id="c_l_cuentas" style="min-height:90px">${escape((recListas(cfg).cuentas).join("\n"))}</textarea></div>
+        <div class="field"><label>Formas de pago</label><textarea id="c_l_pagos" style="min-height:200px">${escape((recListas(cfg).pagos).join("\n"))}</textarea></div>
+        <div class="field"><label>Atención (personas)</label><textarea id="c_l_atencion" style="min-height:200px">${escape((recListas(cfg).atencion).join("\n"))}</textarea></div>
+        <div class="field"><label>Cuentas contables (Egresos)</label><textarea id="c_l_cuentas" style="min-height:200px">${escape((recListas(cfg).cuentas).join("\n"))}</textarea></div>
       </div>
       <button class="btn" id="c_listsave">Guardar listas</button>
       <div class="msg" id="c_listmsg"></div>
     </div>
     </div>
     <div class="cfgpane" data-pane="conocimiento" style="display:none">
-    <div class="formcard">
+    <div class="formcard" style="max-width:none">
       <h3 style="margin:0 0 6px">Conocimiento de la empresa (para la IA)</h3>
       <p class="note" style="margin:0 0 12px">Escribe aquí todo lo que la IA debe saber de tu empresa: qué es CONTAX, servicios y precios,
       formas de pago, horarios, procedimientos, tono de respuesta, datos de contacto, preguntas frecuentes, etc.
       La IA usará esto como base en <b>Consultar</b>, <b>Sugerir</b>, <b>Mejorar</b>y <b>Resumir</b>, para todo el equipo.</p>
-      <textarea id="c_context" style="width:100%;min-height:220px;padding:12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--txt);font-size:13px;line-height:1.5;font-family:inherit" placeholder="Ej:
+      <textarea id="c_context" style="width:100%;height:calc(100vh - 340px);min-height:420px;resize:vertical;padding:12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--txt);font-size:13px;line-height:1.5;font-family:inherit" placeholder="Ej:
 CONTAX es una empresa de contabilidad e impuestos en Santa Cruz, Bolivia.
 Servicios: declaraciones mensuales, RCV, balances, trámites SEPREC/SIAT, emisión y verificación de facturas, asesoramiento.
 Precios: declaración mensual desde Bs 50; balance desde Bs …
@@ -1119,8 +1168,8 @@ Formas de pago: QR / transferencia. Enviar comprobante por WhatsApp.
 Horario: Lun-Vie 8:30-18:00.
 Tono: cordial, claro y profesional. Tratar de 'usted'.
 Contacto: …">${escape(cfg.aiContext || "")}</textarea>
-      <button class="btn" id="c_ctxsave">Guardar conocimiento</button>
-      <div class="msg" id="c_ctxmsg"></div>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap"><button class="btn" id="c_ctxsave" style="margin:0">Guardar conocimiento</button>
+        <span class="note" id="c_ctxcnt" style="margin:0"></span><span class="msg" id="c_ctxmsg" style="margin:0"></span></div>
     </div>
     </div>`;
   // Subpestañas de Configuración
@@ -1203,9 +1252,15 @@ Contacto: …">${escape(cfg.aiContext || "")}</textarea>
     try { await setDoc(doc(db, "config", "app"), { recListas: recListasVal, updatedAt: serverTimestamp() }, { merge: true }); msg.className = "msg ok"; msg.textContent = "✓ Listas guardadas. Ya aparecen en Recepción y Egresos."; }
     catch (e) { msg.className = "msg err"; msg.textContent = "Error: " + (e.code || e.message); }
   };
+  // v169 · contador de caracteres (la IA lee hasta 40.000) y aviso si se sale sin guardar
+  const ctxCnt = () => { const n = el("c_context").value.length; el("c_ctxcnt").innerHTML = `${n.toLocaleString("es-BO")} de 40.000 caracteres${n > 40000 ? ' · <b style="color:var(--danger)">lo que pase de 40.000 la IA no lo lee</b>' : ""}`; };
+  ctxCnt();
+  let ctxGuardado = el("c_context").value;
+  el("c_context").oninput = ctxCnt;
+  sinGuardarRegistrar("config", () => el("c_context") && el("c_context").value !== ctxGuardado ? { que: "el Conocimiento de la IA", guardar: () => el("c_ctxsave").onclick() } : null);
   el("c_ctxsave").onclick = async () => {
     const msg = el("c_ctxmsg"); msg.className = "msg"; msg.textContent = "Guardando…";
-    try { await setDoc(doc(db, "config", "app"), { aiContext: el("c_context").value, updatedAt: serverTimestamp() }, { merge: true }); msg.className = "msg ok"; msg.textContent = "✓ Conocimiento guardado. La IA ya lo usa para todo el equipo."; }
+    try { await setDoc(doc(db, "config", "app"), { aiContext: el("c_context").value, updatedAt: serverTimestamp() }, { merge: true }); ctxGuardado = el("c_context").value; msg.className = "msg ok"; msg.textContent = "✓ Conocimiento guardado. La IA ya lo usa para todo el equipo."; }
     catch (e) { msg.className = "msg err"; msg.textContent = "Error: " + (e.code || e.message); }
   };
 }

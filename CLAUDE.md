@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v168; puente versión 71, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v169; puente versión 71, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -303,3 +303,8 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Base de Datos:** los títulos se ven sin el número del Sheet (`bdTit`: «22. Tipo de Suscriptor» → «Tipo de Suscriptor»; «1. Codigo de ID» → «ID»), en la tabla, el selector de columnas, la descarga y la ficha. Las columnas guardadas NO se renombraron (el puente y otros sistemas las leen con el número).
 - **Tipo de Suscriptor obligatorio** (lista cerrada en `BD_CERRADA`): obligatorios al guardar = NOMBRE o Razón social, Estado Usuario y Tipo de Suscriptor. Si está vacío, la ficha propone uno con el costo mensual (`bdSuscDe`). Riders (`ridAsegurarFicha`) → siempre SUSCRIPTOR DE DECLARACIÓN; la ficha creada desde Recepción (`recAsegurarFicha`) → según el pago (facturación ≤ Bs 20 = de facturación). Al pagar ya cambiaba solo (`bdSuscActualizar` en el Panel, `pasSuscActualizar_` en la pasarela).
 - Datos al 13/12/2026: 724 de 1200 fichas con el Tipo de Suscriptor vacío (662 con costo ≥ 30, 39 con costo 20, 23 con costo 0 o sin costo) y 3 con «DECIDIO HACER SU DECLARACION SOLO». Con el «sí» de Jhonny se llenaron las 724 el 13/12/2026 (costo 20 → de facturación: 39; el resto → de declaración: 685). El lote con cada id, código, nombre y valor anterior (vacío) está en `bdlog` (`accion: "tipo_suscriptor_masivo"`). Resultado: 1108 de declaración, 89 de facturación y los 3 «Decidió hacer su declaración solo» sin tocar.
+
+### v169 · Usuarios en subpestañas, aviso de cambios sin guardar y cuadros más grandes (13/12/2026)
+- **Usuarios:** subpestañas «👥 Usuarios», «➕ Crear usuario» y «🔐 Permisos por rol» (solo admin) (`USR_TAB`). En Permisos, la barra «Guardar permisos» queda fija abajo (`position: sticky`) y al marcar algo dice «Hay cambios sin guardar» (`PERM_SUCIO`; lo marcado no se pierde al cambiar de subpestaña).
+- **Cambios sin guardar** (`SIN_GUARDAR`, `sinGuardarRegistrar(vista, fn)`, `VISTA_ACTUAL`): `switchView` pregunta «Guardar y salir / Salir sin guardar / Quedarme» si la vista actual tiene algo pendiente; al cerrar o recargar la pestaña del navegador sale el aviso del navegador. Hoy lo usan Permisos por rol (vista `users`) y Conocimiento IA (vista `config`). Para otra vista: registrar una función que devuelva `{ que, guardar }` o `null`.
+- **Configuración:** «Conocimiento IA» ocupa todo el ancho y casi toda la altura de la pantalla, con contador de caracteres (la IA lee hasta 40.000). «Recepción» (numeración y listas desplegables) a todo el ancho con cuadros más altos.
