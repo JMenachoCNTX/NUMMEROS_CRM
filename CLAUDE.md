@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v167; puente versión 70, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v168; puente versión 71, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -297,3 +297,9 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 ### v167 · Estados: sin corrección masiva (13/12/2026)
 - Revisado con los datos reales: los 1200 clientes ya tienen uno de los 4 estados (398 activos, 744 cliente inactivo, 29 inactivo solicitado, 29 lista negra). «SUSCRIPCIÓN FACTURACIÓN» solo existe como **tipo de suscriptor** (columna 22), no como estado.
 - Se quitó el botón «Corregir los N estados» de v166 y su sugerencia (habría pasado a ACTIVO a quien no correspondía). Si algún día aparece un estado fuera de los 4, el Resumen solo avisa en rojo con los nombres (`bdViejosHTML`) y se corrige a mano en la ficha.
+
+### v168 · QR por importe otra vez, títulos de la BD y tipo de suscriptor obligatorio (13/12/2026)
+- **QR (Jhonny: «no te dije que haya un solo QR sin importe»):** se deshizo el modo «un solo QR» de v166 (se quitó el selector `pa_qrmodo`; `config/app.pasarela.qrModo` quedó en `monto` y ya no se usa). Cada precio normal usa su QR. Solo los montos con descuento o fuera de lo normal (referido 50 %, saldo de billetera/cashback, varios meses) usan el QR sin importe. **Puente 71:** `pasPonerQR_` usa el QR propio si el monto es un precio normal (`pasMontosNormales_`: sinMov, enFecha, fueraFecha, premium, fact, eeffOtros, Balance Independiente) o es un balance (`tipo: eeff`); si no, el QR sin importe. `paMontos` ya no lista los importes de referido (15, 25, 48…), así el aviso «Faltan N QR» no los pide.
+- **Base de Datos:** los títulos se ven sin el número del Sheet (`bdTit`: «22. Tipo de Suscriptor» → «Tipo de Suscriptor»; «1. Codigo de ID» → «ID»), en la tabla, el selector de columnas, la descarga y la ficha. Las columnas guardadas NO se renombraron (el puente y otros sistemas las leen con el número).
+- **Tipo de Suscriptor obligatorio** (lista cerrada en `BD_CERRADA`): obligatorios al guardar = NOMBRE o Razón social, Estado Usuario y Tipo de Suscriptor. Si está vacío, la ficha propone uno con el costo mensual (`bdSuscDe`). Riders (`ridAsegurarFicha`) → siempre SUSCRIPTOR DE DECLARACIÓN; la ficha creada desde Recepción (`recAsegurarFicha`) → según el pago (facturación ≤ Bs 20 = de facturación). Al pagar ya cambiaba solo (`bdSuscActualizar` en el Panel, `pasSuscActualizar_` en la pasarela).
+- Datos al 13/12/2026: 724 de 1200 fichas con el Tipo de Suscriptor vacío (662 con costo ≥ 30, 39 con costo 20, 23 con costo 0 o sin costo) y 3 con «DECIDIO HACER SU DECLARACION SOLO». Llenarlas queda a decisión de Jhonny.

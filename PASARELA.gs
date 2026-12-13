@@ -677,14 +677,20 @@ function pasMesesTexto_(l) {   // [{anio, mes, texto}] → "Agosto, Septiembre y
 }
 // QR sin importe (el cliente escribe el monto): para totales que no tienen su propio QR, como varios meses juntos
 function pasQRLibre_() { var d = fsGet_("config/qr_libre"); return d && d.img ? d.img : ""; }
-// Panel v166 (puente 70): por defecto la pasarela muestra SIEMPRE el QR sin importe (config/app.pasarela.qrModo
-// "libre"); solo con qrModo "monto" usa el QR de cada importe (modo anterior). Si falta el QR sin importe, usa el del importe.
+// Puente 71 (Jhonny, 13/12/2026): cada precio normal (Básico, Estándar, Premium, facturación, balances) usa SU QR,
+// como siempre. Solo los montos "raros" (descuento de referido, saldo de billetera/cashback, varios meses juntos…)
+// usan el QR sin importe (config/qr_libre), así no hace falta un QR de 15, 25, 48, etc. Si falta uno, se usa el otro.
+function pasMontosNormales_() {
+  var c = pasCfg(), p = c.precios || {}, s = Object.assign({}, PAS_DEF.sinContador, c.sinContador || {}), m = {};
+  [p.sinMov, p.enFecha, p.fueraFecha, p.premium, p.fact, p.eeffOtros, s.precio].forEach(function (x) { x = Math.round(Number(x) || 0); if (x) m[x] = true; });
+  return m;
+}
 function pasPonerQR_(r) {
-  var libreSiempre = String(pasCfg().qrModo || "libre") !== "monto";
   r.qr = ""; r.qrLibre = false;
-  if (r.monto > 0 && (libreSiempre || r.tipo !== "eeff")) {
-    if (libreSiempre || !(r.qr = pasQR_(r.monto))) { r.qr = pasQRLibre_(); r.qrLibre = !!r.qr; }
-  }
+  if (!(r.monto > 0)) return;
+  var normal = r.tipo === "eeff" || !!pasMontosNormales_()[Math.round(Number(r.monto))];
+  if (normal) r.qr = pasQR_(r.monto);
+  if (!r.qr) { r.qr = pasQRLibre_(); r.qrLibre = !!r.qr; }
   if (!r.qr) { r.qr = pasQR_(r.monto); r.qrLibre = false; }
 }
 function pasQR_(monto) {

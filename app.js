@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "167";
+const APP_VERSION = "168";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -1826,7 +1826,7 @@ function paintBaseDatos() {
   const nFijas = pinCols.filter(h => visHeader.indexOf(h) >= 0).length;
   // v166 · N° (1, 2, 3… en el orden que se ve) y Fecha de registro (después de las columnas fijadas)
   const thFecha = `<th title="Cuándo se creó la ficha. Con * = fecha de su primera recepción (clientes anteriores al registro automático).">Fecha de registro</th>`;
-  const thead = `<tr><th style="${numSt(true)}">N°</th>${visHeader.map((h, j) => (j === nFijas ? thFecha : "") + `<th style="${bdPinStyle(h, pinCols, true)}">${pinCols.indexOf(h) >= 0 ? "📌 " : ""}${escape(h)}</th>`).join("")}${nFijas >= visHeader.length ? thFecha : ""}<th class="bd-actioncol"></th></tr>`;
+  const thead = `<tr><th style="${numSt(true)}">N°</th>${visHeader.map((h, j) => (j === nFijas ? thFecha : "") + `<th style="${bdPinStyle(h, pinCols, true)}">${pinCols.indexOf(h) >= 0 ? "📌 " : ""}${escape(bdTit(h))}</th>`).join("")}${nFijas >= visHeader.length ? thFecha : ""}<th class="bd-actioncol"></th></tr>`;
   const rowCls = { inactivo: "bd-inact", solicitado: "bd-inact", viejo: "bd-negra", lista_negra: "bd-negra" };
   const primera = bdPrimerasRecep();
   const rows = list.map((r, idx) => {
@@ -1928,7 +1928,7 @@ function openBDColsModal() {
     const on = bdHidden.indexOf(h) < 0;
     const pinned = bdPinned.indexOf(h) >= 0;
     return `<label style="display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:13px;cursor:pointer">
-      <input type="checkbox" data-col="${escape(h)}" ${on ? "checked" : ""} style="width:auto"> <span style="flex:1">${escape(h)}</span>
+      <input type="checkbox" data-col="${escape(h)}" ${on ? "checked" : ""} style="width:auto"> <span style="flex:1">${escape(bdTit(h))}</span>
       <span class="bc-pin" data-pin="${escape(h)}" title="Fijar/soltar columna" style="cursor:pointer;opacity:${pinned ? "1" : ".3"};font-size:15px">📌</span></label>`;
   }).join("");
   bg.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;width:500px;max-width:96vw;max-height:90vh;display:flex;flex-direction:column">
@@ -1999,7 +1999,7 @@ function openBDDownloadModal(list) {
   const defaults = bdHeader.filter(h => { const k = bdHeaderToKey(h); return k === "nombre" || k === "nit" || k === "celular" || k === "codigoId" || k === "estado"; });
   const items = bdHeader.map(h => {
     const on = defaults.indexOf(h) >= 0;
-    return `<label style="display:flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:13px;cursor:pointer"><input type="checkbox" data-dc="${escape(h)}" ${on ? "checked" : ""} style="width:auto"><span style="flex:1">${escape(h)}</span></label>`;
+    return `<label style="display:flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:13px;cursor:pointer"><input type="checkbox" data-dc="${escape(h)}" ${on ? "checked" : ""} style="width:auto"><span style="flex:1">${escape(bdTit(h))}</span></label>`;
   }).join("");
   bg.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;width:520px;max-width:96vw;max-height:90vh;display:flex;flex-direction:column">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h3 style="margin:0">Descargar (Excel/CSV)</h3><button class="mini" id="dc_x">✕</button></div>
@@ -2039,7 +2039,10 @@ const BD_LISTA = {
 };
 const BD_FECHA = { nacimiento: 1, fechaNit: 1, fechaInact: 1 };
 // v165 · «Estado Usuario» solo de estos 4 valores (sin «Otro»). «SUSCRIPCIÓN FACTURACIÓN» no es un estado: es el tipo de suscriptor.
-const BD_ESTADOS = ["ACTIVO", "CLIENTE INACTIVO", "INACTIVO SOLICITADO", "LISTA NEGRA"], BD_CERRADA = { estado: BD_ESTADOS };
+const BD_ESTADOS = ["ACTIVO", "CLIENTE INACTIVO", "INACTIVO SOLICITADO", "LISTA NEGRA"], BD_CERRADA = { estado: BD_ESTADOS, suscriptor: [SUSC_DECL, SUSC_FACT] };
+// v168 · Títulos de la BD sin el número del Sheet adelante («22. Tipo de Suscriptor» → «Tipo de Suscriptor»); «Codigo de ID» → «ID».
+// Solo cambia lo que se ve: las columnas guardadas no se renombran (otros sistemas las leen así).
+function bdTit(h) { const t = String(h || "").replace(/^\s*\d+\s*[.)\-:]\s*/, "").trim(); return /^c[oó]digo\s+de\s+id$/i.test(t) ? "ID" : t; }
 function bdNormOp(v) { return String(v || "").trim().replace(/\s+/g, " ").toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
 function bdOpciones(key) {
   const cnt = {}, forma = {};
@@ -2085,12 +2088,14 @@ function openBDModal(row) {
   bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:100;display:flex;align-items:center;justify-content:center;padding:20px";
   const groupsHtml = BD_GROUPS.map(g => {
     const fields = BD_FIELDS.filter(f =>f[2] === g);
-    const inputs = fields.map(([key, label, , type]) => {
+    const inputs = fields.map(([key, label0, , type]) => {
+      const label = key === "codigoId" ? "ID" : key === "suscriptor" ? "Tipo de Suscriptor *" : key === "estado" ? "Estado Usuario *" : label0;
       const val = escape(row ? bdV(row, key) : "");
       const dis = canEdit ? "" : "disabled";
       if (type === "textarea") return `<div class="field" style="grid-column:1/-1"><label>${escape(label)}</label><textarea id="bf_${key}" style="min-height:70px" ${dis}>${val}</textarea></div>`;
       if (type === "secret") return `<div class="field"><label>${escape(label)}</label><input id="bf_${key}" type="password" value="${val}" ${dis}><span class="reveal note" data-rev="bf_${key}" style="font-size:11px">mostrar</span></div>`;
-      const lista = bdCampoHTML(key, label, row ? bdV(row, key) : "", dis); if (lista) return lista;
+      // v168 · Tipo de suscriptor vacío: se propone según el costo mensual (20 = facturación; 30 o más = declaración)
+      const lista = bdCampoHTML(key, label, row ? (key === "suscriptor" ? (bdV(row, key) || bdSuscDe(row)) : bdV(row, key)) : "", dis); if (lista) return lista;
       if (key === "codigoId" && !row) return `<div class="field"><label>${escape(label)} <span class="note" style="font-size:11px">(automático, correlativo)</span></label><input id="bf_${key}" value="${escape(bdNextCodigo())}" ${dis}></div>`;
       return `<div class="field"><label>${escape(label)}</label><input id="bf_${key}" value="${val}" ${dis}></div>`;
     }).join("");
@@ -2125,6 +2130,7 @@ function openBDModal(row) {
     });
     if (!item[BD_KEY2LBL["razon"]] && !item[BD_KEY2LBL["nombre"]]) { bg.querySelector("#bf_msg").className = "msg err"; bg.querySelector("#bf_msg").textContent = "Pon al menos el nombre o razón social."; return; }
     if (BD_ESTADOS.indexOf(item[BD_KEY2LBL["estado"]]) < 0) { bg.querySelector("#bf_msg").className = "msg err"; bg.querySelector("#bf_msg").textContent = "Elige el Estado Usuario: " + BD_ESTADOS.join(", ") + "."; return; }
+    if ([SUSC_DECL, SUSC_FACT].indexOf(item[BD_KEY2LBL["suscriptor"]]) < 0) { bg.querySelector("#bf_msg").className = "msg err"; bg.querySelector("#bf_msg").textContent = "Elige el Tipo de Suscriptor: de declaración o de facturación."; return; }
     saveBtn.disabled = true; bg.querySelector("#bf_msg").className = "msg"; bg.querySelector("#bf_msg").textContent = "Guardando…";
     const estAnt = row ? bdV(row, "estado") : "";
     const estNue = item[BD_KEY2LBL["estado"]] || "";
@@ -3741,7 +3747,9 @@ async function recAsegurarFicha() {
   const nitD = fiNit(nit), nomN = recNormTxt(nombre).replace(/\s+/g, " ");
   const c = (nitD.length >= 5 && BD.find(x => fiNit(bdV(x, "nit")) === nitD)) ||
     BD.find(x => [bdV(x, "nombre"), bdV(x, "razon")].some(n => n && recNormTxt(n).replace(/\s+/g, " ").trim() === nomN));
-  const aporte = { nombre, razon: nombre, nit, celular: cel, correo, brinda: rubro };
+  // v168 · Tipo de suscriptor según lo que paga: facturación de Bs 20 → de facturación; lo demás → de declaración
+  const susc = recCategoria(v("r_serv"), v("r_det")) === "facturacion" && bdMoney(v("r_total")) <= 20 ? SUSC_FACT : SUSC_DECL;
+  const aporte = { nombre, razon: nombre, nit, celular: cel, correo, brinda: rubro, suscriptor: susc };
   if (c) {
     const vacios = Object.keys(aporte).filter(k => aporte[k] && !bdV(c, k) && k !== "nombre" && k !== "razon");
     if (vacios.length) { const fila = {}; vacios.forEach(k => fila[H(k)] = aporte[k]); if (await bdSave({}, "", fila, c._docid)) vacios.forEach(k => c[H(k)] = aporte[k]); }
@@ -6893,9 +6901,7 @@ function paMontos() {
   add(c.precios.sinMov, "Plan Básico (sin movimiento)"); add(c.precios.enFecha, "Plan Estándar del 25 al 30"); add(c.precios.fueraFecha, "Plan Estándar del 1 al 5");
   add(c.precios.premium, "Plan Premium"); add(c.precios.eeffOtros, "Balance · otros rubros");
   add(c.precios.fact, "Suscripción de facturación");
-  // Primer pago con código de referido (50 %): también necesitan su QR
-  add(Math.round(c.precios.sinMov / 2), "Referido 50% · Plan Básico"); add(Math.round(c.precios.enFecha / 2), "Referido 50% · Plan Estándar del 25 al 30");
-  add(Math.round(c.precios.fueraFecha / 2), "Referido 50% · Plan Estándar del 1 al 5"); add(Math.round(c.precios.premium / 2), "Referido 50% · Plan Premium");
+  // v168 · Los montos con descuento (referido 50 %, billetera, cashback, varios meses) usan el QR sin importe: no van aquí.
   const sc = Object.assign({}, PAS_SC_DEF, c.sinContador || {}); if (sc.activo !== false) add(sc.precio, "Balance Independiente");
   (PA_UI.cupos || []).forEach((x, i) => add(x.precio, "Balance · cupo " + (i + 1)));
   return o.sort((a, b) => a.m - b.m);
@@ -7384,31 +7390,25 @@ function paintPasarela() {
         ${admin ? `<button class="mini" id="pm_add" style="margin-top:8px">+ Agregar premio</button>
         <div style="margin-top:12px"><button class="btn" id="pm_save">Guardar premios</button> <span class="msg" id="pm_msg"></span></div>` : ""}</div>`;
   } else {
-    const ms = paMontos(), modoMonto = c.qrModo === "monto";
+    const ms = paMontos();
     body = `<div class="formcard" style="max-width:none;margin:0 0 14px"><h3 style="margin:0 0 6px">¿Qué QR ve el cliente?</h3>
-        ${admin ? `<select id="pa_qrmodo"><option value="libre" ${modoMonto ? "" : "selected"}>Un solo QR sin importe: el cliente escribe el monto (recomendado)</option><option value="monto" ${modoMonto ? "selected" : ""}>Un QR por cada importe (modo anterior)</option></select>` : `<b>${modoMonto ? "Un QR por cada importe" : "Un solo QR sin importe"}</b>`}
-        <p class="note" style="margin:6px 0 0">${modoMonto ? "La pasarela muestra el QR del importe exacto; si ese importe no tiene QR, muestra el QR sin importe." : "La pasarela muestra siempre el QR sin importe y le pide al cliente escribir el monto exacto (sirve para cualquier monto: varios meses, cashback, billetera, referidos). La IA revisa que el comprobante tenga ese monto; si no coincide, el pago queda en revisión."}</p></div>
+        <p class="note" style="margin:0">Cada precio normal usa <b>su propio QR</b> (abajo). Los montos con descuento o fuera de lo normal (referido 50 %, pago con saldo de billetera o cashback, varios meses juntos) usan el <b>QR sin importe</b> y el cliente escribe el monto exacto.</p></div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px">
       ${(() => { const img = (PA_UI.qr || {}).libre; return `<div class="formcard" style="max-width:none;margin:0;display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center;border-color:var(--accent)">
-        <div style="font-family:Akshar,sans-serif;font-size:22px;font-weight:700">QR sin importe</div><div class="note" style="margin:0;min-height:32px">El cliente escribe el monto. ${modoMonto ? "Se usa cuando el total no tiene QR propio (varios meses, saldo, etc.)." : "Es el que ve el cliente para cualquier pago."}</div>
+        <div style="font-family:Akshar,sans-serif;font-size:22px;font-weight:700">QR sin importe</div><div class="note" style="margin:0;min-height:32px">Para montos con descuento (referidos, billetera, cashback) o varios meses juntos.</div>
         ${img ? `<img src="${img}" alt="QR sin importe" style="width:150px;height:150px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff">` : `<div style="width:150px;height:150px;border:2px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--warn);font-weight:700;font-size:13px">Falta QR</div>`}
         ${admin ? `<label class="mini" style="cursor:pointer">${img ? "Cambiar QR" : "Subir QR"}<input type="file" accept="image/*" data-qr="libre" style="display:none"></label>` : ""}</div>`; })()}
       </div>
-      ${modoMonto ? `<h4 style="margin:16px 0 8px">QR por importe</h4><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px">
+      <h4 style="margin:16px 0 8px">QR por importe</h4><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px">
       ${ms.map(x => { const img = (PA_UI.qr || {})["m" + x.m]; return `<div class="formcard" style="max-width:none;margin:0;display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center">
         <div style="font-family:Akshar,sans-serif;font-size:26px;font-weight:700">Bs ${x.m}</div><div class="note" style="margin:0;min-height:32px">${escape(x.uso)}</div>
         ${img ? `<img src="${img}" alt="QR Bs ${x.m}" style="width:150px;height:150px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff">` : `<div style="width:150px;height:150px;border:2px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--warn);font-weight:700;font-size:13px">Falta QR</div>`}
         ${admin ? `<label class="mini" style="cursor:pointer">${img ? "Cambiar QR" : "Subir QR"}<input type="file" accept="image/*" data-qr="${x.m}" style="display:none"></label>` : ""}</div>`; }).join("")}
-      </div>` : `<details style="margin-top:14px"><summary class="note" style="cursor:pointer">Ver los QR por importe guardados (no se usan en este modo)</summary><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px;margin-top:10px">
-      ${ms.map(x => { const img = (PA_UI.qr || {})["m" + x.m]; return `<div class="formcard" style="max-width:none;margin:0;display:flex;flex-direction:column;gap:8px;align-items:center;text-align:center">
-        <div style="font-family:Akshar,sans-serif;font-size:26px;font-weight:700">Bs ${x.m}</div><div class="note" style="margin:0;min-height:32px">${escape(x.uso)}</div>
-        ${img ? `<img src="${img}" alt="QR Bs ${x.m}" style="width:150px;height:150px;object-fit:contain;border:1px solid var(--line);border-radius:10px;background:#fff">` : `<div style="width:150px;height:150px;border:2px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--warn);font-weight:700;font-size:13px">Falta QR</div>`}
-        ${admin ? `<label class="mini" style="cursor:pointer">${img ? "Cambiar QR" : "Subir QR"}<input type="file" accept="image/*" data-qr="${x.m}" style="display:none"></label>` : ""}</div>`; }).join("")}
-      </div></details>`}
+      </div>
       <div class="msg" id="pa_qrmsg"></div>`;
   }
-  // v166 · Ya no se pide un QR por importe: solo avisa si falta el QR sin importe (o, en el modo anterior, los de cada importe)
-  const faltanQR = c.qrModo === "monto" ? paMontos().filter(x => !(PA_UI.qr || {})["m" + x.m]).length : (PA_UI.qr && !PA_UI.qr.libre ? 1 : 0);
+  // v168 · Avisa si falta el QR de un precio normal o el QR sin importe (los montos con descuento no necesitan QR propio)
+  const faltanQR = PA_UI.qr ? paMontos().filter(x => !PA_UI.qr["m" + x.m]).length + (PA_UI.qr.libre ? 0 : 1) : 0;
   el("v-pasarela").innerHTML = `<h1>Pasarela de pagos</h1>
     <div class="formcard" style="max-width:none;display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
       <div style="flex:1;min-width:240px"><div class="note" style="margin:0">Link para tus clientes</div><b class="mono" style="font-size:15px">${escape(link)}</b>
@@ -7416,7 +7416,7 @@ function paintPasarela() {
       <button class="mini" id="pa_copy">Copiar link</button><a class="mini" href="${escape(link)}" target="_blank" rel="noopener">Abrir como cliente</a>
       ${c.activo ? `<span class="badge ok">Activa</span>` : `<span class="badge danger">Pausada</span>`}
     </div>
-    ${faltanQR ? `<div class="formcard" style="max-width:none;border-color:var(--warn);margin-bottom:14px">${c.qrModo === "monto" ? `<b style="color:var(--warn)">Faltan ${faltanQR} QR.</b> <span class="note">Súbelos en la pestaña "QR de pago" para que los clientes puedan pagar esos montos.</span>` : `<b style="color:var(--warn)">Falta el QR sin importe.</b> <span class="note">Súbelo en la pestaña "QR de pago": es el que ve el cliente para pagar.</span>`}</div>` : ""}
+    ${faltanQR ? `<div class="formcard" style="max-width:none;border-color:var(--warn);margin-bottom:14px"><b style="color:var(--warn)">Faltan ${faltanQR} QR.</b> <span class="note">Súbelos en la pestaña "QR de pago" para que los clientes puedan pagar esos montos.</span></div>` : ""}
     <div class="kpis"><div class="kpi"><div class="n">${deHoy.length}</div><div class="l">Pagos por la pasarela hoy</div></div>
       <div class="kpi"><div class="n">${deHoy.filter(r => (r.pasarela || {}).estado === "aprobado").length}</div><div class="l">Recepcionados solos hoy</div></div>
       <div class="kpi"><div class="n" style="color:var(--warn)">${revision.length}</div><div class="l">En revisión</div></div>
@@ -7485,11 +7485,6 @@ function paintPasarela() {
   V.querySelectorAll(".pa-del").forEach(b => b.onclick = () => { PA_UI.cupos.splice(Number(b.dataset.i), 1); paintPasarela(); });
   if (el("pa_addcupo")) el("pa_addcupo").onclick = () => { const u = PA_UI.cupos[PA_UI.cupos.length - 1]; PA_UI.cupos.push({ precio: u ? Number(u.precio) + 50 : 250, capacidad: 30 }); paintPasarela(); };
   if (el("pa_save")) el("pa_save").onclick = paGuardar;
-  if (el("pa_qrmodo")) el("pa_qrmodo").onchange = async () => {
-    const v = el("pa_qrmodo").value; el("pa_qrmodo").disabled = true;
-    try { await setDoc(doc(db, "config", "app"), { pasarela: { qrModo: v }, updatedAt: serverTimestamp() }, { merge: true }); c.qrModo = v; PA_UI.cfg.qrModo = v; paintPasarela(); }
-    catch (e) { alert("No se pudo guardar: " + (e.code || e.message)); el("pa_qrmodo").disabled = false; }
-  };
   V.querySelectorAll("[data-qr]").forEach(inp => inp.onchange = async () => {
     const f = inp.files && inp.files[0]; if (!f) return;
     const m = el("pa_qrmsg"); m.className = "msg"; m.textContent = "Subiendo QR…";
@@ -9748,7 +9743,8 @@ async function ridAsegurarFicha(r) {
   const quien = (ME && (ME.name || ME.email)) || "", ahora = new Date().toISOString();
   const plat = String(r.plataforma || "MILTHAGOR").toUpperCase();
   const aporte = { nombre: r.nombre, razon: r.nombre, ci: r.ci, nit: r.nit, celular: r.celular, correo: r.correo, usuario: r.correo, password: r.password, fechaNit: r.fechaNit,
-    brinda: /MILT?H?AGOR|MTG|YANGO/.test(plat) ? "YANGO" : plat, actP: "SERVICIOS DE DELIVERY", tipo: r.matListo ? "Empresa Unipersonal" : "" };
+    brinda: /MILT?H?AGOR|MTG|YANGO/.test(plat) ? "YANGO" : plat, actP: "SERVICIOS DE DELIVERY", tipo: r.matListo ? "Empresa Unipersonal" : "",
+    suscriptor: SUSC_DECL };   // v168 · todos los riders trabajan con nosotros como suscriptores de declaración
   const c = ridFicha(r) || ridProbable(r);
   if (c) {
     const vacios = Object.keys(aporte).filter(k => aporte[k] && !bdV(c, k));
