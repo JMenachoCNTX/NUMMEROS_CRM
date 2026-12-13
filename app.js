@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "166";
+const APP_VERSION = "167";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -1654,15 +1654,6 @@ function bdEstadoInfo(r) {
   const cls = g === "activo" ? "ok" : g === "lista_negra" || g === "viejo" ? "danger" : "off";
   return { raw: raw, grupo: g, cls: cls, activo: g === "activo" };
 }
-// Estado al que se sugiere pasar un texto viejo (el admin lo puede cambiar antes de corregir)
-function bdEstadoSugerido(raw) {
-  const u = bdEstadoNorm(raw);
-  if (u.indexOf("LISTA NEGRA") >= 0) return "LISTA NEGRA";
-  if (u.indexOf("SOLICIT") >= 0) return "INACTIVO SOLICITADO";
-  if (u.indexOf("INACTIV") >= 0 || u.indexOf("BAJA") >= 0) return "CLIENTE INACTIVO";
-  if (u.indexOf("SUSCRIP") >= 0 || u.indexOf("FACTURAC") >= 0 || u.indexOf("ACTIV") >= 0) return "ACTIVO";
-  return "CLIENTE INACTIVO";
-}
 function bdIsActivo(r) { return bdEstadoInfo(r).activo; }
 // Tipo de suscriptor (20 Bs = facturación; 30, 50, 60, 95… = declaración). Cambia solo cuando el cliente paga el otro servicio.
 const SUSC_DECL = "SUSCRIPTOR DE DECLARACIÓN", SUSC_FACT = "SUSCRIPTOR DE FACTURACIÓN", SUSC_LBL = "22. Tipo de Suscriptor";
@@ -1775,41 +1766,21 @@ function bdFechaRegistro(r, primera) {
   const p = (primera || {})[fiNit(bdV(r, "nit"))] || (bdV(r, "codigoId") ? (primera || {})["id:" + bdV(r, "codigoId")] : "") || "";
   return p ? { txt: dmy(p), aprox: true, ayuda: "Cliente anterior al registro automático: fecha de su primera recepción" } : { txt: "", aprox: false, ayuda: "Sin fecha: cliente antiguo sin recepciones guardadas" };
 }
-// v166 · Estados viejos (SUSCRIPCIÓN FACTURACIÓN, SUSCRIPCIÓN INACTIVA, INACTIVO…): cuántos hay y a qué estado pasarían.
-// Solo el admin los corrige, con doble confirmación; cada cambio queda en bdlog («cambio_estado»).
+// v167 · Si algún cliente tiene un «Estado Usuario» que no es uno de los 4 (texto viejo o mal escrito), se avisa en rojo con sus nombres.
+// No hay corrección masiva: cada uno se corrige a mano en su ficha (la lista de estados es cerrada y obliga a elegir uno válido).
+// «SUSCRIPCIÓN FACTURACIÓN» es el TIPO de suscriptor (columna 22), no un estado: nunca se toca desde aquí.
 function bdViejosGrupos() {
   const g = {}; BD.forEach(r => { if (bdEstadoInfo(r).grupo !== "viejo") return; const k = bdEstadoNorm(bdV(r, "estado")); (g[k] = g[k] || { txt: bdV(r, "estado"), l: [] }).l.push(r); });
-  return Object.keys(g).sort((a, b) => g[b].l.length - g[a].l.length).map(k => ({ k, txt: g[k].txt, l: g[k].l, a: bdEstadoSugerido(k) }));
+  return Object.keys(g).sort((a, b) => g[b].l.length - g[a].l.length).map(k => ({ k, txt: g[k].txt, l: g[k].l }));
 }
 function bdViejosHTML() {
   const G = bdViejosGrupos(); if (!G.length) return "";
-  const n = G.reduce((t, x) => t + x.l.length, 0), adm = isAdminStrict();
-  return `<div class="formcard" style="max-width:none;border:2px solid var(--danger)" id="bd_viejos"><h3 style="margin:0 0 6px">⚠ ${n} cliente${n === 1 ? "" : "s"} con un estado que ya no existe</h3>
-    <p class="note" style="margin:0 0 8px">Los únicos estados son <b>ACTIVO</b>, <b>CLIENTE INACTIVO</b>, <b>INACTIVO SOLICITADO</b> y <b>LISTA NEGRA</b>. Elige a qué estado pasa cada texto viejo.
-      Ojo: quien pase a <b>ACTIVO</b> entra en Control del mes y en la baja automática del día 1 (si no paga, pasa a CLIENTE INACTIVO).</p>
-    <table data-tbl-no><thead><tr><th>Estado viejo</th><th style="text-align:right">Clientes</th><th>Pasa a</th><th>Quiénes</th></tr></thead><tbody>
-      ${G.map((x, i) => `<tr><td><span class="badge danger">${escape(x.txt)}</span></td><td class="mono" style="text-align:right"><b>${x.l.length}</b></td>
-        <td>${adm ? `<select class="mini bdv-sel" data-i="${i}">${BD_ESTADOS.map(e => `<option ${e === x.a ? "selected" : ""}>${e}</option>`).join("")}</select>` : `<b>${x.a}</b> (sugerido)`}</td>
-        <td style="font-size:12px">${x.l.slice(0, 8).map(r => escape(bdV(r, "nombre") || bdV(r, "razon") || "—")).join(", ")}${x.l.length > 8 ? " y " + (x.l.length - 8) + " más" : ""}</td></tr>`).join("")}</tbody></table>
-    ${adm ? `<div style="display:flex;gap:8px;align-items:center;margin-top:10px"><button class="btn" id="bdv_ok">Corregir los ${n} estados</button><span class="msg" id="bdv_msg"></span></div>` : `<p class="note" style="margin:8px 0 0">Solo el administrador puede corregirlos.</p>`}</div>`;
-}
-let BDV_CONFIRMAR = false;
-async function bdViejosCorregir() {
-  const G = bdViejosGrupos(), b = el("bdv_ok"), msg = el("bdv_msg"); if (!G.length || !b) return;
-  document.querySelectorAll(".bdv-sel").forEach(s => { const x = G[Number(s.dataset.i)]; if (x) x.a = s.value; });
   const n = G.reduce((t, x) => t + x.l.length, 0);
-  if (!BDV_CONFIRMAR) { BDV_CONFIRMAR = true; b.textContent = "¿Seguro? Toca otra vez: " + G.map(x => x.l.length + " → " + x.a).join(" · "); return; }
-  BDV_CONFIRMAR = false; b.disabled = true; document.querySelectorAll(".bdv-sel").forEach(s => s.disabled = true);
-  const hdr = (bdKey2Header && bdKey2Header["estado"]) || BD_KEY2LBL["estado"]; let ok = 0; const fallaron = [];
-  for (const x of G) for (const c of x.l) {
-    msg.innerHTML = `<span class="cx-spin"></span> Corrigiendo… ${ok + fallaron.length} de ${n}`;
-    const antes = bdV(c, "estado"), item = {}, nombre = bdV(c, "nombre") || bdV(c, "razon") || ""; item[hdr] = x.a;
-    const bien = c._docid ? await bdSave({}, bdV(c, "codigoId"), item, c._docid) : false;
-    if (bien) { ok++; try { c[hdr] = x.a; } catch (e) {} bdLog({ accion: "cambio_estado", nombre, estadoAnterior: antes, estadoNuevo: x.a, detalle: "Estado viejo unificado (solo 4 estados)" }); }
-    else fallaron.push(nombre);
-  }
-  alert("Listo: " + ok + " clientes corregidos." + (fallaron.length ? "\nNo se pudieron corregir: " + fallaron.join(", ") : ""));
-  paintBaseDatos();
+  return `<div class="formcard" style="max-width:none;border:2px solid var(--danger)" id="bd_viejos"><h3 style="margin:0 0 6px">⚠ ${n} cliente${n === 1 ? "" : "s"} con un estado que no es uno de los 4</h3>
+    <p class="note" style="margin:0 0 8px">Los únicos estados son <b>ACTIVO</b>, <b>CLIENTE INACTIVO</b>, <b>INACTIVO SOLICITADO</b> y <b>LISTA NEGRA</b>. Abre la ficha de cada uno en Base de Datos y elige su estado correcto.</p>
+    <table data-tbl-no><thead><tr><th>Estado escrito</th><th style="text-align:right">Clientes</th><th>Quiénes</th></tr></thead><tbody>
+      ${G.map(x => `<tr><td><span class="badge danger">${escape(x.txt)}</span></td><td class="mono" style="text-align:right"><b>${x.l.length}</b></td>
+        <td style="font-size:12px">${x.l.map(r => escape(bdV(r, "nombre") || bdV(r, "razon") || "—")).join(", ")}</td></tr>`).join("")}</tbody></table></div>`;
 }
 function paintBaseDatos() {
   const canEdit = canEditClientes();
@@ -1934,7 +1905,6 @@ function paintBaseDatos() {
   if (el("bd_xls_in")) el("bd_xls_in").onchange = e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) bdImportarExcel(f); };
   el("v-basedatos").querySelectorAll(".bd-kpi").forEach(k => { k.style.cursor = "pointer"; k.onclick = () => { const g = "g:" + k.dataset.gfilter; bdEstado = (bdEstado === g) ? "" : g; bdSubtab = "general"; paintBaseDatos(); }; });
   if (el("bd_download")) el("bd_download").onclick = () => openBDDownloadModal(list);
-  if (el("bdv_ok")) el("bdv_ok").onclick = () => bdViejosCorregir();
   el("v-basedatos").querySelectorAll("[data-edit]").forEach(b =>b.onclick = (e) => { e.stopPropagation(); openBDModal(BD[+b.dataset.edit]); });
   el("v-basedatos").querySelectorAll("tr[data-open]").forEach(r =>r.onclick = () =>openBDModal(BD[+r.dataset.open]));
   // Resaltado de columna: al pasar el cursor, ilumina toda la columna

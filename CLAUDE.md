@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v166; puente versión 70 en el repo, publicada la 69). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v167; puente versión 70 en el repo, publicada la 69). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -288,8 +288,12 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
   - Retiros: al entrar, cada 15 min y cuando llega `retiro_solicitado` en `bdlog`, pide `admin_referidos` al puente y muestra los `retiros` pendientes que esa persona no marcó «✓ Ya avisé al grupo» (`localStorage` `avRetVistos_<uid>`). Ventana para captura (cliente, NIT, celular, monto, cuenta, fecha) y «Copiar texto» para WhatsApp.
 - **Dashboard:** cuadros en una sola fila (`.kpis.dash-kpis` en index.html), «Comparar ingresos entre meses» (`dashComparaHTML`: mes A vs. mes B por servicio, diferencia en Bs y %, y el mismo mes del año anterior; `DASH_UI.cmpA/cmpB`) y «Servicios por tarifa» (`dashTarifasHTML`, `DASH_TARIFAS` = 20, 30, 50, 60, 95: cantidad y monto del período elegido; aparte «Otros importes»).
 - **Base de Datos → lista:** columna **N°** fija a la izquierda (`BD_NUMW`; `tablas.js` vuelve a numerar `td.tbl-num` al ordenar/filtrar) y **Fecha de registro** después de las columnas fijadas (`bdFechaRegistro`: `_altaISO`; si no tiene, la de su primera recepción por NIT o código, con «*»; `bdPrimerasRecep`).
-- **Base de Datos → Resumen:** solo los 4 estados (`bdEstadoInfo`: activo, inactivo, solicitado, lista_negra; cualquier otro texto = `viejo`, en rojo). Se quitaron «Por facturación» y «Suscripción inactiva». Si hay estados viejos sale el cuadro «⚠ N clientes con un estado que ya no existe» (`bdViejosHTML`): cuántos hay de cada texto, a qué estado se sugiere pasar (`bdEstadoSugerido`: SUSCRIPCIÓN FACTURACIÓN → ACTIVO, SUSCRIPCIÓN INACTIVA / INACTIVO → CLIENTE INACTIVO) y botón del admin «Corregir los N estados» con doble confirmación (`bdViejosCorregir`, `bdlog` `cambio_estado`). **No se corrió en los datos reales**: lo decide Jhonny.
+- **Base de Datos → Resumen:** solo los 4 estados (`bdEstadoInfo`: activo, inactivo, solicitado, lista_negra; cualquier otro texto = `viejo`, en rojo). Se quitaron «Por facturación» y «Suscripción inactiva». (El botón de corrección masiva de v166 se quitó en v167.)
 - **Recepción → Lista:** «F. pago» siempre DD/MM/AAAA (`fechaDMY`, `fechaDMYaISO` para ordenar).
 - **Pasarela → «QR de pago»** (antes «QR por importe»): `config/app.pasarela.qrModo` = `libre` (por defecto: un solo QR sin importe para todo) o `monto` (modo anterior). El aviso «Faltan N QR» solo sale en modo `monto`; en modo libre avisa solo si falta el QR sin importe. **Puente 70** (`pasPonerQR_` en `pas_cotizar` y `pas_reservar`): en modo libre devuelve siempre `config/qr_libre` (`qrLibre: true`; si no hay, el del importe). Hasta pegarlo en Apps Script, la pasarela sigue usando el QR del importe cuando existe.
 - **«Quiero ser cliente»:** la columna «Falta registrar» se calculaba con la BD en memoria; si se abría Pasarela sin cargar antes Clientes/Recepción, todos salían «Falta registrar». Ahora espera a cargar la BD (`PA_UI.bdPidiendo`).
-- Pendiente fuera de este repo: CONTROL (`js/gestion.js`, `activosPanel` y la línea 251) todavía cuenta como cliente CONTAX a «SUSCRIPCIÓN FACTURACIÓN». Deja de importar cuando ya no quede nadie con ese estado.
+- CONTROL (`js/gestion.js`) todavía acepta el estado «SUSCRIPCIÓN FACTURACIÓN» como cliente CONTAX; no afecta porque nadie tiene ese estado.
+
+### v167 · Estados: sin corrección masiva (13/12/2026)
+- Revisado con los datos reales: los 1200 clientes ya tienen uno de los 4 estados (398 activos, 744 cliente inactivo, 29 inactivo solicitado, 29 lista negra). «SUSCRIPCIÓN FACTURACIÓN» solo existe como **tipo de suscriptor** (columna 22), no como estado.
+- Se quitó el botón «Corregir los N estados» de v166 y su sugerencia (habría pasado a ACTIVO a quien no correspondía). Si algún día aparece un estado fuera de los 4, el Resumen solo avisa en rojo con los nombres (`bdViejosHTML`) y se corrige a mano en la ficha.
