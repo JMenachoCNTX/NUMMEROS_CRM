@@ -2755,9 +2755,30 @@ function tgRevisar() {
 }
 function tgMensaje_(m) {
   var de = m.from || {}, id = String(de.id || ""), chat = m.chat.id, nombreTg = [de.first_name, de.last_name].filter(Boolean).join(" ");
-  if (m.chat.type !== "private") return;   // solo chats directos con el bot
+  // Puente 73: también en grupos. En un grupo solo atiende a las personas autorizadas y no responde a la charla:
+  // fotos/PDF = comprobantes; texto solo si empieza con «gasto» o «/gasto» (ej. «gasto 35 taxi»).
+  var grupo = m.chat.type === "group" || m.chat.type === "supergroup";
+  if (!grupo && m.chat.type !== "private") return;
   var usuarios = tgUsuarios_(), yo = (usuarios.permitidos || {})[id];
-  var texto = String(m.text || m.caption || "").trim();
+  var texto = String(m.text || m.caption || "").trim().replace(/@[A-Za-z0-9_]+bot\b/i, "").trim();
+  if (grupo) {
+    var cmd = /^\/(start|ayuda|help)/i.test(texto);
+    if (!yo) {
+      if (cmd) {
+        usuarios.solicitudes = usuarios.solicitudes || {};
+        if (!usuarios.solicitudes[id]) { usuarios.solicitudes[id] = { nombre: nombreTg, usuario: de.username || "", fechaISO: new Date().toISOString() }; tgUsuariosGuardar_(usuarios); }
+        tgEnviar_(chat, "👋 " + tgEsc_(nombreTg) + ", tu pedido de acceso le llegó al administrador (Panel → Egresos → Bot de Telegram).");
+      }
+      return;
+    }
+    if (cmd) { tgEnviar_(chat, "🧾 Mándenme aquí la <b>foto</b> o el <b>PDF</b> del comprobante del gasto. Gasto sin comprobante: <code>gasto 35 taxi al banco</code>."); return; }
+    if (m.photo || m.document) return tgComprobante_(m, yo, texto, true);
+    var g = texto.match(/^\/?gasto\s+(.+)$/i); if (!g) return;
+    texto = g[1].trim();
+    var tg = texto.match(/^\s*(?:bs\.?\s*)?(\d+(?:[.,]\d{1,2})?)\s+(.{2,})$/i);
+    if (!tg) { tgEnviar_(chat, "Escríbelo así: <code>gasto 35 taxi al banco</code>"); return; }
+    return tgCrear_(chat, yo, { importe: pasNum_(tg[1]), detalle: tg[2].trim(), cuentaContable: "", tipoPago: "EFECTIVO", fecha: tgHoy_() });
+  }
   if (!yo) {
     usuarios.solicitudes = usuarios.solicitudes || {};
     if (!usuarios.solicitudes[id]) { usuarios.solicitudes[id] = { nombre: nombreTg, usuario: de.username || "", fechaISO: new Date().toISOString() }; tgUsuariosGuardar_(usuarios); }
@@ -2776,12 +2797,12 @@ function tgMensaje_(m) {
   if (!t) { tgEnviar_(chat, "No entendí 🤔. Mándame la foto o PDF del comprobante, o escribe el monto y el detalle, ej. <code>35 taxi al banco</code>."); return; }
   tgCrear_(chat, yo, { importe: pasNum_(t[1]), detalle: t[2].trim(), cuentaContable: "", tipoPago: "EFECTIVO", fecha: tgHoy_() });
 }
-function tgComprobante_(m, yo, texto) {
+function tgComprobante_(m, yo, texto, enGrupo) {
   var chat = m.chat.id, fileId, mime;
   if (m.photo) { fileId = m.photo[m.photo.length - 1].file_id; mime = "image/jpeg"; }
   else {
     mime = String(m.document.mime_type || "");
-    if (!/^image\/|pdf$/.test(mime)) { tgEnviar_(chat, "Solo puedo leer fotos (JPG/PNG) o PDF."); return; }
+    if (!/^image\/|pdf$/.test(mime)) { if (!enGrupo) tgEnviar_(chat, "Solo puedo leer fotos (JPG/PNG) o PDF."); return; }
     if (Number(m.document.file_size || 0) > 10 * 1024 * 1024) { tgEnviar_(chat, "El archivo pesa más de 10 MB. Mándame una foto o un PDF más liviano."); return; }
     fileId = m.document.file_id;
   }
@@ -2801,7 +2822,7 @@ function tgComprobante_(m, yo, texto) {
   var ia = pasIALeer_(dataUrl, prompt, "Egreso Telegram");
   if (ia.error) { tgEnviar_(chat, ia.error === "sin_clave" ? "Falta la clave de la IA en Panel → Configuración → IA." : "La IA está ocupada en este momento 😕. Vuelve a mandarme el comprobante en un minuto."); return; }
   var x = ia.data || {};
-  if (x.esComprobante === false) { tgEnviar_(chat, "Eso no parece un comprobante de gasto. Si lo es, mándame una foto más clara."); return; }
+  if (x.esComprobante === false) { if (!enGrupo) tgEnviar_(chat, "Eso no parece un comprobante de gasto. Si lo es, mándame una foto más clara."); return; }
   var nroOp = String(x.nroOperacion || "").replace(/\s/g, "");
   if (nroOp) {
     var ya = fsQuery_("egresos", [["compNroOperacion", "EQUAL", nroOp]], 1);

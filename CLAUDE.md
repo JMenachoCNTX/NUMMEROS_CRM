@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v170; puente versión 72, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v170; puente versión 73, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -315,3 +315,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - Funciones al final de `PASARELA.gs`: `tgRevisar` (activador de tiempo **cada minuto**, lee `getUpdates`; no usa webhook; marca `tg_corriendo` en caché, no el candado del script), `tgMensaje_`, `tgComprobante_`, `tgCrear_`, `tgBoton_`, `admTelegram_` (acción `admin_telegram`, solo Admin: `estado`, `token`, `autorizar`, `rechazar`, `quitar`).
 - **Token y usuarios en Propiedades del script** (`TG_TOKEN`, `TG_BOT`, `TG_USUARIOS` {permitidos, solicitudes}, `TG_OFFSET`). El token lo pega el admin en Panel → Egresos → «🤖 Bot de Telegram» y nunca vuelve al Panel. Quien le escribe al bot sin permiso queda en «Piden acceso» para que el admin lo autorice.
 - Panel → Egresos: etiqueta «🤖 Telegram», «📎 Ver» (comprobante en Drive) y «Por revisar» con botón «✓ Revisado» (`porRevisar: false`, `revisadoPor`, `revisadoISO`).
+- **Puente 73**: el bot también funciona en **grupos**. Ahí solo atiende a personas autorizadas, no responde a la charla: fotos/PDF = comprobantes (si la IA dice que no es comprobante, se calla); texto solo con «gasto 35 taxi». Para que el bot vea las fotos del grupo hay que desactivar la privacidad en @BotFather (/setprivacy → Disable) o hacerlo administrador del grupo.
