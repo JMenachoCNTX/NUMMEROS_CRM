@@ -310,6 +310,17 @@ function aplicar(){var osc=pref==="oscuro"||(pref==="auto"&&mq&&mq.matches);docu
 window.pasTema={get:function(){return pref},set:function(v){pref=v;try{localStorage.setItem("pas-tema",v)}catch(e){}aplicar()}};
 if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
 </script>
+<!-- Vista previa al compartir el enlace (WhatsApp, Facebook, Telegram) -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="CONTAX - Contabilidad e Impuestos">
+<meta property="og:locale" content="es_BO">
+<meta property="og:title" content="Pasarela de pagos · CONTAX">
+<meta property="og:description" content="Paga tu declaración, balance o facturación con QR desde tu celular.">
+<meta property="og:url" content="https://nummerospanel.contaxbolivia.com/pagos.html">
+<meta property="og:image" content="https://nummerospanel.contaxbolivia.com/og/pasarela.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 </head>
 <body>
 <div class="shell">
