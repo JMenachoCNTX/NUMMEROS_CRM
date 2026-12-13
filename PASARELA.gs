@@ -1649,7 +1649,12 @@ var PORTAL_SESION_SEG = 21600;   // 6 horas
 var PORTAL_CARPETA = "NUMMEROS · Portal de clientes";
 function portalHandle_(d) {
   var a = d.action;
-  if (a === "portal_login") return portalLogin_(d.nit, d.ci, d.correo);
+  if (a === "portal_tg" || a === "portal_tg_salir") return portalTg_(d);
+  if (a === "portal_login") {
+    var rl = portalLogin_(d.nit, d.ci, d.correo);
+    if (rl.ok && d.tgInitData) { var ut = tgcValidar_(d.tgInitData); if (ut) { tgcVincular_(ut, String(d.nit || "").replace(/\D/g, ""), rl.cliente && rl.cliente.nombre); rl.telegram = true; } }
+    return rl;
+  }
   var ses = portalSesionObj_(d.token), nit = ses && ses.nit;
   if (!nit) return { ok: false, sesion: false, error: "Tu sesión terminó. Vuelve a ingresar con tu correo y tu NIT." };
   if (!ses.staff) { var cA = pasClienteCache_(nit); if (!cA || pasGrupoEstado_(cA.estado) !== "activo") { pasCacheDel_("ps_" + d.token); return { ok: false, sesion: false, error: "¡Ups! El Portal de CONTAX es exclusivo para clientes activos. Si no realizaste el pago de tu suscripción mensual, no podrás acceder. Paga en nuestra pasarela o escríbenos por WhatsApp para reactivar tu servicio.", inactivo: true }; } }
@@ -2757,10 +2762,12 @@ var TG_AYUDA = "🧾 <b>Bot de CONTAX</b>\n\n" +
   "En un grupo: <code>gasto 35 taxi</code> y <code>/buscar …</code>.";
 // Activador de tiempo (cada minuto): lee los mensajes nuevos del bot y los atiende
 function tgRevisar() {
-  var token = tgToken_(); if (!token) return;
+  var token = tgToken_(), tokenC = tgProps_().getProperty("TGC_TOKEN"); if (!token && !tokenC) return;
   // Marca propia (no el candado del script, que usa la pasarela al confirmar pagos)
   var cache = CacheService.getScriptCache(); if (cache.get("tg_corriendo")) return; cache.put("tg_corriendo", "1", 300);
   try {
+    try { tgcRevisar_(); } catch (e) { console.error(e); }   // bot de clientes (puente 75)
+    if (!token) return;
     var p = tgProps_(), offset = Number(p.getProperty("TG_OFFSET") || 0);
     if (p.getProperty("TG_CMDS") !== "2") { tgComandos_(token); p.setProperty("TG_CMDS", "2"); }
     var r = tgApi_("getUpdates", { offset: offset, timeout: 0, allowed_updates: ["message", "callback_query"] }, token);
@@ -3177,7 +3184,18 @@ function admTelegram_(d) {
     u.permitidos[tid].avisos = { pasarela: !!a.pasarela, retiros: !!a.retiros, diario: !!a.diario };
     tgUsuariosGuardar_(u);
   }
-  return { ok: true, configurado: !!tgToken_(), bot: tgProps_().getProperty("TG_BOT") || "", permitidos: u.permitidos, solicitudes: u.solicitudes };
+  if (op === "cli_token") {
+    var tc = String(d.token || "").trim();
+    if (!/^\d{6,}:[A-Za-z0-9_-]{30,}$/.test(tc)) return { ok: false, error: "Ese no parece un token de BotFather (debe verse así: 123456789:ABC…)." };
+    if (tc === tgToken_()) return { ok: false, error: "Ese es el token del bot del equipo. El bot para clientes debe ser otro bot." };
+    var mc = tgApi_("getMe", {}, tc);
+    if (!mc.ok) return { ok: false, error: "Telegram no aceptó ese token. Cópialo de nuevo desde @BotFather." };
+    tgcConfigurar_(tc);
+    tgProps_().setProperty("TGC_TOKEN", tc); tgProps_().setProperty("TGC_BOT", mc.result.username || ""); tgProps_().deleteProperty("TGC_OFFSET");
+  }
+  var vinc = Object.keys(tgProps_().getProperties()).filter(function (k) { return /^tgc_\d+$/.test(k); }).length;
+  return { ok: true, configurado: !!tgToken_(), bot: tgProps_().getProperty("TG_BOT") || "", permitidos: u.permitidos, solicitudes: u.solicitudes,
+           cliConfigurado: !!tgcToken_(), cliBot: tgProps_().getProperty("TGC_BOT") || "", cliVinculados: vinc };
 }
 // ---------- Panel → Recepción → «📥 Cobros de Telegram» (cualquier rol del Panel) ----------
 function admTgCobros_(d, yo) {
@@ -3204,4 +3222,100 @@ function admTgCobros_(d, yo) {
     return { ok: true };
   }
   return { ok: false, error: "Acción desconocida." };
+}
+
+// =====================================================================
+//  PUENTE 75 · BOT DE TELEGRAM PARA CLIENTES + PORTAL DENTRO DE TELEGRAM (Mini App) (Jhonny, 13/12/2026)
+//  · Es OTRO bot (token TGC_TOKEN en Propiedades del script; lo pega el admin en Configuración → Bot de Telegram).
+//  · El botón «Mi portal» abre cliente.html dentro de Telegram. La página manda el initData firmado por Telegram;
+//    aquí se comprueba la firma con el token (tgcValidar_). La 1.ª vez el cliente entra con su correo y NIT y su
+//    Telegram queda vinculado a ese NIT (propiedad tgc_<id de Telegram>); después entra solo. «Salir» lo desvincula.
+//  · En el chat: /start, /pagar (pasarela dentro de Telegram) y preguntas libres → el mismo asistente del portal
+//    (portalChat_) con los datos de su NIT. Lo revisa el mismo activador tgRevisar (cada minuto).
+// =====================================================================
+var TGC_PORTAL_URL = "https://nummerospanel.contaxbolivia.com/cliente.html";
+var TGC_PAGOS_URL = "https://nummerospanel.contaxbolivia.com/pagos.html";
+function tgcToken_() { return String(tgProps_().getProperty("TGC_TOKEN") || "").trim(); }
+function tgcNit_(uid) { return String(tgProps_().getProperty("tgc_" + uid) || ""); }
+// Firma del initData (https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app)
+function tgcValidar_(initData) {
+  var token = tgcToken_(); if (!token || !initData) return null;
+  var pares = String(initData).split("&"), hash = "", datos = [];
+  pares.forEach(function (p) { var i = p.indexOf("="), k = decodeURIComponent(p.slice(0, i)), v = decodeURIComponent(p.slice(i + 1).replace(/\+/g, "%20")); if (k === "hash") hash = v; else datos.push([k, v]); });
+  if (!hash) return null;
+  datos.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+  var dcs = datos.map(function (x) { return x[0] + "=" + x[1]; }).join("\n");
+  var hex = function (b) { return b.map(function (x) { return ("0" + (x & 255).toString(16)).slice(-2); }).join(""); };
+  var secreto = Utilities.computeHmacSha256Signature(Utilities.newBlob(token).getBytes(), Utilities.newBlob("WebAppData").getBytes());
+  var firma = hex(Utilities.computeHmacSha256Signature(Utilities.newBlob(dcs).getBytes(), secreto));
+  if (firma !== hash) return null;
+  var o = {}; datos.forEach(function (x) { o[x[0]] = x[1]; });
+  if (!(Number(o.auth_date) > 0) || Date.now() / 1000 - Number(o.auth_date) > 86400) return null;   // vale 24 horas
+  var u = {}; try { u = JSON.parse(o.user || "{}"); } catch (e) {}
+  return u && u.id ? u : null;
+}
+function tgcVincular_(u, nit, nombre) {
+  tgProps_().setProperty("tgc_" + u.id, String(nit));
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "telegram_vinculado", nombre: nombre || nit, detalle: "Vinculó su Telegram al Portal del Cliente (NIT " + nit + ")", porUid: "portal", porNombre: "Portal del Cliente" }); } catch (e) {}
+}
+// Acciones del Portal del Cliente abierto dentro de Telegram
+function portalTg_(d) {
+  var u = tgcValidar_(d.initData);
+  if (!u) return { ok: false, tg: false, error: "No se pudo comprobar tu Telegram. Cierra y vuelve a abrir el portal." };
+  if (d.action === "portal_tg_salir") { tgProps_().deleteProperty("tgc_" + u.id); return { ok: true }; }
+  var nit = tgcNit_(u.id);
+  if (!nit) return { ok: false, vincular: true };
+  var cli = pasClienteCache_(nit);
+  if (!cli) { tgProps_().deleteProperty("tgc_" + u.id); return { ok: false, vincular: true }; }
+  if (pasGrupoEstado_(cli.estado) !== "activo") return { ok: false, inactivo: true, nit: nit, error: "¡Ups! El Portal de CONTAX es exclusivo para clientes activos. Si no realizaste el pago de tu suscripción mensual, no podrás acceder. Paga en nuestra pasarela o escríbenos por WhatsApp para reactivar tu servicio." };
+  var token = Utilities.getUuid() + Utilities.getUuid().slice(0, 8);
+  pasCachePut_("ps_" + token, { nit: nit, t: Date.now(), tg: String(u.id) }, PORTAL_SESION_SEG);
+  var datos = portalDatos_(nit); datos.token = token; datos.telegram = true;
+  return datos;
+}
+// ---------- Chat del bot de clientes ----------
+function tgcEnviar_(chat, texto, botones) {
+  var d = { chat_id: chat, text: texto, parse_mode: "HTML", disable_web_page_preview: true };
+  if (botones) d.reply_markup = { inline_keyboard: botones };
+  return tgApi_("sendMessage", d, tgcToken_());
+}
+function tgcBotones_(nit) {
+  return [[{ text: "📂 Abrir mi portal", web_app: { url: TGC_PORTAL_URL } }],
+          [{ text: "💳 Pagar mis servicios", web_app: { url: TGC_PAGOS_URL + (nit ? "?nit=" + encodeURIComponent(nit) : "") } }]];
+}
+function tgcConfigurar_(token) {
+  tgApi_("deleteWebhook", {}, token);
+  tgApi_("setMyCommands", { commands: [{ command: "start", description: "Abrir mi portal" }, { command: "pagar", description: "Pagar mis servicios" }, { command: "ayuda", description: "Cómo usar el bot" }] }, token);
+  tgApi_("setChatMenuButton", { menu_button: { type: "web_app", text: "Mi portal", web_app: { url: TGC_PORTAL_URL } } }, token);
+  tgApi_("setMyDescription", { description: "CONTAX · Contabilidad e Impuestos. Mira tus declaraciones y documentos, paga con QR y haz tus consultas sin salir de Telegram." }, token);
+}
+function tgcRevisar_() {
+  var token = tgcToken_(); if (!token) return;
+  var p = tgProps_(), offset = Number(p.getProperty("TGC_OFFSET") || 0);
+  var r = tgApi_("getUpdates", { offset: offset, timeout: 0, allowed_updates: ["message"] }, token);
+  (r.result || []).forEach(function (u) {
+    p.setProperty("TGC_OFFSET", String(u.update_id + 1));
+    try { if (u.message) tgcMensaje_(u.message); } catch (e) { console.error(e); try { tgcEnviar_(u.message.chat.id, "⚠️ Tuvimos un problema. Inténtalo de nuevo en un momento o escríbenos por WhatsApp."); } catch (e2) {} }
+  });
+}
+function tgcMensaje_(m) {
+  if (!m.chat || m.chat.type !== "private") return;
+  var de = m.from || {}, chat = m.chat.id, nit = tgcNit_(de.id), texto = String(m.text || "").trim(), cmd = ((texto.match(/^\/([a-z]+)/i) || [])[1] || "").toLowerCase();
+  var cli = nit ? pasClienteCache_(nit) : null, nombre = cli ? String(cli.nombre || "").split(" ")[0] : (de.first_name || "");
+  if (!texto || cmd === "start" || cmd === "ayuda" || cmd === "help") {
+    tgcEnviar_(chat, "👋 Hola " + tgEsc_(nombre) + ", te saluda <b>CONTAX · Contabilidad e Impuestos</b>.\n\n" +
+      "• <b>📂 Mi portal</b>: tus declaraciones, balances, documentos, billetera y referidos." + (nit ? "" : " La primera vez entra con tu correo y tu NIT; después entras directo.") +
+      "\n• <b>💳 Pagar</b>: paga tus servicios con QR sin salir de Telegram.\n• También puedes <b>escribirme tu consulta</b> y te respondo al instante." +
+      (nit ? "" : "\n\n<i>Para responder tus consultas con tus datos, primero abre tu portal una vez.</i>"), tgcBotones_(nit));
+    return;
+  }
+  if (cmd === "pagar") { tgcEnviar_(chat, "💳 Toca el botón para pagar con QR:", [[{ text: "💳 Pagar mis servicios", web_app: { url: TGC_PAGOS_URL + (nit ? "?nit=" + encodeURIComponent(nit) : "") } }]]); return; }
+  if (!nit) { tgcEnviar_(chat, "Para responder tu consulta con tus datos, primero abre tu portal y entra una vez con tu correo y tu NIT 👇", tgcBotones_("")); return; }
+  if (!cli || pasGrupoEstado_(cli.estado) !== "activo") { tgcEnviar_(chat, "Tu servicio no está activo en este momento. Puedes reactivarlo pagando tu suscripción:", tgcBotones_(nit).slice(1)); return; }
+  tgApi_("sendChatAction", { chat_id: chat, action: "typing" }, tgcToken_());
+  var kH = "tgch_" + chat, hist = pasCache_(kH) || [];
+  var r = portalChat_(nit, { mensaje: texto, historial: hist });
+  var resp = r.ok ? r.respuesta : (r.error || "No pude responder ahora.");
+  hist.push({ de: "yo", t: texto.slice(0, 800) }, { de: "ia", t: String(resp).slice(0, 800) }); pasCachePut_(kH, hist.slice(-8), 3600);
+  tgcEnviar_(chat, tgEsc_(resp).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>"));
 }

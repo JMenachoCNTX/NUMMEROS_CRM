@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "173";
+const APP_VERSION = "174";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -4412,11 +4412,20 @@ async function tgPintar(r) {
     <p class="note" style="margin:0 0 6px">Una por línea; la <b>primera es la principal</b>. Pon los últimos 4 dígitos de la cuenta (ej. ·1332) para que la IA la reconozca. Si en el comprobante no se ve la cuenta, el bot pregunta con botones.</p>
     <textarea id="tg_orig" style="width:100%;min-height:170px;padding:10px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--text)">${escape(egOrigenes(await loadConfigDoc()).join("\n"))}</textarea>
     <button class="btn" id="tg_origsave">Guardar cuentas</button>
+    <hr style="border:0;border-top:1px solid var(--line);margin:20px 0">
+    <h3 style="margin:0 0 6px">📲 Bot para clientes (Portal dentro de Telegram)</h3>
+    <p class="note" style="margin:0 0 10px">Es <b>otro bot</b>, para tus clientes. Tiene el botón «Mi portal» (el Portal del Cliente se abre dentro de Telegram; la 1.ª vez entran con correo y NIT y luego entran directo), «Pagar» (la pasarela) y responde consultas con el asistente del portal.</p>
+    ${r.cliConfigurado ? `<p style="margin:0 0 10px">Estado: <span class="badge ok">Conectado</span> ${r.cliBot ? `<a href="https://t.me/${escape(r.cliBot)}" target="_blank" rel="noopener"><b>@${escape(r.cliBot)}</b></a> · enlace para compartir: <code>t.me/${escape(r.cliBot)}</code>` : ""} · <b>${r.cliVinculados || 0}</b> cliente(s) vinculado(s)</p>`
+      : `<p style="margin:0 0 10px">Estado: <span class="badge warn">Falta conectar el bot de clientes</span></p>`}
+    <details ${r.cliConfigurado ? "" : "open"}><summary class="note" style="cursor:pointer">${r.cliConfigurado ? "Cambiar el token del bot de clientes" : "Pegar el token del bot de clientes"}</summary>
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><input id="tgc_token" type="password" autocomplete="off" placeholder="Token del bot de CLIENTES (otro bot de @BotFather)" style="flex:1;min-width:260px">
+      <button class="btn" id="tgc_tsave" style="margin:0">Guardar token</button></div></details>
     <div class="msg" id="tg_msg"></div>`;
   const run = async (datos, btn) => {
     const m = el("tg_msg"); if (btn) btn.disabled = true; m.className = "msg"; m.textContent = "Guardando…";
     try { await tgPintar(await tgLlamar(datos)); } catch (e) { m.className = "msg err"; m.textContent = e.message; if (btn) btn.disabled = false; }
   };
+  el("tgc_tsave").onclick = () => { const t = el("tgc_token").value.trim(); if (!t) return; run({ op: "cli_token", token: t }, el("tgc_tsave")); };
   el("tg_tsave").onclick = () => { const t = el("tg_token").value.trim(); if (!t) return; run({ op: "token", token: t }, el("tg_tsave")); };
   box.querySelectorAll("[data-tgok]").forEach(b => b.onclick = () => { const n = box.querySelector(`.tg-nom[data-id="${b.dataset.tgok}"]`); run({ op: "autorizar", tgId: b.dataset.tgok, nombre: n ? n.value : "" }, b); });
   box.querySelectorAll("[data-tgno]").forEach(b => b.onclick = () => run({ op: "rechazar", tgId: b.dataset.tgno }, b));

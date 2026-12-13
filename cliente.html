@@ -156,6 +156,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
   "use strict";
   var URL_ = window.PASARELA_URL || "", WA = window.PASARELA_WHATSAPP || "";
   var raiz = document.getElementById("raiz");
+  var TGD = "";   // initData de Telegram (bot de clientes, puente 75)
   var S = { token: "", d: null, tab: "inicio", anio: "", chat: [], chatAbierto: false, promo: 0 };
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function bs(n) { return "Bs " + (Number(n) || 0).toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -203,6 +204,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
       '<form class="card pila" id="fLog" novalidate>' +
       '<div><label class="l" for="lMail">Usuario: tu correo electrónico</label><input class="grande" id="lMail" type="email" inputmode="email" autocomplete="username" autocapitalize="off" value="' + esc(correo || "") + '" placeholder="El correo que registraste en CONTAX"></div>' +
       '<div><label class="l" for="lNit">Contraseña: tu NIT</label><div class="ojo"><input class="grande" id="lNit" type="password" inputmode="numeric" autocomplete="current-password" placeholder="Ej. 5412313012"><button type="button" id="bOjo" aria-label="Mostrar u ocultar la contraseña">' + ic("ojo") + "</button></div></div>" +
+      (TGD && !err ? '<div class="aviso ok" role="note">📲 Estás en Telegram: entra <b>una sola vez</b> con tu correo y tu NIT. Tu Telegram queda vinculado y la próxima vez entras directo.</div>' : "") +
       (err ? '<div class="aviso err" role="alert">' + esc(err) + "</div>" : "") +
       '<button class="btn w" type="submit">Ingresar</button>' +
       '<p class="chico suave" style="text-align:center">¿No puedes ingresar? <a href="' + wa("Hola CONTAX, no puedo ingresar al Portal del Cliente. Mi NIT es: ") + '" target="_blank" rel="noopener" style="color:var(--acento)">Escríbenos por WhatsApp</a></p></form>' +
@@ -215,7 +217,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
       var c = document.getElementById("lMail").value.trim().toLowerCase(), n = document.getElementById("lNit").value.replace(/\D/g, "");
       if (!/@/.test(c) || n.length < 5) { pintarLogin("Escribe tu correo y tu NIT.", c); return; }
       raiz.innerHTML = anim("Ingresando a tu portal", "Estamos preparando tu información.");
-      Promise.all([api({ action: "portal_login", correo: c, nit: n }), espera(3000)]).then(function (x) {
+      Promise.all([api({ action: "portal_login", correo: c, nit: n, tgInitData: TGD || undefined }), espera(3000)]).then(function (x) {
         var r = x[0];
         if (!r.ok) { pintarLogin(r.error || "No se pudo ingresar.", c); return; }
         S.token = r.token; S.d = r; try { sessionStorage.setItem("portal-tk", r.token); localStorage.setItem("portal-correo", c); localStorage.removeItem("portal-nit"); } catch (e) {}
@@ -225,6 +227,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
   }
   function salir(msg) {
     if (S.token) api({ action: "portal_salir", token: S.token });
+    if (TGD && !msg) api({ action: "portal_tg_salir", initData: TGD });   // en Telegram, «Salir» desvincula este Telegram
     S.token = ""; S.d = null; S.chat = []; try { sessionStorage.removeItem("portal-tk"); } catch (e) {}
     var n = ""; try { n = localStorage.getItem("portal-correo") || ""; } catch (e) {}
     pintarLogin(msg || "", n);
@@ -689,13 +692,22 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
 
   // ================= INICIO =================
   var tk = ""; try { tk = sessionStorage.getItem("portal-tk") || ""; } catch (e) {}
-  try { var mh = location.hash.match(/tk=([A-Za-z0-9-]+)/); if (mh) { tk = mh[1]; sessionStorage.setItem("portal-tk", tk); history.replaceState(null, "", location.pathname); } } catch (e) {}
+  // Abierto dentro de Telegram (bot de clientes): Telegram manda #tgWebAppData=… firmado; el puente lo comprueba
+  try { var mt = location.hash.match(/tgWebAppData=([^&]*)/); if (mt) { TGD = decodeURIComponent(mt[1]); sessionStorage.setItem("portal-tg", TGD); } else TGD = sessionStorage.getItem("portal-tg") || ""; } catch (e) {}
+  if (TGD) { var sTg = document.createElement("script"); sTg.src = "https://telegram.org/js/telegram-web-app.js"; sTg.onload = function () { try { Telegram.WebApp.ready(); Telegram.WebApp.expand(); } catch (e) {} }; document.head.appendChild(sTg); }
+  if (!TGD) try { var mh = location.hash.match(/tk=([A-Za-z0-9-]+)/); if (mh) { tk = mh[1]; sessionStorage.setItem("portal-tk", tk); history.replaceState(null, "", location.pathname); } } catch (e) {}
   var nitGuardado = ""; try { nitGuardado = localStorage.getItem("portal-correo") || ""; } catch (e) {}
   api({ action: "pas_config" }).then(function (r) { if (r && r.ok) { S.cfgPub = { precios: r.precios, lanzamiento: r.lanzamiento, eeffGestion: r.eeff && r.eeff.gestion, diaDesde: r.diaDesde || 25 }; if (!S.d && document.getElementById("fLog")) { var n = document.getElementById("lNit"), ci = document.getElementById("lCi"); if (!ci || !ci.value) pintarLogin("", n ? n.value : nitGuardado); } } });
   if (tk) {
     raiz.innerHTML = anim("Abriendo tu portal", "Un momento…");
     S.token = tk;
     apiS({ action: "portal_datos" }).then(function (r) { if (r.ok) { S.d = r; pintarApp(); } else if (r.sesion !== false) pintarLogin(r.error, nitGuardado); });
+  } else if (TGD) {
+    raiz.innerHTML = anim("Abriendo tu portal", "Un momento…");
+    api({ action: "portal_tg", initData: TGD }).then(function (r) {
+      if (r && r.ok) { S.token = r.token; S.d = r; try { sessionStorage.setItem("portal-tk", r.token); } catch (e) {} S.tab = "inicio"; pintarApp(); }
+      else pintarLogin(r && !r.vincular ? (r.error || "") : "", nitGuardado);
+    });
   } else pintarLogin("", nitGuardado);
 })();
 </script>

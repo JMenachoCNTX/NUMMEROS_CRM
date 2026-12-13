@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v173; puente versión 74, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v174; puente versión 75, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -326,3 +326,8 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Avisos** (`tgAvisar_`; por persona en Configuración: `permitidos[id].avisos` {pasarela, retiros, diario}): cada pago de la pasarela (`pasConfirmar` → `tgAvisoPago_`), cada pedido de retiro (`portalRetiro_`) y resumen diario a las 8:00 (`tgDiarioSiToca_`, dentro de `tgRevisar`, `TG_DIARIO`). Solo llegan a quien le escribió /start al bot en privado.
 - **Cobros** (/cobro y luego la foto, o «cobro …» junto a la foto; `tgCobro_`): la IA lee el pago recibido, busca el cliente (NIT escrito o depositante = un solo cliente), guarda el archivo en Drive «NUMMEROS · Cobros Telegram» y crea `tgCobros/{id}` (`estado` pendiente / registrado / descartado). Panel → Recepción → Registrar → «📥 Cobros de Telegram» (`tgCobrosPintar`, acción `admin_tgcobros`, cualquier rol; la colección solo la toca el puente, sin cambiar reglas): «Usar este» carga el comprobante al formulario (la IA lo lee como siempre) y al registrar se marca `registrado` con el N° y se avisa en Telegram.
 - `fsCampo_` acepta campos con punto (`pasarela.estado`) en consultas.
+
+### v174 · Bot de Telegram para clientes y Portal dentro de Telegram (puente 75, 13/12/2026)
+- **Otro bot** (token `TGC_TOKEN`, `TGC_BOT` en Propiedades del script; se pega en Configuración → Bot de Telegram → «📲 Bot para clientes»; al guardarlo `tgcConfigurar_` pone el botón de menú «Mi portal», los comandos y la descripción). Lo revisa el mismo activador `tgRevisar` (`tgcRevisar_`, `TGC_OFFSET`).
+- **Mini App:** el botón «📂 Abrir mi portal» abre `cliente.html` dentro de Telegram. La página toma `#tgWebAppData` (`TGD`, también en `sessionStorage` «portal-tg») y llama `portal_tg`; el puente comprueba la firma con el token (`tgcValidar_`, vale 24 h). Si el Telegram ya está vinculado (`tgc_<id Telegram>` = NIT en Propiedades) entra directo; si no, el cliente entra una vez con correo y NIT (`portal_login` con `tgInitData` → `tgcVincular_`, `bdlog` `telegram_vinculado`). «Salir» en Telegram llama `portal_tg_salir` y lo desvincula. Mismas reglas: solo clientes ACTIVOS.
+- **Chat:** /start (botones «Mi portal» y «Pagar» = `pagos.html?nit=` como Mini App), /pagar, y cualquier otra pregunta va al asistente del portal (`portalChat_`, 40 por hora, historial de 8 mensajes en caché 1 h) si está vinculado y activo.
