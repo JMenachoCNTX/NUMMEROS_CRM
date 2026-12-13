@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "170";
+const APP_VERSION = "171";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -1062,6 +1062,7 @@ async function renderConfig() {
       <button class="subtab" data-pane="conexiones">Conexiones</button>
       <button class="subtab" data-pane="recepcion">Recepción</button>
       <button class="subtab" data-pane="conocimiento">Conocimiento IA</button>
+      ${isAdminStrict() ? `<button class="subtab" data-pane="telegram">🤖 Bot de Telegram</button>` : ""}
     </div>
     <div class="cfgpane" data-pane="ia">
     <div class="formcard">
@@ -1171,11 +1172,13 @@ Contacto: …">${escape(cfg.aiContext || "")}</textarea>
       <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap"><button class="btn" id="c_ctxsave" style="margin:0">Guardar conocimiento</button>
         <span class="note" id="c_ctxcnt" style="margin:0"></span><span class="msg" id="c_ctxmsg" style="margin:0"></span></div>
     </div>
-    </div>`;
+    </div>
+    ${isAdminStrict() ? `<div class="cfgpane" data-pane="telegram" style="display:none"><div class="formcard" style="max-width:none" id="tg_box"></div></div>` : ""}`;
   // Subpestañas de Configuración
   el("v-config").querySelectorAll("#cfgtabs .subtab").forEach(b => b.onclick = () => {
     el("v-config").querySelectorAll("#cfgtabs .subtab").forEach(x => x.classList.toggle("on", x === b));
     el("v-config").querySelectorAll(".cfgpane").forEach(p => p.style.display = (p.dataset.pane === b.dataset.pane ? "" : "none"));
+    if (b.dataset.pane === "telegram") { el("tg_box").innerHTML = `<h3 style="margin:0 0 6px">🤖 Bot de Telegram para egresos</h3><p class="note" style="margin:0"><span class="cx-spin"></span> Cargando…</p>`; tgPintar(); }
   });
   const provSel = el("c_provider"); provSel.value = provider;
   function fillModels() {
@@ -4315,7 +4318,6 @@ function paintEgresos() {
         <div class="kpi"><div class="n">${EGRESOS.length}</div><div class="l">Egresos</div></div>
         <div class="kpi"><div class="n" style="color:var(--danger)">${money(total)}</div><div class="l">Total egresos</div></div>
       </div>
-      ${isAdminStrict() ? `<div class="formcard" style="max-width:none" id="tg_box"><h3 style="margin:0 0 6px">🤖 Bot de Telegram para egresos</h3><p class="note" style="margin:0"><span class="cx-spin"></span> Cargando…</p></div>` : ""}
       <div class="toolbar"><button class="btn sec" id="e_export" style="border:1px solid var(--line)">⬇ Exportar</button></div>
       <table><thead><tr><th>Fecha</th><th>N° Gasto</th><th>Cuenta</th><th>Detalle</th><th>Pago</th><th>Resp.</th><th style="text-align:right">Importe</th><th></th></tr></thead>
       <tbody>${rows || `<tr><td colspan="8" style="color:var(--muted)">Sin egresos todavía.</td></tr>`}</tbody></table>`;
@@ -4360,7 +4362,6 @@ function paintEgresos() {
       try { await updateDoc(doc(db, "egresos", b.dataset.egrev), { porRevisar: false, revisadoPor: (ME && (ME.name || ME.email)) || "", revisadoISO: new Date().toISOString() }); await egLoad(); paintEgresos(); }
       catch (e) { b.disabled = false; alert("No se pudo marcar: " + (e.code || e.message)); }
     });
-    if (el("tg_box")) tgPintar();
     el("v-egresos").querySelectorAll("[data-dele]").forEach(b => b.onclick = async () => {
       const r = EGRESOS.find(x => x.id === b.dataset.dele); if (!r) return;
       if (!confirm(`¿Eliminar el egreso N° ${r.nroGasto} (${money(r.importe)})?`)) return;
