@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "178";
+const APP_VERSION = "179";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -222,11 +222,60 @@ const SISTEMAS = [
     ["RRHH", "Personal, boletas de pago, certificados de trabajo y planillas.", "https://jmenachocntx.github.io/RRHH-NUMMEROS/", "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"]
   ]]
 ];
+// Portadas que salen al compartir cada enlace por WhatsApp, Telegram o Facebook (etiquetas og: de cada sistema).
+// Las imágenes se diseñan en EdiThor (pestaña Claude, «Portada para enlaces») y viven en la carpeta og/ de cada repo.
+const PORTADAS = [
+  ["Pasarela de pagos", "https://nummerospanel.contaxbolivia.com/pagos.html", "https://nummerospanel.contaxbolivia.com/og/pasarela.jpg", "Pasarela de pagos · CONTAX", "Paga tu declaración, balance o facturación con QR desde tu celular."],
+  ["Portal del Cliente", "https://nummerospanel.contaxbolivia.com/cliente.html", "https://nummerospanel.contaxbolivia.com/og/cliente.jpg", "Portal del Cliente · CONTAX", "Revisa tus declaraciones, documentos y pagos con CONTAX."],
+  ["Web de CONTAX", "https://contaxbolivia.com/", "https://contaxbolivia.com/og/portada.jpg", "CONTAX — Contabilidad e Impuestos", "Tus impuestos al día, desde tu celular. Consultora contable virtual desde 2023."],
+  ["Panel", "https://nummerospanel.contaxbolivia.com/", "https://nummerospanel.contaxbolivia.com/og/panel.jpg", "Panel de administración · NUMMEROS by CONTAX", "Panel de CONTAX: clientes, declaraciones, trámites, recepción y facturación en un solo lugar."],
+  ["Escanear facturas", "https://nummerospanel.contaxbolivia.com/escanear.html", "https://nummerospanel.contaxbolivia.com/og/escanear.jpg", "Escanear facturas · NUMMEROS", "Toma fotos de tus facturas con el celular y llegan directo a CONTAX."],
+  ["Subir documentos", "https://nummerospanel.contaxbolivia.com/docs-celular.html", "https://nummerospanel.contaxbolivia.com/og/docs-celular.jpg", "Subir documentos · NUMMEROS", "Sube tus documentos personales desde el celular, de forma segura."],
+  ["CONTROL", "https://nummeroscontrol.contaxbolivia.com/", "https://nummeroscontrol.contaxbolivia.com/og/portada.jpg", "Control Números · NUMMEROS", "Panel de control de pagos y facturas de repartidores: verificación, habilitados y pagados."],
+  ["Portal de repartidores", "https://portalnummeros.contaxbolivia.com/", "https://portalnummeros.contaxbolivia.com/og/portada.jpg", "Portal de Repartidores · NUMMEROS", "Revisa tus pagos, sube tus facturas y pide ayuda sin escribir por WhatsApp."],
+  ["Conciliaciones", "https://jmenachocntx.github.io/CONCILIACIONES-NUMMEROS/", "https://jmenachocntx.github.io/CONCILIACIONES-NUMMEROS/og/portada.jpg", "Conciliaciones · NUMMEROS", "Rendiciones de MTG ante Yango: conciliación del CPO semanal, pagos a repartidores y costos fijos."],
+  ["Sistema contable", "https://sistema.contaxbolivia.com/", "https://sistema.contaxbolivia.com/og/portada.jpg", "Sistema Contable · NUMMEROS", "Contabilidad completa para pequeñas empresas, hecha a tu medida por NUMMEROS."],
+  ["RRHH", "https://jmenachocntx.github.io/RRHH-NUMMEROS/", "https://jmenachocntx.github.io/RRHH-NUMMEROS/og/portada.jpg", "Recursos Humanos · NUMMEROS", "Datos del personal, boletas de pago, certificados de trabajo y planillas."],
+  ["EdiThor", "https://edithornummeros.contaxbolivia.com/", "https://edithornummeros.contaxbolivia.com/og/portada.jpg", "EdiThor · NUMMEROS by CONTAX", "El editor de diseños de NUMMEROS y CONTAX: estados, publicaciones, impresos y mockups con las marcas ya cargadas."],
+  ["Web de NUMMEROS", "https://nummeros.contaxbolivia.com/", "https://nummeros.contaxbolivia.com/img/og-nummeros.jpg", "NUMMEROS — Sistemas a la medida de tu empresa", "Punto de venta, sistema contable y facturación, hechos según cómo trabaja tu negocio. Deja atrás el Excel."],
+  ["Grupo Velasco", "https://nummeros-grupovelasco.contaxbolivia.com/", "https://nummeros-grupovelasco.contaxbolivia.com/og/portada.jpg", "Grupo Velasco · NUMMEROS", "Pagos al personal y arqueos de caja de las sucursales."],
+  ["Cotizaciones (LVG)", "https://jmenachocntx.github.io/Nummeros_LVG/", "https://jmenachocntx.github.io/Nummeros_LVG/og/portada.jpg", "Sistema de Cotizaciones · NUMMEROS", "Precios de venta, proformas y cotizaciones de vehículos importados."],
+  ["PE$O Finanzas", "https://nummeros.peso.contaxbolivia.com/", "https://nummeros.peso.contaxbolivia.com/og/portada.jpg", "PE$O Finanzas · NUMMEROS", "Ingresos, gastos, planillas, proveedores e inversiones en un solo lugar."],
+  ["Junkers Car Wash", "https://jmenachocntx.github.io/Sistema-NUMMEROS-Junkers-CARWASH/", "https://jmenachocntx.github.io/Sistema-NUMMEROS-Junkers-CARWASH/og/portada.jpg", "Junkers Car Wash · NUMMEROS", "Sistema del lavadero: órdenes de lavado, caja, tienda y personal."],
+  ["Party Hub", "https://shotparty.nummeros.contaxbolivia.com/", "https://shotparty.nummeros.contaxbolivia.com/og/portada.jpg", "Party Hub · NUMMEROS", "Juegos para compartir con amigos: ruleta, verdad o reto y más."]
+];
+function portadasHTML() {
+  const host = u => u.replace(/^https?:\/\//, "").split("/")[0];
+  const v = "?v=" + APP_VERSION;
+  return `<h3 style="margin:8px 0 4px">Vista previa al compartir</h3>
+    <p class="lead" style="margin:0 0 12px">Así se ve cada enlace cuando lo mandas por WhatsApp, Telegram o Facebook. Toca la imagen para verla grande.</p>
+    <style>.og-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin:0 0 22px}
+      .og-card{background:#D9FDD3;border-radius:12px;padding:5px;box-shadow:0 1px 2px rgba(0,0,0,.15);color:#111B21}
+      .og-card .og-in{background:#F0F2F5;border-radius:8px;overflow:hidden}
+      .og-card img{display:block;width:100%;aspect-ratio:1200/630;object-fit:cover;background:#DDE3E0;cursor:zoom-in}
+      .og-card .og-t{padding:7px 10px 9px;font-size:13px;line-height:1.3}.og-card .og-t b{display:block;margin-bottom:2px}
+      .og-card .og-t span{display:block;color:#54656F;font-size:12.5px}.og-card .og-t small{display:block;color:#8696A0;font-size:12px;margin-top:3px}
+      .og-card .og-u{display:block;padding:6px 8px 2px;font-size:13px;color:#027EB5;word-break:break-all;text-decoration:none}
+      .og-card .og-b{display:flex;gap:6px;padding:4px 6px;align-items:center}.og-card .og-b .lbl{font-weight:600;font-size:12.5px;color:#111B21;margin-right:auto}
+      .og-card .og-b button{font:inherit;font-size:12px;border:0;border-radius:999px;padding:5px 10px;background:#fff;color:#235347;cursor:pointer}
+      .og-big{position:fixed;inset:0;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px;cursor:zoom-out}
+      .og-big img{max-width:min(1200px,100%);max-height:100%;border-radius:10px}</style>
+    <div class="og-grid">${PORTADAS.map(([n, u, im, t, d]) => `<div class="og-card"><div class="og-in"><img src="${escape(im + v)}" alt="${escape(t)}" loading="lazy"><div class="og-t"><b>${escape(t)}</b><span>${escape(d)}</span><small>${escape(host(u))}</small></div></div>
+      <a class="og-u" href="${escape(u)}" target="_blank" rel="noopener">${escape(u)}</a>
+      <div class="og-b"><span class="lbl">${escape(n)}</span><button type="button" data-copy="${escape(u)}">Copiar enlace</button></div></div>`).join("")}</div>`;
+}
+function wirePortadas(root) {
+  root.querySelectorAll(".og-card [data-copy]").forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "✓ Copiado"; setTimeout(() => { b.textContent = "Copiar enlace"; }, 1800); } catch (e) {} });
+  root.querySelectorAll(".og-card img").forEach(i => {
+    i.onclick = () => { const o = document.createElement("div"); o.className = "og-big"; const big = document.createElement("img"); big.src = i.src; big.alt = i.alt; o.appendChild(big); o.onclick = () => o.remove(); document.body.appendChild(o); };
+  });
+}
 function renderSistemas() {
   el("v-sistemas").innerHTML = `<h1>Sistemas</h1><p class="lead">Todos los sistemas de CONTAX y NUMMEROS en un solo lugar. Se abren en otra pestaña.</p>
     <style>.sis-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin:0 0 22px}.sis{display:flex;gap:12px;align-items:flex-start;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--txt);text-decoration:none;transition:.12s}
       .sis:hover{border-color:var(--sage);transform:translateY(-1px)}.sis .ico2{width:40px;height:40px;border-radius:10px;background:var(--panel2);color:var(--accent);display:flex;align-items:center;justify-content:center;flex-shrink:0}.sis b{display:block;margin-bottom:3px}.sis small{color:var(--muted);font-size:12.5px;line-height:1.35}</style>
-    ${SISTEMAS.map(([g, l]) => `<h3 style="margin:0 0 10px">${escape(g)}</h3><div class="sis-grid">${l.map(([n, d, u, ic]) => `<a class="sis" href="${escape(u)}" target="_blank" rel="noopener"><span class="ico2"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ic}"/></svg></span><span><b>${escape(n)}</b><small>${escape(d)}</small></span></a>`).join("")}</div>`).join("")}`;
+    ${SISTEMAS.map(([g, l]) => `<h3 style="margin:0 0 10px">${escape(g)}</h3><div class="sis-grid">${l.map(([n, d, u, ic]) => `<a class="sis" href="${escape(u)}" target="_blank" rel="noopener"><span class="ico2"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ic}"/></svg></span><span><b>${escape(n)}</b><small>${escape(d)}</small></span></a>`).join("")}</div>`).join("")}${portadasHTML()}`;
+  wirePortadas(el("v-sistemas"));
 }
 function buildNav() {
   let first = null;

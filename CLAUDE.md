@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v178; puente versión 77, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v179; puente versión 77, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -343,3 +343,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - Puente: acción `admin_tg_masivo` (admin o supervisor; `admTgMasivo_`): `op: "vinculados"` devuelve los NIT con Telegram (Propiedades `tgc_*`), `op: "enviar"` manda hasta 40 por llamada. Queda en `bdlog` (`accion: "telegram_masivo"`). Los NIT se cargan una vez por sesión del Panel (`CO.tgNits`, `coTgCargar`, `coTgDest`).
 - **v177:** la fila de Telegram de Comunicados deja 80 px libres abajo para que el botón flotante «Asistente IA» no tape «Enviar por Telegram».
 - **v178:** vista previa al compartir el enlace (WhatsApp, Facebook, Telegram): etiquetas `og:` y `twitter:` en `index.html`, `pagos.html`, `cliente.html`, `escanear.html` y `docs-celular.html`, con portadas 1200×630 en `og/` (diseñadas en EdiThor, pestaña Claude, «Portada para enlaces»). Pasarela y Portal del Cliente usan la marca CONTAX.
+- **v179:** portadas de enlaces rehechas (una distinta por sistema) y, en **Sistemas**, la sección «Vista previa al compartir» (`PORTADAS`, `portadasHTML`, `wirePortadas` en `app.js`): cada enlace como se ve en WhatsApp (imagen, título, descripción, dominio), con «Copiar enlace» y la imagen en grande al tocarla. Si se agrega un sistema o cambia una portada, actualizar `PORTADAS`.
