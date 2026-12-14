@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "179";
+const APP_VERSION = "180";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -188,6 +188,18 @@ function ctrlRolDe(u) {
   if (s === "ninguno") return "";
   if (s === "admin" || s === "operador" || s === "lectura") return s;
   return CTRL_DEF[u.role] || "";
+}
+// RRHH NUMMEROS (v180): permiso propio en users/{uid}.sistemas.rrhh. Automático = solo el rol Admin del panel.
+// «Solo lectura» es para auditoría: ve y descarga todo sin cambiar nada.
+const RRHH_URL = "https://jmenachocntx.github.io/RRHH-NUMMEROS/";
+const RRHH_OPC = [["", "Automático"], ["admin", "Administrador"], ["lectura", "Solo lectura (auditoría)"], ["ninguno", "Sin acceso"]];
+const RRHH_TXT = { admin: "Administrador", lectura: "Solo lectura" };
+function rrhhRolDe(u) {
+  if (!u || u.active !== true) return "";
+  const s = u.sistemas && u.sistemas.rrhh;
+  if (s === "ninguno") return "";
+  if (s === "admin" || s === "lectura") return s;
+  return u.role === "admin" ? "admin" : "";
 }
 // Avisa al puente para que CONTROL refleje al instante el cambio (rol, estado o acceso)
 async function ctrlSync(uid) {
@@ -909,10 +921,12 @@ async function renderUsers() {
     <td>${pinCell}</td>
     <td>${isAdmin ? `<select class="mini ctrl-sel" data-uid="${u.uid}" title="Acceso al panel CONTROL (Portal de repartidores)">${CTRL_OPC.map(o => `<option value="${o[0]}" ${((u.sistemas && u.sistemas.control) || "") === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>` : ""}
       <div style="font-size:11px;color:var(--muted);margin-top:4px">${ctrlRolDe(u) ? "Entra como " + CTRL_TXT[ctrlRolDe(u)] : "Sin acceso"}</div></td>
+    <td>${isAdmin ? `<select class="mini rrhh-sel" data-uid="${u.uid}" title="Acceso a RRHH (planillas de sueldos)">${RRHH_OPC.map(o => `<option value="${o[0]}" ${((u.sistemas && u.sistemas.rrhh) || "") === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>` : ""}
+      <div style="font-size:11px;color:var(--muted);margin-top:4px">${rrhhRolDe(u) ? "Entra como " + RRHH_TXT[rrhhRolDe(u)] : "Sin acceso"}</div></td>
     <td>${u.active ? '<span class="pill agent">Activo</span>' : '<span class="pill" style="background:var(--panel2);color:var(--muted);border:1px solid var(--line)">Inactivo</span>'}</td>
-    <td style="white-space:nowrap">${isAdmin ? `<button class="mini" data-acceso="${u.uid}" data-nombre="${escape(u.name || "")}" data-correo="${escape(u.email || "")}" data-rol="${escape(ROLE_LABELS[u.role] || u.role || "")}" data-ctrl="${ctrlRolDe(u) ? "1" : ""}" title="Copia un mensaje con los accesos para enviar por WhatsApp">${ICO("copy")} Copiar accesos</button> ` : ""}${u.uid === ME.uid ? "" : `<button class="mini" data-toggle="${u.uid}" data-s="${u.active}">${u.active ? "Desactivar" : "Activar"}</button>`}</td></tr>`;
+    <td style="white-space:nowrap">${isAdmin ? `<button class="mini" data-acceso="${u.uid}" data-nombre="${escape(u.name || "")}" data-correo="${escape(u.email || "")}" data-rol="${escape(ROLE_LABELS[u.role] || u.role || "")}" data-ctrl="${ctrlRolDe(u) ? "1" : ""}" data-rrhh="${rrhhRolDe(u) ? "1" : ""}" title="Copia un mensaje con los accesos para enviar por WhatsApp">${ICO("copy")} Copiar accesos</button> ` : ""}${u.uid === ME.uid ? "" : `<button class="mini" data-toggle="${u.uid}" data-s="${u.active}">${u.active ? "Desactivar" : "Activar"}</button>`}</td></tr>`;
   }).join("");
-  el("v-users").innerHTML = `<h1>Usuarios</h1><p class="lead">Crea las cuentas de tu equipo y define qué ve cada rol. <b>Estos mismos usuarios sirven para todos los sistemas internos</b>: el Panel, el CRM (extensión de WhatsApp) y CONTROL (Portal de repartidores). En la columna <b>CONTROL</b> eliges con qué permiso entra cada uno; «Automático» lo decide según su rol del panel.</p>
+  el("v-users").innerHTML = `<h1>Usuarios</h1><p class="lead">Crea las cuentas de tu equipo y define qué ve cada rol. <b>Estos mismos usuarios sirven para todos los sistemas internos</b>: el Panel, el CRM (extensión de WhatsApp) CONTROL (Portal de repartidores) y RRHH (planillas de sueldos). En las columnas <b>CONTROL</b> y <b>RRHH</b> eliges con qué permiso entra cada uno; «Automático» lo decide según su rol del panel (en RRHH, solo los Admin). Para auditores: RRHH → «Solo lectura».</p>
     <div class="subtabs" id="u_tabs">
       <button class="subtab ${USR_TAB === "lista" ? "on" : ""}" data-t="lista">👥 Usuarios (${USERS.length})</button>
       <button class="subtab ${USR_TAB === "crear" ? "on" : ""}" data-t="crear">➕ Crear usuario</button>
@@ -932,7 +946,7 @@ async function renderUsers() {
     </div>
     </div>
     <div class="u-pane" data-t="lista" style="display:${USR_TAB === "lista" ? "block" : "none"}">
-    <table><thead><tr><th>Usuario</th><th>Rol</th><th>PIN / Contraseña</th><th title="Panel del Portal de repartidores">CONTROL</th><th>Estado</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    <table><thead><tr><th>Usuario</th><th>Rol</th><th>PIN / Contraseña</th><th title="Panel del Portal de repartidores">CONTROL</th><th title="Recursos Humanos y planillas de sueldos">RRHH</th><th>Estado</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     ${isAdmin ? `<div class="note" style="margin-top:12px;line-height:1.6">
       <b>PIN / Contraseña</b> = tu <b>cuaderno privado</b> (solo lo ve el admin). Firebase cifra la contraseña real y nadie la puede leer, así que aquí solo la <b>anotas</b>para recordarla. <b>Anotar NO cambia la contraseña.</b><br>
       <b>¿Alguien olvidó su contraseña?</b>Toca <b>Restablecer</b>: le llega un correo a esa cuenta con un enlace para poner una nueva. Cuando la ponga, anótala aquí con el para tenerla a mano.<br>
@@ -990,6 +1004,7 @@ async function renderUsers() {
   });
   document.querySelectorAll(".role-sel").forEach(s =>s.onchange = async () => { await updateDoc(doc(db, "users", s.dataset.uid), { role: s.value }); await ctrlSync(s.dataset.uid); renderUsers(); });
   document.querySelectorAll("[data-toggle]").forEach(b =>b.onclick = async () => { await updateDoc(doc(db, "users", b.dataset.toggle), { active: b.dataset.s !== "true" }); await ctrlSync(b.dataset.toggle); renderUsers(); });
+  document.querySelectorAll(".rrhh-sel").forEach(s => s.onchange = async () => { s.disabled = true; await updateDoc(doc(db, "users", s.dataset.uid), { "sistemas.rrhh": s.value }); await ctrlSync(s.dataset.uid); renderUsers(); });
   document.querySelectorAll(".ctrl-sel").forEach(s => s.onchange = async () => { s.disabled = true; await updateDoc(doc(db, "users", s.dataset.uid), { "sistemas.control": s.value }); await ctrlSync(s.dataset.uid); renderUsers(); });
   // Mensaje de accesos listo para WhatsApp (usa la contraseña anotada en la columna PIN)
   document.querySelectorAll("[data-acceso]").forEach(b => b.onclick = async () => {
@@ -998,10 +1013,11 @@ async function renderUsers() {
     const pin = (i && i.value) || "";
     if (!pin && !confirm("Este usuario no tiene contraseña anotada en la columna PIN.\n\n¿Copiar el mensaje igual (con la contraseña en blanco)?")) return;
     const msg = [
-      "*Accesos Panel, CRM" + (b.dataset.ctrl ? " y CONTROL" : "") + "*:",
+      "*Accesos Panel, CRM" + (b.dataset.ctrl ? ", CONTROL" : "") + (b.dataset.rrhh ? ", RRHH" : "") + "*:",
       "*Link CRM*: https://microsoftedge.microsoft.com/addons/detail/nummeros-by-contax-%E2%80%94-crm-/hhhomdbjhagdapmfkgajimjcnbpamlpj",
       "*Link Panel*: https://nummerospanel.contaxbolivia.com/",
       ...(b.dataset.ctrl ? ["*Link CONTROL (repartidores)*: " + CTRL_URL] : []),
+      ...(b.dataset.rrhh ? ["*Link RRHH (planillas)*: " + RRHH_URL] : []),
       "*Usuario*: " + (u.name || "—"),
       "*Correo*: " + (u.email || "—"),
       "*Contraseña*: " + (pin || "_______"),

@@ -1534,6 +1534,7 @@ function adminHandle(d) {
       try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "portal_vista_staff", nombre: nitP, detalle: yoP.nombre + " abrió el Portal del Cliente del NIT " + nitP, porUid: yoP.uid, porNombre: yoP.nombre }); } catch (e) {}
       return { ok: true, token: tkP };
     }
+    if (/^rrhh_/.test(d.action)) return rrhhHandle_(d);   // RRHH NUMMEROS (puente 78)
     if (d.action === "admin_ctrl_sesion") return ctrlSesion_(d.idToken, d.reponer === true);   // CONTROL: entrar con el usuario del panel
     if (d.action === "admin_ctrl_hoja") return ctrlHoja_(d.idToken, d.hoja);                   // CONTROL: leer BDYango / pagos de Google Sheets
     if (/^admin_doc[pv]_/.test(d.action)) return docpHandle_(admVerificar_(d.idToken, true), d);   // Documentos personales (v62)
@@ -2298,6 +2299,7 @@ function ctrlSync_(uid) {
     try { ctrlEspejo_(p, uid, correo, nombre, rol, rol ? ctrlLlave_(uid).llave : ""); } catch (e) { if (rol) throw e; }
   });
   CTRL_PROYECTOS_OPC.forEach(function (p) { try { ctrlEspejo_(p, uid, correo, nombre, rol, rol ? ctrlLlave_(uid).llave : ""); } catch (e) {} });
+  try { rrhhSync_(uid); } catch (e) {}   // RRHH tiene su propio permiso (puente 78)
   return { ok: true, rol: rol };
 }
 /** Prueba (se corre a mano desde el editor): confirma que este script puede administrar las cuentas de CONTROL y del Portal */
@@ -3487,4 +3489,97 @@ function admTgMasivo_(yo, d) {
   });
   if (!d.prueba) try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "telegram_masivo", nombre: String(d.grupo || ""), detalle: yo.nombre + " envió por Telegram «" + String((lista[0] || {}).asunto || "").slice(0, 120) + "» a " + enviados + " chats", porUid: yo.uid, porNombre: yo.nombre, cantidad: enviados }); } catch (e) {}
   return { ok: true, enviados: enviados, fallidos: fallidos };
+}
+
+// ======================= RRHH NUMMEROS (puente 78, 14/12/2026) =======================
+// RRHH (proyecto Firebase rrhh-nummeros) entra con los usuarios del Panel, igual que CONTROL y Conciliaciones,
+// pero con su propio permiso: users/{uid}.sistemas.rrhh = "admin" | "lectura" | "ninguno" | "" (automático: solo el rol admin del panel).
+// "lectura" = auditoría: ve y descarga, no cambia nada (lo cuidan las reglas de rrhh-nummeros con el permiso «rol»).
+// También guarda documentos del personal en Drive y manda boletas/certificados por correo (solo administradores de RRHH).
+var RRHH_PROYECTO = "rrhh-nummeros";
+var RRHH_ROL_DEF = { admin: "admin" };
+var RRHH_RAIZ = "RRHH NUMMEROS - Documentos";
+function rrhhRolDe_(perfil) {
+  if (!perfil || perfil.active !== true) return "";
+  var s = perfil.sistemas && perfil.sistemas.rrhh;
+  if (s === "ninguno") return "";
+  if (s === "admin" || s === "lectura") return s;
+  return RRHH_ROL_DEF[perfil.role] || "";
+}
+function rrhhUsuario_(idToken) {
+  if (!idToken) throw new Error("Falta la sesión del panel.");
+  var r = UrlFetchApp.fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + ADM_API_KEY,
+    { method: "post", contentType: "application/json", payload: JSON.stringify({ idToken: idToken }), muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error("Tu sesión venció. Vuelve a entrar.");
+  var u = (JSON.parse(r.getContentText()).users || [])[0];
+  if (!u || !u.email) throw new Error("Sesión no válida.");
+  var perfil = fsGet_("users/" + u.localId);
+  return { u: u, perfil: perfil, rol: rrhhRolDe_(perfil), correo: String(u.email).toLowerCase(), nombre: String((perfil && perfil.name) || u.email).slice(0, 100) };
+}
+function rrhhSesion_(idToken, reponer) {
+  var x = rrhhUsuario_(idToken);
+  if (!x.perfil) return { ok: false, error: "Tu cuenta no tiene perfil en el Panel. Pide al administrador que te dé de alta en Usuarios." };
+  if (x.perfil.active !== true) return { ok: false, error: "Tu usuario está inactivo en el Panel." };
+  if (!x.rol) {
+    try { ctrlEspejo_(RRHH_PROYECTO, x.u.localId, x.correo, x.nombre, "", ""); } catch (e) {}
+    return { ok: false, error: "Tu usuario no tiene acceso a RRHH. Pide al administrador que te lo dé en Panel → Usuarios (columna RRHH)." };
+  }
+  var llave = ctrlLlave_(x.u.localId).llave;
+  ctrlEspejo_(RRHH_PROYECTO, x.u.localId, x.correo, x.nombre, x.rol, llave, reponer);
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "rrhh_entrada", nombre: x.correo, detalle: x.nombre + " entró a RRHH (" + x.rol + ")", porUid: x.u.localId, porNombre: x.nombre }); } catch (e) {}
+  return { ok: true, correo: x.correo, nombre: x.nombre, rol: x.rol, llave: llave };
+}
+function rrhhSync_(uid) {
+  var perfil = fsGet_("users/" + uid);
+  if (!perfil || !perfil.email) return;
+  var rol = rrhhRolDe_(perfil), correo = String(perfil.email).toLowerCase();
+  try { ctrlEspejo_(RRHH_PROYECTO, uid, correo, String(perfil.name || correo).slice(0, 100), rol, rol ? ctrlLlave_(uid).llave : ""); } catch (e) {}
+}
+function rrhhLimpio_(s, n) { return String(s || "").replace(/[\\\/:*?"<>|#\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n || 120) || "Sin nombre"; }
+function rrhhCarpeta_(padre, nombre) { var it = padre.getFoldersByName(nombre); return it.hasNext() ? it.next() : padre.createFolder(nombre); }
+function rrhhDentro_(archivo) {
+  var vistos = 0, pend = [];
+  var it = archivo.getParents(); while (it.hasNext()) pend.push(it.next());
+  while (pend.length && vistos < 6) {
+    var siguientes = [];
+    for (var i = 0; i < pend.length; i++) { if (pend[i].getName() === RRHH_RAIZ) return true; var p = pend[i].getParents(); while (p.hasNext()) siguientes.push(p.next()); }
+    pend = siguientes; vistos++;
+  }
+  return false;
+}
+/** Acciones de RRHH: rrhh_sesion (cualquiera con permiso) y rrhh_subir / rrhh_borrar / rrhh_correo (solo admin de RRHH) */
+function rrhhHandle_(d) {
+  if (d.action === "rrhh_sesion") return rrhhSesion_(d.idToken, d.reponer === true);
+  var x = rrhhUsuario_(d.idToken);
+  if (x.rol !== "admin") return { ok: false, error: "Solo un administrador de RRHH puede hacer esto." };
+  if (d.action === "rrhh_subir") {
+    if (!d.datos) return { ok: false, error: "Falta el archivo." };
+    var raizIt = DriveApp.getFoldersByName(RRHH_RAIZ), raiz = raizIt.hasNext() ? raizIt.next() : DriveApp.createFolder(RRHH_RAIZ);
+    var carpeta = rrhhCarpeta_(rrhhCarpeta_(raiz, rrhhLimpio_(d.empresa, 80)), rrhhLimpio_(d.persona, 120));
+    var blob = Utilities.newBlob(Utilities.base64Decode(d.datos), String(d.mime || "application/octet-stream"), rrhhLimpio_(d.nombre, 150));
+    var f = carpeta.createFile(blob);
+    try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "rrhh_documento", nombre: x.correo, detalle: x.nombre + " subió un documento de personal en RRHH", porUid: x.u.localId, porNombre: x.nombre }); } catch (e) {}
+    return { ok: true, id: f.getId(), url: f.getUrl(), nombre: f.getName(), tam: f.getSize(), carpeta: carpeta.getUrl() };
+  }
+  if (d.action === "rrhh_borrar") {
+    var a; try { a = DriveApp.getFileById(String(d.id || "")); } catch (e) { return { ok: true, noEstaba: true }; }
+    if (!rrhhDentro_(a)) return { ok: false, error: "Ese archivo no es de RRHH." };
+    a.setTrashed(true);
+    return { ok: true };
+  }
+  if (d.action === "rrhh_correo") {
+    var para = String(d.para || "").trim();
+    if (!/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(para)) return { ok: false, error: "Correo no válido." };
+    var adj = (d.adjuntos || []).slice(0, 3).map(function (j) { return Utilities.newBlob(Utilities.base64Decode(j.datos), j.mime || "application/pdf", rrhhLimpio_(j.nombre, 150)); });
+    GmailApp.sendEmail(para, String(d.asunto || "CONTAX - Recursos Humanos").slice(0, 200), String(d.texto || ""),
+      { name: "CONTAX - Recursos Humanos", replyTo: EMPRESA.correo, htmlBody: String(d.html || ""), attachments: adj });
+    try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "rrhh_correo", nombre: x.correo, detalle: x.nombre + " envió por correo «" + String(d.asunto || "").slice(0, 100) + "» desde RRHH", porUid: x.u.localId, porNombre: x.nombre }); } catch (e) {}
+    return { ok: true, restantes: MailApp.getRemainingDailyQuota() };
+  }
+  return { ok: false, error: "accion_desconocida" };
+}
+/** Prueba (a mano desde el editor): confirma que este script puede administrar las cuentas de RRHH */
+function probarAccesoRRHH() {
+  var r = ctrlItk_(RRHH_PROYECTO, "accounts:lookup", { email: ["info@contaxbolivia.com"] });
+  Logger.log("rrhh-nummeros: acceso correcto (" + ((r.users || []).length) + " cuenta con ese correo)");
 }

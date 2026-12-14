@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v179; puente versión 77, publicada el 13/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v180; puente versión 78, publicada el 14/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -344,3 +344,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **v177:** la fila de Telegram de Comunicados deja 80 px libres abajo para que el botón flotante «Asistente IA» no tape «Enviar por Telegram».
 - **v178:** vista previa al compartir el enlace (WhatsApp, Facebook, Telegram): etiquetas `og:` y `twitter:` en `index.html`, `pagos.html`, `cliente.html`, `escanear.html` y `docs-celular.html`, con portadas 1200×630 en `og/` (diseñadas en EdiThor, pestaña Claude, «Portada para enlaces»). Pasarela y Portal del Cliente usan la marca CONTAX.
 - **v179:** portadas de enlaces rehechas (una distinta por sistema) y, en **Sistemas**, la sección «Vista previa al compartir» (`PORTADAS`, `portadasHTML`, `wirePortadas` en `app.js`): cada enlace como se ve en WhatsApp (imagen, título, descripción, dominio), con «Copiar enlace» y la imagen en grande al tocarla. Si se agrega un sistema o cambia una portada, actualizar `PORTADAS`.
+
+### v180 · RRHH con los usuarios del Panel (puente 78, 14/12/2026)
+- **Usuarios → columna RRHH** (`users/{uid}.sistemas.rrhh`): Automático (solo el rol Admin), Administrador, Solo lectura (auditoría) o Sin acceso. Al cambiarla se llama a `ctrlSync` (el puente también actualiza RRHH). «Copiar accesos» agrega el link de RRHH.
+- **Puente 78** (`PASARELA.gs`, sección RRHH al final; `doPost` manda `rrhh_*` a `adminHandle`): `rrhh_sesion` crea la cuenta espejo en `rrhh-nummeros` (claims `nm`, `rol` admin|lectura, misma llave de `ctrlLlaves`); `rrhh_subir` / `rrhh_borrar` (Drive, carpeta «RRHH NUMMEROS - Documentos», solo dentro de ella) y `rrhh_correo` (Gmail, nombre «CONTAX - Recursos Humanos») solo para administradores de RRHH; todo queda en `bdlog`. `ctrlSync_` llama a `rrhhSync_`. Prueba manual: `probarAccesoRRHH()`.
