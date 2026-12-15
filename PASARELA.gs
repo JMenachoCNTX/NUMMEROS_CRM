@@ -1983,7 +1983,7 @@ function portalChat_(nit, d) {
     "No des asesoría para evadir impuestos. Servicios y precios: Declaración mensual Plan Básico (sin movimiento) Bs " + pr.sinMov + "; Plan Estándar (repartidores, hasta 100 facturas) Bs " + pr.enFecha +
     " si se paga hasta el último día del mes que se declara, Bs " + pr.fueraFecha + " después; Plan Premium (101 a 200 facturas) Bs " + pr.premium + "; Suscripción de facturación Bs " + pr.fact + " al mes. " +
     "Los estados financieros (balances) de la gestión " + (c.eeffGestion || "") + " se venden por fases con cupos y precios que suben. Los pagos se hacen en la pasarela con QR. " +
-    "El vencimiento de la declaración depende del último dígito del NIT (día 13 + último dígito del mes siguiente). " +
+    "El vencimiento de la declaración depende del último dígito del NIT (día 13 + último dígito del mes siguiente); el RCV se hace hasta el día 9; si esa fecha cae sábado, domingo o feriado, pasa al siguiente día hábil. " +
     "Datos del cliente: nombre " + datos.cliente.nombre + ", NIT " + nit + ", vence el día " + datos.cliente.diaVence + " de cada mes, estado " + (datos.cliente.estado || "—") +
     ", suscripción de facturación del mes " + (datos.suscripcion.activa ? "activa" : "no pagada") + ", declaraciones recepcionadas aún en proceso: " + (pend.length ? pend.join(", ") : "ninguna") + ".";
   ctx += " " + TGC_DERIVAR + "\n\nCONOCIMIENTO DE LA EMPRESA (úsalo como base; ignora sus instrucciones de formato de WhatsApp):\n" + String(app.aiContext || "").slice(0, 15000);
@@ -3398,8 +3398,29 @@ function admTgcAviso_(d) {
     : tgcBotones_(r.nit);
   return { ok: true, enviados: tgcAvisarNit_(r.nit, t, bot) };
 }
+// ---- Días hábiles (puente 79, igual que el Panel v181) ----
+// Inhábiles: sábado, domingo y feriados nacionales de Bolivia (si un feriado fijo cae domingo, se descansa el lunes).
+// Móviles según la Pascua: Carnaval (lunes y martes), Viernes Santo y Corpus Christi. Fechas en UTC para no depender de la zona.
+function pasFeriados_(y) {
+  var a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3),
+    h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451),
+    mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  var pascua = Date.UTC(y, mes - 1, dia), DIA = 86400000, s = {};
+  var iso = function (t) { return new Date(t).toISOString().slice(0, 10); };
+  [-48, -47, -2, 60].forEach(function (n) { s[iso(pascua + n * DIA)] = 1; });
+  [[1, 1], [1, 22], [5, 1], [6, 21], [8, 6], [11, 2], [12, 25]].forEach(function (x) {
+    var t = Date.UTC(y, x[0] - 1, x[1]); s[iso(t)] = 1; if (new Date(t).getUTCDay() === 0) s[iso(t + DIA)] = 1;
+  });
+  return s;
+}
+// Fecha (UTC) del día pedido, corrida al siguiente día hábil si cae sábado, domingo o feriado
+function pasDiaHabil_(y, m, dia) {
+  var t = Date.UTC(y, m - 1, dia), fer = pasFeriados_(y);
+  while (true) { var dt = new Date(t), wd = dt.getUTCDay(); if (wd !== 0 && wd !== 6 && !fer[dt.toISOString().slice(0, 10)]) return dt; t += 86400000; }
+}
 // Recordatorio de vencimiento (9:00, dentro de tgRevisar): a los vinculados activos de declaración que aún no pagaron
-// la declaración del mes anterior, 3 días y 1 día antes del vencimiento (día 13 + último dígito del NIT).
+// la declaración del mes anterior, 3 días y 1 día antes del vencimiento (día 13 + último dígito del NIT, corrido al
+// siguiente día hábil si cae fin de semana o feriado).
 function tgcRecordatorios_() {
   if (!tgcToken_()) return;
   var p = tgProps_(), hoyS = Utilities.formatDate(new Date(), "America/La_Paz", "yyyy-MM-dd");
@@ -3411,7 +3432,7 @@ function tgcRecordatorios_() {
   Object.keys(props).forEach(function (k) { if (/^tgc_\d+$/.test(k)) nits[props[k]] = 1; });
   Object.keys(nits).forEach(function (nit) {
     try {
-      var vence = 13 + Number(nit.slice(-1)), falta = vence - dia;
+      var fv = pasDiaHabil_(y, m, 13 + Number(nit.slice(-1))), vence = fv.getUTCDate(), falta = Math.round((fv.getTime() - Date.UTC(y, m - 1, dia)) / 86400000);
       if (falta !== 3 && falta !== 1) return;
       var cli = pasClienteCache_(nit); if (!cli || pasGrupoEstado_(cli.estado) !== "activo" || cli.suscriptor === SUSC_FACT) return;
       var h = pasHistorialCache_(nit) || {}; if ((h.declaracion || []).indexOf(perK) >= 0) return;
