@@ -15,7 +15,7 @@
 <link rel="apple-touch-icon" href="marca/iconos/icono-app-principal-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Akshar:wght@500;600;700&display=swap">
 <style>
 /* Paleta NUMMEROS (verde) · claro por defecto, modo oscuro verde con .dark · layout barra lateral a pantalla completa */
 :root{
@@ -260,6 +260,37 @@ tbody tr:hover{background:var(--panel2)}
 .fijo-aviso{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--accent);border-radius:12px;padding:9px 14px;margin:0 0 16px;font-size:13px}
 .fijo-aviso .btn{padding:6px 12px;font-size:13px;margin-left:auto}
 @media (max-width:760px){.fijo{flex:1 1 140px;min-width:0}#cxClock{display:none}}
+
+/* ===== v183 · Botones y desplegables con el estilo del manual de marca NUMMEROS (Akshar, verde #235347) ===== */
+.btn{font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:600;font-size:15px;letter-spacing:.01em;padding:10px 16px;border-radius:10px;border:1px solid transparent;transition:transform .12s,box-shadow .12s,background .12s,border-color .12s}
+.btn:hover{filter:none;transform:translateY(-1px);box-shadow:0 4px 12px rgba(5,31,32,.16)}
+.btn:active{transform:none;box-shadow:none}
+.btn:disabled,.btn[disabled]{opacity:.5;transform:none;box-shadow:none;cursor:default}
+.btn.sec,.btn.ghost{background:transparent;color:var(--txt);border:1px solid var(--line)}
+.btn.sec:hover,.btn.ghost:hover{background:var(--panel2);border-color:var(--accent);box-shadow:none}
+.mini{font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:600;font-size:13px;letter-spacing:.01em;padding:5px 10px;border-radius:6px;background:var(--panel);border:1px solid var(--line);color:var(--txt);transition:border-color .12s,color .12s,background .12s}
+.mini:hover{border-color:var(--accent);color:var(--accent);background:var(--panel2)}
+.subtabs .subtab{font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-size:15px}
+select{-webkit-appearance:none;appearance:none;background-color:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:8px 34px 8px 12px;font-size:13.5px;font-weight:600;cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23235347' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 12px center;background-size:12px;transition:border-color .12s,box-shadow .12s}
+html.dark select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238EB69B' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E")}
+select:hover{border-color:var(--accent)}
+select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(35,83,71,.18)}
+select:disabled{opacity:.6;cursor:default}
+.field select,.formcard select{padding-right:34px;background-color:var(--panel2)}
+select.mini{padding:5px 28px 5px 10px;background-position:right 9px center;font-size:12.5px}
+select option{background:var(--panel);color:var(--txt);font-weight:500}
+/* Lista desplegable con bordes redondeados y la paleta, en Edge/Chrome nuevos (los demás usan la lista normal) */
+@supports (appearance:base-select){
+  select,::picker(select){appearance:base-select}
+  select::picker-icon{display:none}
+  ::picker(select){border:1px solid var(--line);border-radius:12px;padding:6px;background:var(--panel);box-shadow:0 12px 32px rgba(5,31,32,.22);margin-top:4px}
+  select option{padding:8px 12px;border-radius:8px;font-size:13.5px}
+  select option:hover,select option:focus-visible{background:var(--panel2);color:var(--accent)}
+  select option:checked{background:var(--accent);color:var(--accent-ink);font-weight:600}
+  select option::checkmark{display:none}
+}
 </style>
 <!-- Vista previa al compartir el enlace (WhatsApp, Facebook, Telegram) -->
 <meta name="description" content="Panel de CONTAX: clientes, declaraciones, trámites, recepción y facturación en un solo lugar.">
@@ -288,7 +319,7 @@ tbody tr:hover{background:var(--panel2)}
       <input id="password" type="password" placeholder="Tu contraseña / PIN" autocomplete="current-password" />
       <button class="btn block" id="loginBtn">Entrar</button>
       <div class="msg" id="loginMsg"></div>
-      <span class="ver" style="margin-top:18px">v182</span>
+      <span class="ver" style="margin-top:18px">v183</span>
     </div>
     <div class="loginhero">
       <div class="mark"><div class="numm-logo-light"></div></div>
@@ -316,7 +347,7 @@ tbody tr:hover{background:var(--panel2)}
       <div class="sb-brand">
         <img src="marca/logos/nummeros-logotipo-horizontal-blanco.svg" alt="NUMMEROS by CONTAX">
         <img class="iso" src="marca/logos/nummeros-isotipo-blanco.svg" alt="NUMMEROS">
-        <span class="ver" style="margin-left:auto">v182</span>
+        <span class="ver" style="margin-left:auto">v183</span>
       </div>
       <nav class="tabs">
       <div class="navgroup" data-sec="portal">PORTAL</div>
@@ -422,7 +453,7 @@ tbody tr:hover{background:var(--panel2)}
 </div>
 
 <script src="config.js?v=82"></script>
-<script type="module" src="app.js?v=182"></script>
+<script type="module" src="app.js?v=183"></script>
 <script src="tablas.js?v=166" defer></script>
 <script src="version-aviso.js" defer></script>
 </body>

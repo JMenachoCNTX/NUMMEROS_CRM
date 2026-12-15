@@ -2022,7 +2022,7 @@ function portalPdf_(nit, d) {
         tipoServicio: r.servicio || r.servicioNombre || "", detalleServicio: r.detalleServicio || "", importe: r.importe, formaPago: r.tipoPago || "", atencion: r.atencion || "", comentarios: "" }, "CONTAX - Contabilidad e Impuestos");
       nombre = "Orden-Recepcion-" + (r.nroRecepcion || r.id) + ".pdf";
     } else {
-      var filas = [["Período", r.mesRecepcion], ["Detalle", r.detalleServicio], ["Estado", ({ terminado: "Presentada", falta_declarar: "En revisión final", rcv: "En proceso", pendiente: "Recibida", revision: "Pago en revisión" })[portalEstadoDJ_(r)]],
+      var filas = [["Período", r.mesRecepcion], ["Detalle", r.detalleServicio], ["Estado", ({ terminado: "Presentada", externo: "Presentada por el cliente", falta_declarar: "En revisión final", rcv: "En proceso", pendiente: "Recibida", revision: "Pago en revisión" })[portalEstadoDJ_(r)]],
         ["Fecha de presentación", String(r.dj_fechaDeclaracion || "").slice(0, 10)], ["Cantidad de facturas", r.dj_cantFacturas], ["Total ventas", pasNum_(r.dj_totalVentas) ? "Bs " + pasFmt_(pasNum_(r.dj_totalVentas)) : ""],
         ["Total compras", pasNum_(r.dj_totalCompras) ? "Bs " + pasFmt_(pasNum_(r.dj_totalCompras)) : ""], ["Crédito fiscal", r.dj_creditoFiscal ? "Bs " + pasFmt_(pasNum_(r.dj_creditoFiscal)) : ""],
         ["IVA por pagar", pasNum_(r.dj_ivaPagar) ? "Bs " + pasFmt_(pasNum_(r.dj_ivaPagar)) : "Bs 0,00"], ["IT por pagar", pasNum_(r.dj_itPagar) ? "Bs " + pasFmt_(pasNum_(r.dj_itPagar)) : "Bs 0,00"],
@@ -2037,7 +2037,7 @@ function portalPdf_(nit, d) {
       var k = anio + "-" + ("0" + m).slice(-2), xs = datos.declaraciones.filter(function (x) { return x.key === k; });
       if (!xs.length) { rows += "<tr><td>" + PAS_MESES[m - 1] + '</td><td class="mut">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">—</td></tr>'; continue; }
       xs.forEach(function (x) { tv += x.ventas; tc += x.compras; ti += x.iva; tt += x.it;
-        rows += "<tr><td>" + PAS_MESES[m - 1] + "</td><td>" + esc(({ terminado: "Presentada", falta_declarar: "En revisión final", rcv: "En proceso", pendiente: "Recibida", revision: "En revisión" })[x.estado] || x.estado) + '</td><td class="r">' + pasFmt_(x.ventas) + '</td><td class="r">' + pasFmt_(x.compras) + '</td><td class="r">' + pasFmt_(x.iva) + '</td><td class="r">' + pasFmt_(x.it) + "</td></tr>"; });
+        rows += "<tr><td>" + PAS_MESES[m - 1] + "</td><td>" + esc(({ terminado: "Presentada", externo: "Presentada por el cliente", falta_declarar: "En revisión final", rcv: "En proceso", pendiente: "Recibida", revision: "En revisión" })[x.estado] || x.estado) + '</td><td class="r">' + pasFmt_(x.ventas) + '</td><td class="r">' + pasFmt_(x.compras) + '</td><td class="r">' + pasFmt_(x.iva) + '</td><td class="r">' + pasFmt_(x.it) + "</td></tr>"; });
     }
     var util = tv - tc;
     html = portalHojaNummeros_("Reporte anual de declaraciones", "Gestión " + anio, cli,

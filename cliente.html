@@ -198,7 +198,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
   function anim(t1, t2) { return '<div class="animFull"><div class="animN" role="status"><div class="anC"><svg class="anArc" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="54"/></svg><img src="marca/logos/nummeros-isotipo-blanco.svg" alt="" class="anLogo"></div><b>' + t1 + "</b><span>" + t2 + '</span><i class="anBar"><i></i></i></div></div>'; }
   var MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
   var EST = {
-    terminado: ["Terminado", "b-ok"], falta_declarar: ["En revisión final", "b-proc"], rcv: ["En proceso", "b-proc"], proceso: ["En proceso", "b-proc"],
+    terminado: ["Terminado", "b-ok"], externo: ["Presentada por ti", "b-ok"], falta_declarar: ["En revisión final", "b-proc"], rcv: ["En proceso", "b-proc"], proceso: ["En proceso", "b-proc"],
     pendiente: ["Recibido", "b-mut"], revision: ["Pago en revisión", "b-pend"]
   };
   function badge(e) { var x = EST[e] || [e, "b-mut"]; return '<span class="badge ' + x[1] + '">' + esc(x[0]) + "</span>"; }
@@ -419,7 +419,7 @@ if(mq&&mq.addEventListener)mq.addEventListener("change",aplicar);aplicar();})();
   }
 
   // Documentos de la declaración que sube CONTAX (RCV, formularios, libro de compras y QR de pago)
-  var NOM_DJ = { rcv: "RCV", f200: "Formulario 200 (IVA)", f400: "Formulario 400 (IT)", compras: "Libro de compras", qr: "QR de pago", qr2: "QR de pago 2" };
+  var NOM_DJ = { rcv: "RCV", f110: "Formulario 110 (RC-IVA)", f200: "Formulario 200 (IVA)", f400: "Formulario 400 (IT)", compras: "Libro de compras", qr: "QR de pago", qr2: "QR de pago 2" };
   function docsDecl(r) {
     var l = r.archivos || []; if (!l.length) return "";
     var hoy = new Date().toISOString().slice(0, 10);

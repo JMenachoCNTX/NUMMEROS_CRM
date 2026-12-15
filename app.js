@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "182";
+const APP_VERSION = "183";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -212,30 +212,7 @@ async function ctrlSync(uid) {
   } catch (e) { console.warn("CONTROL: no se pudo sincronizar el acceso", e); }
 }
 
-// ---------- SISTEMAS: accesos a todos los sistemas (antes eran botones en el encabezado) ----------
-const SISTEMAS = [
-  ["CONTAX", [
-    ["Sistema contable", "Contabilidad completa de CONTAX y de los clientes.", "http://sistema.contaxbolivia.com/", "M4 20h16M6 16l4-5 3 3 5-7"],
-    ["Portal del Cliente", "Lo que ve cada cliente: declaraciones, documentos y pagos de Yango.", "cliente.html", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"],
-    ["Pasarela de pagos", "Página donde los clientes pagan con QR (vista previa).", "pagos.html?vista=previa", "M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M7 15h3"]
-  ]],
-  ["Yango / MTG", [
-    ["CONTROL", "Pagos y facturas de los repartidores (entras con tu mismo usuario).", "https://nummeroscontrol.contaxbolivia.com/", "M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"],
-    ["Portal de repartidores", "Lo que ve cada repartidor: sus pagos, facturas y pólizas.", "https://portalnummeros.contaxbolivia.com/", "M5.5 17a3.5 3.5 0 1 0 0 .01M18.5 17a3.5 3.5 0 1 0 0 .01M5.5 17h6l3-6h-4M15 6h2l3.5 11"]
-  ]],
-  ["Contenido y webs", [
-    ["EdiThor", "Editor de imágenes y tutoriales de NUMMEROS.", "https://edithornummeros.contaxbolivia.com/", "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"],
-    ["Web de CONTAX", "Página institucional de CONTAX.", "https://contaxbolivia.com/", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"],
-    ["Web de NUMMEROS", "Página institucional de NUMMEROS.", "https://nummeros.contaxbolivia.com/", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"]
-  ]],
-  ["Marca", [
-    ["Marca NUMMEROS", "Manual de marca: logos, colores, letras y plantillas de NUMMEROS.", "https://edithornummeros.contaxbolivia.com/manuales/nummeros/", "M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.5 0-.4-.2-.7-.4-1-.2-.3-.4-.6-.4-1 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.4-4-8-9-8zM7.5 11.5h.01M10.5 7.5h.01M15 8h.01"],
-    ["Marca CONTAX", "Manual de marca: logos, colores, letras y plantillas de CONTAX.", "https://edithornummeros.contaxbolivia.com/manuales/contax/", "M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.5 0-.4-.2-.7-.4-1-.2-.3-.4-.6-.4-1 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.4-4-8-9-8zM7.5 11.5h.01M10.5 7.5h.01M15 8h.01"]
-  ]],
-  ["Recursos humanos", [
-    ["RRHH", "Personal, boletas de pago, certificados de trabajo y planillas.", "https://jmenachocntx.github.io/RRHH-NUMMEROS/", "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"]
-  ]]
-];
+// ---------- SISTEMAS ----------
 // Portadas que salen al compartir cada enlace por WhatsApp, Telegram o Facebook (etiquetas og: de cada sistema).
 // Las imágenes se diseñan en EdiThor (pestaña Claude, «Portada para enlaces») y viven en la carpeta og/ de cada repo.
 const PORTADAS = [
@@ -258,37 +235,55 @@ const PORTADAS = [
   ["Junkers Car Wash", "https://jmenachocntx.github.io/Sistema-NUMMEROS-Junkers-CARWASH/", "https://jmenachocntx.github.io/Sistema-NUMMEROS-Junkers-CARWASH/og/portada.jpg", "Junkers Car Wash · NUMMEROS", "Sistema del lavadero: órdenes de lavado, caja, tienda y personal."],
   ["Party Hub", "https://shotparty.nummeros.contaxbolivia.com/", "https://shotparty.nummeros.contaxbolivia.com/og/portada.jpg", "Party Hub · NUMMEROS", "Juegos para compartir con amigos: ruleta, verdad o reto y más."]
 ];
+// v183: la vista previa también abre el sistema. Se agrupa como antes (CONTAX, Yango / MTG…). Los que no tienen
+// portada (manuales de marca) salen con una tarjeta verde. SIS_ABRIR = dirección para abrir cuando no es la misma que se comparte.
+const SIS_GRUPOS = [
+  ["CONTAX", ["Panel", "Sistema contable", "Portal del Cliente", "Pasarela de pagos", "Escanear facturas", "Subir documentos", "Web de CONTAX"]],
+  ["Yango / MTG", ["CONTROL", "Portal de repartidores", "Conciliaciones"]],
+  ["Sistemas para clientes", ["Grupo Velasco", "PE$O Finanzas", "Cotizaciones (LVG)", "Junkers Car Wash"]],
+  ["Contenido y webs", ["EdiThor", "Web de NUMMEROS", "Party Hub"]],
+  ["Marca", ["Marca NUMMEROS", "Marca CONTAX"]],
+  ["Recursos humanos", ["RRHH"]]
+];
+const SIS_ABRIR = { "Pasarela de pagos": "pagos.html?vista=previa", "Portal del Cliente": "cliente.html" };
+const SIS_SIN_PORTADA = {
+  "Marca NUMMEROS": ["https://edithornummeros.contaxbolivia.com/manuales/nummeros/", "Manual de marca NUMMEROS", "Logos, colores, letras y plantillas de NUMMEROS."],
+  "Marca CONTAX": ["https://edithornummeros.contaxbolivia.com/manuales/contax/", "Manual de marca CONTAX", "Logos, colores, letras y plantillas de CONTAX."]
+};
 function portadasHTML() {
   const host = u => u.replace(/^https?:\/\//, "").split("/")[0];
   const v = "?v=" + APP_VERSION;
-  return `<h3 style="margin:8px 0 4px">Vista previa al compartir</h3>
-    <p class="lead" style="margin:0 0 12px">Así se ve cada enlace cuando lo mandas por WhatsApp, Telegram o Facebook. Toca la imagen para verla grande.</p>
-    <style>.og-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin:0 0 22px}
-      .og-card{background:#D9FDD3;border-radius:12px;padding:5px;box-shadow:0 1px 2px rgba(0,0,0,.15);color:#111B21}
-      .og-card .og-in{background:#F0F2F5;border-radius:8px;overflow:hidden}
-      .og-card img{display:block;width:100%;aspect-ratio:1200/630;object-fit:cover;background:#DDE3E0;cursor:zoom-in}
+  const P = {}; PORTADAS.forEach(x => { P[x[0]] = x; });
+  const tarjeta = n => {
+    const x = P[n], sp = SIS_SIN_PORTADA[n]; if (!x && !sp) return "";
+    const u = x ? x[1] : sp[0], abrir = SIS_ABRIR[n] || u, t = x ? x[3] : sp[1], d = x ? x[4] : sp[2];
+    const img = x ? `<img src="${escape(x[2] + v)}" alt="${escape(t)}" loading="lazy">` : `<div class="og-sin"><span>${escape(n)}</span></div>`;
+    return `<div class="og-card"><a class="og-in" href="${escape(abrir)}" target="_blank" rel="noopener" title="Abrir ${escape(n)}">${img}<div class="og-t"><b>${escape(t)}</b><span>${escape(d)}</span><small>${escape(host(u))}</small></div></a>
+      <div class="og-b">${x ? `<button type="button" class="og-zoom" data-img="${escape(x[2] + v)}" title="Ver la imagen grande">🔍</button>` : ""}<button type="button" data-copy="${escape(u)}">Copiar enlace</button><a class="og-abrir" href="${escape(abrir)}" target="_blank" rel="noopener">Abrir ↗</a></div></div>`;
+  };
+  return `<style>.og-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;margin:0 0 24px}
+      .og-card{background:#D9FDD3;border-radius:12px;padding:5px;box-shadow:0 1px 2px rgba(0,0,0,.15);color:#111B21;transition:transform .12s,box-shadow .12s}
+      .og-card:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(5,31,32,.18)}
+      .og-card .og-in{display:block;background:#F0F2F5;border-radius:8px;overflow:hidden;color:inherit;text-decoration:none}
+      .og-card img,.og-card .og-sin{display:block;width:100%;aspect-ratio:1200/630;object-fit:cover;background:#DDE3E0}
+      .og-card .og-sin{display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#235347,#051F20);color:#DAF1DE;font:700 26px Arimo,Arial,sans-serif}
       .og-card .og-t{padding:7px 10px 9px;font-size:13px;line-height:1.3}.og-card .og-t b{display:block;margin-bottom:2px}
       .og-card .og-t span{display:block;color:#54656F;font-size:12.5px}.og-card .og-t small{display:block;color:#8696A0;font-size:12px;margin-top:3px}
-      .og-card .og-u{display:block;padding:6px 8px 2px;font-size:13px;color:#027EB5;word-break:break-all;text-decoration:none}
-      .og-card .og-b{display:flex;gap:6px;padding:4px 6px;align-items:center}.og-card .og-b .lbl{font-weight:600;font-size:12.5px;color:#111B21;margin-right:auto}
-      .og-card .og-b button{font:inherit;font-size:12px;border:0;border-radius:999px;padding:5px 10px;background:#fff;color:#235347;cursor:pointer}
+      .og-card .og-b{display:flex;gap:6px;padding:6px 6px 2px;align-items:center;justify-content:flex-end;white-space:nowrap}.og-card .og-b .og-abrir{margin-left:auto}.og-card .og-b .lbl{font-weight:700;font-size:12.5px;color:#111B21;margin-right:auto}
+      .og-card .og-b button,.og-card .og-b .og-abrir{font:inherit;font-size:12px;border:0;border-radius:999px;padding:5px 10px;background:#fff;color:#235347;cursor:pointer;text-decoration:none;font-weight:600}
+      .og-card .og-b .og-abrir{background:#235347;color:#fff}
       .og-big{position:fixed;inset:0;background:rgba(0,0,0,.82);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px;cursor:zoom-out}
       .og-big img{max-width:min(1200px,100%);max-height:100%;border-radius:10px}</style>
-    <div class="og-grid">${PORTADAS.map(([n, u, im, t, d]) => `<div class="og-card"><div class="og-in"><img src="${escape(im + v)}" alt="${escape(t)}" loading="lazy"><div class="og-t"><b>${escape(t)}</b><span>${escape(d)}</span><small>${escape(host(u))}</small></div></div>
-      <a class="og-u" href="${escape(u)}" target="_blank" rel="noopener">${escape(u)}</a>
-      <div class="og-b"><span class="lbl">${escape(n)}</span><button type="button" data-copy="${escape(u)}">Copiar enlace</button></div></div>`).join("")}</div>`;
+    ${SIS_GRUPOS.map(([g, l]) => `<h3 style="margin:6px 0 10px">${escape(g)}</h3><div class="og-grid">${l.map(tarjeta).join("")}</div>`).join("")}`;
 }
 function wirePortadas(root) {
   root.querySelectorAll(".og-card [data-copy]").forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "✓ Copiado"; setTimeout(() => { b.textContent = "Copiar enlace"; }, 1800); } catch (e) {} });
-  root.querySelectorAll(".og-card img").forEach(i => {
-    i.onclick = () => { const o = document.createElement("div"); o.className = "og-big"; const big = document.createElement("img"); big.src = i.src; big.alt = i.alt; o.appendChild(big); o.onclick = () => o.remove(); document.body.appendChild(o); };
+  root.querySelectorAll(".og-card .og-zoom").forEach(i => {
+    i.onclick = () => { const o = document.createElement("div"); o.className = "og-big"; const big = document.createElement("img"); big.src = i.dataset.img; o.appendChild(big); o.onclick = () => o.remove(); document.body.appendChild(o); };
   });
 }
 function renderSistemas() {
-  el("v-sistemas").innerHTML = `<h1>Sistemas</h1><p class="lead">Todos los sistemas de CONTAX y NUMMEROS en un solo lugar. Se abren en otra pestaña.</p>
-    <style>.sis-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin:0 0 22px}.sis{display:flex;gap:12px;align-items:flex-start;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--txt);text-decoration:none;transition:.12s}
-      .sis:hover{border-color:var(--sage);transform:translateY(-1px)}.sis .ico2{width:40px;height:40px;border-radius:10px;background:var(--panel2);color:var(--accent);display:flex;align-items:center;justify-content:center;flex-shrink:0}.sis b{display:block;margin-bottom:3px}.sis small{color:var(--muted);font-size:12.5px;line-height:1.35}</style>
-    ${SISTEMAS.map(([g, l]) => `<h3 style="margin:0 0 10px">${escape(g)}</h3><div class="sis-grid">${l.map(([n, d, u, ic]) => `<a class="sis" href="${escape(u)}" target="_blank" rel="noopener"><span class="ico2"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ic}"/></svg></span><span><b>${escape(n)}</b><small>${escape(d)}</small></span></a>`).join("")}</div>`).join("")}${portadasHTML()}`;
+  el("v-sistemas").innerHTML = `<h1>Sistemas</h1><p class="lead">Todos los sistemas de CONTAX y NUMMEROS. Toca una tarjeta para <b>abrirlo</b> en otra pestaña; así también se ve el enlace cuando lo mandas por WhatsApp, Telegram o Facebook.</p>${portadasHTML()}`;
   wirePortadas(el("v-sistemas"));
 }
 function buildNav() {
@@ -5475,8 +5470,12 @@ const DJ_ESTADOS = [
   ["pendiente", "Pendiente", "off"],
   ["rcv", "RCV en curso", "mut"],
   ["falta_declarar", "Falta declarar", "danger"],
-  ["terminado", "Terminado", "ok"]
+  ["terminado", "Terminado", "ok"],
+  ["externo", "Lo declaró el cliente", "mut"]
 ];
+// v183: «externo» = el cliente (u otro contador) ya presentó la declaración; para nosotros cuenta como hecha.
+function djHecho(k) { return k === "terminado" || k === "externo"; }
+const DJ_EXT_MOTIVOS = ["Lo declaró su otro contador", "Lo declaró el cliente por su cuenta", "No esperó y lo presentó antes", "Ya no requiere la declaración de este mes"];
 // Estado: si alguien lo fijó a mano se respeta; si no, se calcula solo con lo llenado
 function djEstado(r) {
   if (r.dj_estado && DJ_ESTADOS.some(e => e[0] === r.dj_estado)) return r.dj_estado;
@@ -5502,12 +5501,23 @@ function djYo() { const n = (ME && (ME.name || ME.email || "")) || ""; return n.
 function djEquipo() { const yo = djYo(); return yo && DJ_EQUIPO_DEF.indexOf(yo) < 0 ? [yo].concat(DJ_EQUIPO_DEF) : DJ_EQUIPO_DEF.slice(); }
 function djHoy() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function djFechaTxt(iso) { if (!iso) return ""; const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso); }
-const DJ_UI = { q: "", est: "faltan", per: "", resp: "", tab: "lista", agr: "periodo", orden: "", urg: false };
+// Tipo de declaración según el detalle: Sin Mov., Manuales, Electrónicas, Mixtas, F110 u Otros (v183)
+const DJ_TIPOS_DECL = [["sinmov", "Sin Mov."], ["manual", "Manuales"], ["electr", "Electrónicas"], ["mixta", "Mixtas"], ["f110", "F110"], ["otros", "Otros"]];
+function djTipoDecl(r) {
+  const d = recNormTxt(r.detalleServicio || "");
+  if (/SIN MOVIMIENTO/.test(d)) return "sinmov";
+  if (/\b110\b|DEPENDIENTE/.test(d)) return "f110";
+  if (/MIXTA/.test(d)) return "mixta";
+  if (/MANUAL/.test(d)) return "manual";
+  if (/ELECTR/.test(d)) return "electr";
+  return "otros";
+}
+const DJ_UI = { q: "", est: "faltan", tipo: "", per: "", resp: "", tab: "lista", agr: "periodo", orden: "", urg: false };
 // Período vigente = el mes anterior al actual (en diciembre se declara noviembre). Sus plazos son los que corren este mes;
 // los períodos más antiguos ya están fuera de plazo (multa RCV 100 UFV, F200 50 UFV y F400 50 UFV).
 function djPerVigente() { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
 // Agrupa estados para el resumen: En proceso = RCV en curso + Falta declarar; Entregado = Terminado
-function djGrupo(k) { return k === "terminado" ? "entregado" : (k === "rcv" || k === "falta_declarar") ? "en_proceso" : "pendiente"; }
+function djGrupo(k) { return djHecho(k) ? "entregado" : (k === "rcv" || k === "falta_declarar") ? "en_proceso" : "pendiente"; }
 function djResumenHTML(base, conDinero) {
   const tot = l => {
     const o = { n: l.length, bs: 0, pendiente: 0, en_proceso: 0, entregado: 0 };
@@ -5568,14 +5578,18 @@ function paintDDJJ() {
   const periodos = [...new Set(base.map(recPeriodoKey).filter(Boolean))].sort().reverse();
   let list = base;
   if (DJ_UI.per) list = list.filter(r => recPeriodoKey(r) === DJ_UI.per);
-  if (DJ_UI.est === "faltan") list = list.filter(r => djEstado(r) !== "terminado");
+  if (DJ_UI.est === "faltan") list = list.filter(r => !djHecho(djEstado(r)));
   else if (DJ_UI.est) list = list.filter(r => djEstado(r) === DJ_UI.est);
   if (DJ_UI.resp) list = list.filter(r => r.dj_rcvPor === DJ_UI.resp || r.dj_declaradoPor === DJ_UI.resp);
+  // v183 · filtro por tipo de declaración (según el detalle del servicio)
+  const tiposCnt = {}; list.forEach(r => { const t = djTipoDecl(r); tiposCnt[t] = (tiposCnt[t] || 0) + 1; });
+  const tiposTot = list.length;
+  if (DJ_UI.tipo) list = list.filter(r => djTipoDecl(r) === DJ_UI.tipo);
   if (DJ_UI.q) { const q = DJ_UI.q.toLowerCase(); list = list.filter(r => [r.clienteNombre, r.nit, r.clienteId, r.detalleServicio, r.mesRecepcion, r.nroRecepcion, r.rubro].join(" ").toLowerCase().includes(q)); }
   // Vencimientos (v181): RCV hasta el 9 y declaración día 13 + último dígito del NIT, corridos a día hábil
   // Solo el período vigente tiene cuenta regresiva; los anteriores ya están fuera de plazo (con multa).
   const vig = djPerVigente();
-  const vto = r => { const est = djEstado(r), per = recPeriodoKey(r), term = est === "terminado";
+  const vto = r => { const est = djEstado(r), per = recPeriodoKey(r), term = djHecho(est);
     if (term || !per || per > vig) return { min: 9999 };
     if (per < vig) return { tarde: true, rcvTarde: !r.dj_rcvFinalizado, min: 9998 };
     const rcv = !r.dj_rcvFinalizado ? vtoRcv(per) : null, dec = cmVencimiento(r.nit, per);
@@ -5588,11 +5602,11 @@ function paintDDJJ() {
   const cnt = k => base.filter(r => djEstado(r) === k).length;
   const ck = v => v ? `<span style="color:var(--ok);font-weight:700">✓</span>` : `<span style="color:var(--muted)">·</span>`;
   const rows = list.map((r, i) => `<tr class="dj-row" data-id="${r.id}" style="cursor:pointer">
-      <td class="mono">${i + 1}</td>
+      <td class="mono dj-fijo1">${i + 1}</td>
+      <td class="dj-cli dj-fijo2"><b title="${escape(r.clienteNombre || "")}">${escape(r.clienteNombre || "—")}</b>${fichaOjo(r.nit)}${iueBadge(r.nit)}<div style="color:var(--muted);font-size:11.5px">NIT ${escape(String(r.nit || "—"))}${r.clienteId ? " · ID " + escape(String(r.clienteId)) : ""} · ${escape(r.rubro || "")}</div></td>
+      <td class="dj-cut" style="font-size:12px" title="${escape(r.detalleServicio || "")}">${escape(r.detalleServicio || "—")}<div style="color:var(--muted);font-size:11px">${escape(r.fecha || djFechaTxt(r.fechaISO))}</div></td>
       <td>${escape(recPeriodoTxt(recPeriodoKey(r)))}</td>
       <td>${vtoCelda(vto(r))}</td>
-      <td class="dj-cli"><b title="${escape(r.clienteNombre || "")}">${escape(r.clienteNombre || "—")}</b>${fichaOjo(r.nit)}${iueBadge(r.nit)}<div style="color:var(--muted);font-size:11.5px">NIT ${escape(String(r.nit || "—"))}${r.clienteId ? " · ID " + escape(String(r.clienteId)) : ""} · ${escape(r.rubro || "")}</div></td>
-      <td class="dj-cut" style="font-size:12px" title="${escape(r.detalleServicio || "")}">${escape(r.detalleServicio || "—")}<div style="color:var(--muted);font-size:11px">${escape(r.fecha || djFechaTxt(r.fechaISO))}</div></td>
       <td>${escape(r.dj_rcvPor || "—")}</td>
       <td style="text-align:center">${ck(r.dj_rcvIniciado)} ${ck(r.dj_rcvFinalizado)}${r.dj_rcvConsolidado ? `<div style="font-size:10.5px;color:var(--ok);font-weight:700" title="Consolidado sin multa">CONSOL.</div>` : ""}</td>
       <td class="dj-cut" style="font-size:12px" title="${escape([r.dj_estadoRcv, r.dj_respuestaCliente].filter(Boolean).join(" · "))}">${escape(r.dj_estadoRcv || "")}${r.dj_respuestaCliente ? `<div style="color:var(--muted);font-size:11px">${escape(r.dj_respuestaCliente)}</div>` : ""}</td>
@@ -5617,7 +5631,7 @@ function paintDDJJ() {
   el("v-declaraciones").innerHTML = `${djCabecera()}${tabs}
     <div class="kpis dash-kpis dj-kpis">
       <div class="kpi dj-kpi" data-k="" style="cursor:pointer;${DJ_UI.est === "" ? "outline:2px solid var(--accent)" : ""}"><div class="n">${base.length}</div><div class="l">Total</div></div>
-      <div class="kpi dj-kpi" data-k="faltan" style="cursor:pointer;${DJ_UI.est === "faltan" ? "outline:2px solid var(--accent)" : ""}"><div class="n" style="color:var(--warn)">${base.length - cnt("terminado")}</div><div class="l">Faltan</div></div>
+      <div class="kpi dj-kpi" data-k="faltan" style="cursor:pointer;${DJ_UI.est === "faltan" ? "outline:2px solid var(--accent)" : ""}"><div class="n" style="color:var(--warn)">${base.length - cnt("terminado") - cnt("externo")}</div><div class="l">Faltan</div></div>
       ${DJ_ESTADOS.map(([k, l]) => `<div class="kpi dj-kpi" data-k="${k}" style="cursor:pointer;${DJ_UI.est === k ? "outline:2px solid var(--accent)" : ""}"><div class="n" ${k === "terminado" ? 'style="color:var(--ok)"' : k === "falta_declarar" ? 'style="color:var(--danger)"' : ""}>${cnt(k)}</div><div class="l">${l}</div></div>`).join("")}
     </div>
     ${urgentes.length || DJ_UI.urg ? `<div id="dj_urg" style="cursor:pointer;margin:8px 0;padding:10px 12px;border:1px solid var(--danger);border-radius:10px;color:var(--danger);font-size:13px">⚠️ <b>${urgentes.length}</b> ${urgentes.length === 1 ? "declaración" : "declaraciones"} de <b>${escape(recPeriodoTxt(vig))}</b> (el período que se declara este mes) ${urgentes.length === 1 ? "vence" : "vencen"} <b>hoy o en los próximos 2 días</b>, o ya vencieron sin terminar. <u>${DJ_UI.urg ? "Ver todas" : "Ver solo esas"}</u></div>` : ""}
@@ -5630,10 +5644,11 @@ function paintDDJJ() {
       <input id="dj_q" placeholder="Buscar cliente, NIT, ID…" value="${escape(DJ_UI.q)}" style="flex:1;min-width:200px">
       <button class="mini" id="dj_reload">↻ Actualizar</button>
     </div>
-    <style>.dj-tbl td,.dj-tbl th{white-space:nowrap;vertical-align:middle}.dj-tbl td.dj-cli{min-width:260px;max-width:340px;overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cli b{display:inline-block;max-width:300px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}.dj-tbl td.dj-cli div{overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cut{max-width:200px;overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cut div{overflow:hidden;text-overflow:ellipsis}.dj-kpis .kpi{padding:8px 12px}.dj-kpis .kpi .n{font-size:19px}.dj-kpis{margin-bottom:10px}</style>
+    <style>.dj-tbl td,.dj-tbl th{white-space:nowrap;vertical-align:middle}.dj-tbl td.dj-cli{min-width:260px;max-width:340px;overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cli b{display:inline-block;max-width:300px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}.dj-tbl td.dj-cli div{overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cut{max-width:200px;overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cut div{overflow:hidden;text-overflow:ellipsis}.dj-tbl .dj-fijo1{position:sticky;left:0;z-index:2;background:var(--panel);width:38px;min-width:38px}.dj-tbl .dj-fijo2{position:sticky;left:38px;z-index:2;background:var(--panel);box-shadow:2px 0 0 var(--line)}.dj-tbl thead .dj-fijo1,.dj-tbl thead .dj-fijo2{z-index:3;background:inherit}.dj-tbl tbody tr:hover .dj-fijo1,.dj-tbl tbody tr:hover .dj-fijo2{background:var(--panel2)}.dj-tipos{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}.dj-tipos button{font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:600;font-size:13.5px;border:1px solid var(--line);background:var(--panel);color:var(--txt);border-radius:999px;padding:5px 12px}.dj-tipos button:hover{border-color:var(--accent)}.dj-tipos button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}.dj-tipos button span{opacity:.7;margin-left:4px;font-weight:500}.dj-kpis .kpi{padding:8px 12px}.dj-kpis .kpi .n{font-size:19px}.dj-kpis{margin-bottom:10px}</style>
+    <div class="dj-tipos" id="dj_tipos"><button type="button" data-t="" class="${DJ_UI.tipo ? "" : "on"}">Todos<span>${tiposTot}</span></button>${DJ_TIPOS_DECL.map(([k, l]) => `<button type="button" data-t="${k}" class="${DJ_UI.tipo === k ? "on" : ""}">${l}<span>${tiposCnt[k] || 0}</span></button>`).join("")}</div>
     <div style="overflow:auto"><table class="dj-tbl" style="font-size:13px"><thead>
-      <tr style="font-size:11px;letter-spacing:.04em"><th colspan="5" style="text-align:center;background:var(--panel2)">RECEPCIÓN</th><th colspan="3" style="text-align:center;background:var(--tint)">RCV</th><th colspan="4" style="text-align:center;background:var(--panel2)">DECLARACIÓN</th><th style="text-align:center;background:var(--tint)">SEGUIM.</th></tr>
-      <tr><th>#</th><th>Período</th><th>Vence</th><th>Cliente</th><th>Detalle / F. rec.</th><th>Realizado por</th><th>Inic. / Fin.</th><th>Estado RCV</th><th>Declarado por</th><th style="text-align:right">IVA</th><th style="text-align:right">IT</th><th>ESTADO</th><th>Pagó / ✉</th></tr></thead>
+      <tr style="font-size:11px;letter-spacing:.04em"><th colspan="2" class="dj-fijo1" style="text-align:center;background:var(--panel2)"></th><th colspan="3" style="text-align:center;background:var(--panel2)">RECEPCIÓN</th><th colspan="3" style="text-align:center;background:var(--tint)">RCV</th><th colspan="4" style="text-align:center;background:var(--panel2)">DECLARACIÓN</th><th style="text-align:center;background:var(--tint)">SEGUIM.</th></tr>
+      <tr><th class="dj-fijo1">#</th><th class="dj-fijo2">Cliente</th><th>Detalle / F. rec.</th><th>Período</th><th>Vence</th><th>Realizado por</th><th>Inic. / Fin.</th><th>Estado RCV</th><th>Declarado por</th><th style="text-align:right">IVA</th><th style="text-align:right">IT</th><th>ESTADO</th><th>Pagó / ✉</th></tr></thead>
     <tbody>${rows || `<tr><td colspan="13" style="color:var(--muted)">No hay declaraciones con este filtro.</td></tr>`}</tbody></table></div>`;
   const re = () => paintDDJJ();
   bindTabs();
@@ -5642,6 +5657,7 @@ function paintDDJJ() {
   el("dj_resp").onchange = e => { DJ_UI.resp = e.target.value; re(); };
   el("dj_reload").onclick = async () => { await ltLoad(true); re(); };
   el("dj_orden").onchange = e => { DJ_UI.orden = e.target.value; re(); };
+  el("v-declaraciones").querySelectorAll("#dj_tipos button").forEach(b => b.onclick = () => { DJ_UI.tipo = b.dataset.t; re(); });
   if (el("dj_urg")) el("dj_urg").onclick = () => { DJ_UI.urg = !DJ_UI.urg; if (DJ_UI.urg) DJ_UI.orden = "vence"; re(); };
   el("dj_q").oninput = e => { DJ_UI.q = e.target.value; clearTimeout(DJ_UI._t); DJ_UI._t = setTimeout(() => { re(); const q = el("dj_q"); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); };
   el("v-declaraciones").querySelectorAll(".dj-kpi").forEach(k => k.onclick = () => { DJ_UI.est = DJ_UI.est === k.dataset.k && k.dataset.k !== "faltan" ? "faltan" : k.dataset.k; re(); });
@@ -5840,14 +5856,18 @@ function openDDJJ(r, alGuardar) {
       <div style="min-width:0"><h3 style="margin:0">${escape(r.clienteNombre || "—")}${fichaOjo(r.nit)} <span class="badge ok" style="font-size:13px;vertical-align:middle">📅 ${escape(recPeriodoTxt(recPeriodoKey(r)))}</span></h3>
         <div class="note" style="margin:2px 0 0">NIT <b class="mono">${escape(String(r.nit || "—"))}</b>${r.nit ? ` <button class="mini" id="dj_nitcopy" title="Copiar NIT" type="button">📋</button>` : ""}${r.clienteId ? " · ID " + escape(String(r.clienteId)) : ""} · ${escape(r.rubro || "")} · ${escape(r.detalleServicio || "")} · Período <b>${escape(recPeriodoTxt(recPeriodoKey(r)))}</b> · Rec. ${escape(r.fecha || djFechaTxt(r.fechaISO))} N° ${escape(String(r.nroRecepcion || "—"))}</div></div>
       <div style="display:flex;gap:8px;align-items:center;flex:none"><span class="msg" id="dj_msg" style="margin:0"></span>
+        ${canEdit && djEstado(r) !== "externo" ? '<button class="btn sec" id="dj_ext" type="button" title="El cliente u otro contador ya la presentó: deja de salir como pendiente">✋ El cliente ya declaró</button>' : ""}
         ${canEdit ? '<button class="btn" id="dj_save">Guardar</button>' : ""}<button class="btn sec" id="dj_close" style="border:1px solid var(--line)">Cerrar</button></div></div>
+    ${djEstado(r) === "externo" ? `<div style="margin:0 22px 10px;padding:8px 12px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);font-size:13px">✋ <b>Lo declaró el cliente</b>${r.dj_externo ? ` · ${escape(r.dj_externo.motivo || "")}${r.dj_externo.comentario ? " — " + escape(r.dj_externo.comentario) : ""} <span class="note">(${escape(r.dj_externo.por || "")}${r.dj_externo.fecha ? ", " + escape(r.dj_externo.fecha) : ""})</span>` : ""}. Para volver a trabajarla, cambia el <b>ESTADO</b> a «Automático» y guarda.</div>` : ""}
     <div style="padding:0 22px">
     <div id="dj_cred" class="note" style="margin:6px 0 10px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px">${canEdit ? "🔑 Cargando accesos del cliente…" : "🔑 Accesos visibles solo para quienes pueden editar."}</div>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;padding:8px 10px;border-radius:8px;background:var(--tint)"><button class="btn" type="button" id="dj_escanear" style="padding:8px 14px">📱 Escanear facturas con el celular</button><span class="note" style="margin:0">Muestra un QR: sacas fotos a las facturas físicas, la IA las lee y bajas el Excel para el Registro de Compras.</span></div>
     <style>.dj-dos{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:start;margin-bottom:10px}.dj-eq,.dj-ia{border-radius:10px;padding:10px 12px}.dj-eq{border:1px solid var(--line)}
       .dj-ia{border:1.5px dashed var(--accent);background:var(--panel2)}.dj-tit{font-size:12px;font-weight:700;letter-spacing:.03em;margin:0 0 8px;color:var(--muted)}.dj-ia .dj-tit{color:var(--accent)}
       .dj-dos .grid2{gap:0 12px}@media(max-width:760px){.dj-dos{grid-template-columns:1fr}}</style>
-    <div class="fs" style="margin-top:0">1) Entrega al cliente <span class="note" style="font-weight:400">— lo verá en su Portal del Cliente; la IA lee los documentos y llena el formulario</span></div>
+    <div class="fs" style="margin-top:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap">1) Entrega al cliente
+      ${canEdit ? `<label class="btn" style="cursor:pointer;padding:6px 14px;font-size:14px" title="${djEsF110(r) ? "Sube el Formulario 110" : "Elige todos juntos: se reconocen por el nombre (RCV, 200, 400, Excel = compras, imagen = QR) y la IA llena el formulario"}">⬆ Subir Documentos<input type="file" id="dj_amulti" multiple accept="application/pdf,image/*,.xlsx,.xls,.csv,.zip,application/zip" style="display:none"></label>` : ""}
+      <span class="note" style="font-weight:400">${djEsF110(r) ? "Dependiente: solo el <b>Formulario 110</b>." : "— lo verá en su Portal del Cliente; la IA lee los documentos y llena el formulario"}</span></div>
     <div id="dj_arch"><p class="note"><span class="cx-spin"></span> Cargando archivos…</p></div>
     <div class="fs" style="margin-top:6px">2) Lo llena el equipo</div>
     <div class="dj-eq" style="margin-bottom:10px">
@@ -5890,7 +5910,7 @@ function openDDJJ(r, alGuardar) {
   document.body.appendChild(bg);
   const $ = id => bg.querySelector("#" + id);
   // Si hay cambios sin guardar, al salir se pregunta (Guardar / Salir sin guardar / Seguir editando)
-  const estadoForm = () => [...bg.querySelectorAll("input:not([type=file]),select,textarea")].map(x => x.id + "=" + (x.type === "checkbox" ? x.checked : x.value)).join("|");
+  const estadoForm = () => [...bg.querySelectorAll("input:not([type=file]),select,textarea")].filter(x => !x.closest("#dj_preg")).map(x => x.id + "=" + (x.type === "checkbox" ? x.checked : x.value)).join("|");
   let fotoForm = null;
   const sucio = () => canEdit && fotoForm !== null && estadoForm() !== fotoForm;
   const quitar = () => { bg.remove(); document.removeEventListener("keydown", tecla); window.removeEventListener("beforeunload", antesDeSalir); };
@@ -5911,6 +5931,34 @@ function openDDJJ(r, alGuardar) {
   document.addEventListener("keydown", tecla); window.addEventListener("beforeunload", antesDeSalir);
   bg.onclick = e => { if (e.target === bg) close(); };
   $("dj_close").onclick = close;
+  // v183 · «El cliente ya declaró»: pide un motivo (o un comentario) antes de guardar, para no marcarlo por error
+  if ($("dj_ext")) $("dj_ext").onclick = () => {
+    const pr = document.createElement("div"); pr.id = "dj_preg";
+    pr.style = "position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:101;display:flex;align-items:center;justify-content:center;padding:20px";
+    pr.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;width:460px;max-width:94vw">
+      <h3 style="margin:0 0 4px">✋ El cliente ya declaró</h3>
+      <p class="note" style="margin:0 0 12px">${escape(r.clienteNombre || "")} · ${escape(recPeriodoTxt(recPeriodoKey(r)))}. Dejará de salir como pendiente. ¿Por qué?</p>
+      ${DJ_EXT_MOTIVOS.concat(["Otro motivo"]).map((m, i) => `<label style="display:flex;gap:8px;align-items:center;margin:0 0 8px;font-weight:500;cursor:pointer"><input type="radio" name="dj_extm" value="${escape(m)}" style="width:auto"> ${escape(m)}</label>`).join("")}
+      <div class="field" style="margin-top:6px"><label>Comentario <span class="note" id="dj_extobl" style="font-weight:400">(opcional)</span></label><textarea id="dj_extc" rows="2" placeholder="Ej. Lo presentó el 14/12, nos avisó por WhatsApp"></textarea></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:12px"><span class="msg" id="dj_extmsg" style="margin-right:auto"></span>
+        <button class="btn sec" type="button" data-x="no">Cancelar</button><button class="btn" type="button" data-x="si" disabled>Confirmar</button></div></div>`;
+    bg.appendChild(pr);
+    const q = sel => pr.querySelector(sel), ok = q("[data-x=si]");
+    const valida = () => { const m = q("input[name=dj_extm]:checked"), otro = m && m.value === "Otro motivo"; q("#dj_extobl").textContent = otro ? "(obligatorio)" : "(opcional)"; ok.disabled = !m || (otro && !q("#dj_extc").value.trim()); };
+    pr.querySelectorAll("input[name=dj_extm]").forEach(x => x.onchange = valida); q("#dj_extc").oninput = valida;
+    q("[data-x=no]").onclick = () => pr.remove(); pr.onclick = e => { if (e.target === pr) pr.remove(); };
+    ok.onclick = async () => {
+      if (sucio() && !confirm("Hay cambios en esta declaración que no se guardaron y se perderán. ¿Seguir?")) return;
+      const m = q("input[name=dj_extm]:checked").value, ext = { motivo: m, comentario: q("#dj_extc").value.trim(), por: djYo(), fecha: djFechaTxt(djHoy()), at: Date.now() };
+      const d = { dj_estado: "externo", dj_externo: ext, dj_editadoPor: (ME && (ME.name || ME.email)) || "", dj_editadoAt: serverTimestamp(), _upd: Date.now() };
+      ok.disabled = true; q("#dj_extmsg").className = "msg"; q("#dj_extmsg").textContent = "Guardando…";
+      try {
+        await setDoc(doc(db, "recepciones", r.id), d, { merge: true });
+        Object.assign(r, d, { dj_editadoAt: Date.now() }); rcPoner(r.id, Object.assign({}, d, { dj_editadoAt: Date.now() }));
+        pr.remove(); quitar(); (alGuardar || paintDDJJ)();
+      } catch (e) { ok.disabled = false; q("#dj_extmsg").className = "msg err"; q("#dj_extmsg").textContent = "No se pudo guardar: " + (e.code || e.message); }
+    };
+  };
   // Atajos: al marcar RCV o poner fecha, se completa el responsable con quien está usando el panel
   if (canEdit) {
     const yo = djYo();
@@ -6005,7 +6053,10 @@ function openDDJJ(r, alGuardar) {
   const fmt2 = x => { const n = arqNum(x); return isNaN(n) ? "" : n.toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
   const aISO = t => { const m = String(t || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0") : (/^\d{4}-\d{2}-\d{2}/.test(String(t)) ? String(t).slice(0, 10) : ""); };
   const pintarArch = () => {
-    cajaArch.innerHTML = DJ_TIPOS.map(([t, lbl, acc]) => {
+    const TIPOS = djTiposDe(r);
+    const resumen = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 6px">${TIPOS.map(([t, lbl]) => { const a = ARCH[t], op = djArchOpcional(r, t);
+      return `<span class="badge ${a ? "ok" : op ? "mut" : "danger"}" style="font-size:12px;${a ? "cursor:pointer" : ""}" ${a ? `data-aver="${t}" title="Ver ${escape(a.nombre)}"` : ""}>${a ? "✓" : op ? "○" : "✕"} ${escape(lbl.replace(/ \(.*$/, ""))}${op && !a ? " (opcional)" : ""}</span>`; }).join("")}</div>`;
+    cajaArch.innerHTML = resumen + `<details id="dj_unoxuno" ${DJ_UI.unoxuno ? "open" : ""} style="margin:4px 0"><summary class="mini" style="display:inline-block;cursor:pointer;list-style:none">☰ Subir uno por uno</summary>` + TIPOS.map(([t, lbl, acc]) => {
       const a = ARCH[t];
       const info = a ? `<b>${escape(a.nombre)}</b> <span class="note">· ${escape(String(a.kb))} KB · ${escape(new Date(a.subidoISO).toLocaleDateString("es-BO"))}${a.por ? " · " + escape(a.por) : ""}</span>` +
         (/^qr/.test(t) && (a.qrMonto || a.qrVence) ? `<div class="note">💳 ${a.qrMonto ? "Bs " + escape(fmt2(a.qrMonto)) : ""}${a.qrFormulario ? " · F" + escape(a.qrFormulario) : ""}${a.qrVence ? " · vence " + escape(a.qrVence) : ""}</div>` : "") : `<span class="note">Sin archivo</span>`;
@@ -6017,10 +6068,8 @@ function openDDJJ(r, alGuardar) {
           ${canEdit ? `<label class="mini" style="cursor:pointer">${a ? "↻ Reemplazar" : "⬆ Subir"}<input type="file" data-asub="${t}" accept="${acc}" style="display:none"></label>` : ""}
           ${a && canEdit ? `<button class="mini" type="button" data-aquitar="${t}">✕</button>` : ""}
         </div></div>`;
-    }).join("") + (canEdit ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
-        <label class="btn sec" style="border:1px solid var(--line);cursor:pointer">⬆ Subir varios a la vez<input type="file" id="dj_amulti" multiple accept="application/pdf,image/*,.xlsx,.xls,.csv,.zip,application/zip" style="display:none"></label>
-        <span class="note">Elige todos juntos: se reconocen por el nombre (RCV, 200, 400, Excel = compras, imagen = QR) y la IA llena el formulario.</span></div>` : "") +
-      `<div class="note" style="margin-top:8px">${djArchFaltan(r, ARCH).length ? "📌 Falta subir para el cliente: <b>" + djArchFaltan(r, ARCH).map(escape).join(", ") + "</b>" : "✅ El cliente ya tiene todos los documentos obligatorios."}${djSinMov(r) ? " · Declaración <b>sin movimiento</b>: no paga impuestos, el Excel de compras y los QR son opcionales." : " · El QR del <b>IT</b> es obligatorio si hubo ventas; el del <b>IVA</b> es opcional (se puede compensar con compras)."}</div>` +
+    }).join("") + `</details>` +
+      `<div class="note" style="margin-top:8px">${djArchFaltan(r, ARCH).length ? "📌 Falta subir para el cliente: <b>" + djArchFaltan(r, ARCH).map(escape).join(", ") + "</b>" : "✅ El cliente ya tiene todos los documentos obligatorios."}${djEsF110(r) ? " · Dependiente: solo se entrega el <b>Formulario 110</b>." : djSinMov(r) ? " · Declaración <b>sin movimiento</b>: no paga impuestos, el Excel de compras y los QR son opcionales." : " · El QR del <b>IT</b> es obligatorio si hubo ventas; el del <b>IVA</b> es opcional (se puede compensar con compras)."}</div>` +
       `<div class="msg" id="dj_archmsg" style="margin-top:6px"></div>`;
     enlazarArch();
   };
@@ -6065,7 +6114,7 @@ function openDDJJ(r, alGuardar) {
     return { llenos, alertas };
   };
   const leer = async (t, dataUrl) => {
-    const lbl = (DJ_TIPOS.find(x => x[0] === t) || [])[1] || t;
+    const lbl = (DJ_TIPOS.concat([DJ_TIPO_F110]).find(x => x[0] === t) || [])[1] || t;
     const res = await djLeerIA(t, dataUrl);
     if (res.error) return `⚠ ${escape(lbl)}: ${escape(res.error)}`;
     if (!res.data) return "";
@@ -6091,11 +6140,12 @@ function openDDJJ(r, alGuardar) {
   };
   const enlazarArch = () => {
     cajaArch.querySelectorAll("[data-asub]").forEach(i => i.onchange = () => { const f = i.files && i.files[0]; if (f) subir([[i.dataset.asub, f]]); });
-    const mu = cajaArch.querySelector("#dj_amulti");
+    const mu = $("dj_amulti"), uxu = $("dj_unoxuno");
+    if (uxu) uxu.ontoggle = () => { DJ_UI.unoxuno = uxu.open; };
     if (mu) mu.onchange = () => {
-      const fs = [...(mu.files || [])], lista = [], sin = [];
-      // Dos imágenes de QR: la primera va a «QR 1» y la segunda a «QR 2»
-      fs.forEach(f => { let t = djTipoDe(f); if (t === "qr" && lista.some(x => x[0] === "qr")) t = "qr2"; if (t && !lista.some(x => x[0] === t)) lista.push([t, f]); else sin.push(f.name); });
+      const fs = [...(mu.files || [])], lista = [], sin = []; mu.value = "";
+      // Dos imágenes de QR: la primera va a «QR 1» y la segunda a «QR 2». Dependientes: el archivo es el Formulario 110.
+      fs.forEach(f => { let t = djEsF110(r) ? "f110" : djTipoDe(f); if (t === "qr" && lista.some(x => x[0] === "qr")) t = "qr2"; if (t && !lista.some(x => x[0] === t)) lista.push([t, f]); else sin.push(f.name); });
       subir(lista).then(() => { if (sin.length) aviso((msgArch().innerHTML ? msgArch().innerHTML + "<br>" : "") + "⚠ No reconocí: " + sin.map(escape).join(", ") + ". Súbelos en su fila."); });
     };
     cajaArch.querySelectorAll("[data-aver]").forEach(b => b.onclick = async () => {
@@ -6171,11 +6221,15 @@ const DJ_TIPOS = [
 ];
 // Documentos obligatorios para entregar al cliente. Sin movimiento: el Excel de compras y el QR son opcionales; el 2.º QR siempre lo es.
 function djSinMov(r) { return /sin movimiento/i.test(String(r.detalleServicio || "")); }
+// Dependientes (FORM 110 - RC IVA): solo se entrega el Formulario 110 (v183)
+function djEsF110(r) { return /\b110\b|dependiente/i.test(String(r.detalleServicio || "")); }
+const DJ_TIPO_F110 = ["f110", "Formulario 110 (RC-IVA dependientes)", "application/pdf,image/*"];
+function djTiposDe(r) { return djEsF110(r) ? [DJ_TIPO_F110] : DJ_TIPOS; }
 // QR del IT: obligatorio si hubo ventas (el 3% se paga siempre); no hace falta si es sin movimiento o el IT a pagar es 0.
 // QR del IVA: siempre opcional, porque el IVA se puede compensar con las facturas de compras.
 function djItCero(r) { const x = String(r.dj_itPagar == null ? "" : r.dj_itPagar).trim(); return x !== "" && !(parseFloat(x.replace(/\./g, "").replace(",", ".")) > 0); }
 function djArchOpcional(r, t) { return t === "qr2" || (djSinMov(r) && t === "compras") || (t === "qr" && (djSinMov(r) || djItCero(r))); }
-function djArchFaltan(r, arch) { return DJ_TIPOS.filter(([t]) => !djArchOpcional(r, t) && !(arch && arch[t])).map(([t, l]) => l.replace(/ \(.*$/, "").replace(/ —.*$/, "")); }
+function djArchFaltan(r, arch) { return djTiposDe(r).filter(([t]) => !djArchOpcional(r, t) && !(arch && arch[t])).map(([t, l]) => l.replace(/ \(.*$/, "").replace(/ —.*$/, "")); }
 async function djArchListar(recId) {
   const q = await getDocs(query(collection(db, DJ_ARCH), where("recId", "==", recId)));
   const o = {}; q.docs.forEach(d => { const x = d.data(); x._id = d.id; o[x.tipo] = x; }); return o;
@@ -6211,6 +6265,7 @@ function djTipoDe(f) {
   if (/sheet|excel|csv|zip/.test(m) || /\.(xlsx|xls|csv|zip)$/.test(n)) return "compras";
   if (/^image\//.test(m) || /\bqr\b/.test(n)) return "qr";
   if (/rcv|registro de compras|constancia/.test(n)) return "rcv";
+  if (/\b(f|form|formulario)?\s*-?110\b/.test(n)) return "f110";
   if (/\b(f|form|formulario)?\s*-?200\b/.test(n) || /iva/.test(n)) return "f200";
   if (/\b(f|form|formulario)?\s*-?400\b/.test(n) || /\bit\b/.test(n)) return "f400";
   if (/compra/.test(n)) return "compras";
@@ -7123,7 +7178,7 @@ function paintControl() {
   const CF = cmCalc(cmPerAnt(CM_UI.fac), activos, decl), noRecFact = CF.noRec.filter(c => bdSuscDe(c) === SUSC_FACT);
   const recActivos = activos.length - noRecDecl.length - noRecFact.length;
   const enCorte = CM_UI.per >= LISTA_CORTE.declaracionDesdePeriodo || delPer.some(r => r.origen !== "importado");
-  const pend = delPer.filter(r => djEstado(r) !== "terminado");
+  const pend = delPer.filter(r => !djHecho(djEstado(r)));
   // Por plataforma
   const plat = {};
   activos.forEach(c => cmPlataforma(bdV(c, "brinda")).forEach(p => { plat[p] = plat[p] || { act: 0, no: 0 }; plat[p].act++; }));

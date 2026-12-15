@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v182; puente versión 79, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v183; puente versión 79, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -376,3 +376,16 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
   - el orden es 1) Entrega al cliente, 2) Lo llena el equipo, 3) Lo llena la IA, 4) Seguimiento. El seguimiento es opcional y está plegado (`details#dj_seg`): se abre solo si ya tiene datos.
 - **IUE dentro de la ventana:** el botón «➕ Registrar IUE pagado (F500)» abre `openIUE(null, { nit, alGuardar })` con el cliente ya elegido. Lo que se guarda aparece también en «IUE a compensar».
 - **Claro / oscuro:** el botón ahora es un interruptor (`#themeBtn[role=switch]`, perilla con sol o luna) con la paleta NUMMEROS.
+
+### v183 · Sistemas con vista previa, estilo de marca y mejoras en Declaraciones (15/12/2026)
+- **Sistemas:** se quitaron los recuadros de arriba. Las tarjetas de vista previa (`PORTADAS`) se agrupan con `SIS_GRUPOS` (CONTAX, Yango / MTG, Sistemas para clientes, Contenido y webs, Marca, Recursos humanos) y al tocarlas abren el sistema; la dirección para abrir está en `SIS_ABRIR` cuando no es la misma que se comparte. Los manuales de marca usan `SIS_SIN_PORTADA` (tarjeta verde). Cada tarjeta tiene 🔍 (imagen grande), «Copiar enlace» y «Abrir ↗».
+- **Estilo de marca en todo el Panel** (bloque CSS «v183» al final del `<style>` de `index.html`):
+  - `.btn`, `.mini` y las subpestañas usan la letra Akshar, como los botones del manual NUMMEROS;
+  - todos los `select` tienen una flecha propia, bordes redondeados y foco verde;
+  - en Edge y Chrome nuevos (`appearance: base-select`), la lista que se abre también lleva la paleta.
+- **Declaraciones:**
+  - **«✋ El cliente ya declaró»** en la cabecera de la ventana. Pide un motivo (`DJ_EXT_MOTIVOS` u «Otro motivo», que exige comentario) y guarda `dj_estado: "externo"` y `dj_externo {motivo, comentario, por, fecha, at}`. `djHecho()` lo cuenta como hecho: no sale en «Los que faltan», ni en los vencimientos, ni como pendiente en Control del mes. Para deshacerlo, se pone el ESTADO en «Automático».
+  - En el Portal del Cliente se ve como «Presentada por ti». En el puente 80 se ve como «Presentada por el cliente».
+  - **Dependientes (FORM 110):** `djEsF110` y `djTiposDe` hacen que solo se pida el **Formulario 110** (tipo `f110`).
+  - **Entrega al cliente:** el botón «⬆ Subir Documentos» está al lado del título. Debajo va un resumen con el estado de cada documento, y la lista de documentos uno por uno queda plegada en «☰ Subir uno por uno».
+  - **Lista:** el orden es #, Cliente, Detalle, Período, Vence y luego lo demás. # y Cliente quedan fijos al mover la tabla a la derecha. Los botones de tipo (Sin Mov., Manuales, Electrónicas, Mixtas, F110, Otros) usan `djTipoDecl`, según el detalle del servicio.
