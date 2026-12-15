@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "181";
+const APP_VERSION = "182";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -29,7 +29,9 @@ let ME = null, USERS = [], CHATS = [];
 if (localStorage.getItem("cx-theme") === "dark") { document.documentElement.classList.add("dark"); }
 const CX_SUN = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.5 1.5M17.9 17.9l1.5 1.5M2.5 12h2M19.5 12h2M4.6 19.4l1.5-1.5M17.9 6.1l1.5-1.5"/></svg>';
 const CX_MOON = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4 7 7 0 1 0 20 14.5Z"/></svg>';
-function initTheme() { const b = el("themeBtn"); if (!b) return; const dark = () =>document.documentElement.classList.contains("dark"); b.innerHTML = dark() ? CX_SUN : CX_MOON; b.onclick = () => { const d = !dark(); document.documentElement.classList.toggle("dark", d); localStorage.setItem("cx-theme", d ? "dark" : "light"); b.innerHTML = d ? CX_SUN : CX_MOON; }; }
+function initTheme() { const b = el("themeBtn"); if (!b) return; const dark = () => document.documentElement.classList.contains("dark");
+  const pinta = () => { const d = dark(); b.setAttribute("aria-checked", d ? "true" : "false"); b.title = d ? "Modo oscuro: encendido (toca para apagarlo)" : "Modo oscuro: apagado (toca para encenderlo)"; b.innerHTML = `<span class="knob">${d ? CX_MOON : CX_SUN}</span>`; };
+  pinta(); b.onclick = () => { const d = !dark(); document.documentElement.classList.toggle("dark", d); localStorage.setItem("cx-theme", d ? "dark" : "light"); pinta(); }; }
 function initSidebar() {
   const b = el("sbToggle"); const lay = document.querySelector(".layout"); if (!b || !lay) return;
   try { if (localStorage.getItem("cx-sb") === "hide") lay.classList.add("sbhide"); } catch (e) {}
@@ -5500,7 +5502,10 @@ function djYo() { const n = (ME && (ME.name || ME.email || "")) || ""; return n.
 function djEquipo() { const yo = djYo(); return yo && DJ_EQUIPO_DEF.indexOf(yo) < 0 ? [yo].concat(DJ_EQUIPO_DEF) : DJ_EQUIPO_DEF.slice(); }
 function djHoy() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function djFechaTxt(iso) { if (!iso) return ""; const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso); }
-const DJ_UI = { q: "", est: "", per: "", resp: "", tab: "lista", agr: "periodo", orden: "", urg: false };
+const DJ_UI = { q: "", est: "faltan", per: "", resp: "", tab: "lista", agr: "periodo", orden: "", urg: false };
+// Período vigente = el mes anterior al actual (en diciembre se declara noviembre). Sus plazos son los que corren este mes;
+// los períodos más antiguos ya están fuera de plazo (multa RCV 100 UFV, F200 50 UFV y F400 50 UFV).
+function djPerVigente() { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
 // Agrupa estados para el resumen: En proceso = RCV en curso + Falta declarar; Entregado = Terminado
 function djGrupo(k) { return k === "terminado" ? "entregado" : (k === "rcv" || k === "falta_declarar") ? "en_proceso" : "pendiente"; }
 function djResumenHTML(base, conDinero) {
@@ -5537,9 +5542,8 @@ function djResumenHTML(base, conDinero) {
 }
 // Video tutorial de la pestaña (vive en EdiThor → Claude → Videos tutoriales → carpeta TUTORIALES)
 const DJ_TUTORIAL = "https://edithornummeros.contaxbolivia.com/tutoriales/panel-declaraciones.mp4";
-function djCabecera() {
-  return `<div style="display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin:0 0 4px"><button class="btn sec" id="dj_tuto" type="button" style="border:1px solid var(--line);padding:8px 14px">▶ Ver tutorial</button></div>`;
-}
+// El botón del tutorial va en la misma fila que las subpestañas (v182)
+function djCabecera() { return ""; }
 // Abre un video tutorial en una ventana; se cierra con ✕, Escape o tocando afuera
 function verTutorial(url, titulo) {
   const bg = document.createElement("div");
@@ -5564,13 +5568,20 @@ function paintDDJJ() {
   const periodos = [...new Set(base.map(recPeriodoKey).filter(Boolean))].sort().reverse();
   let list = base;
   if (DJ_UI.per) list = list.filter(r => recPeriodoKey(r) === DJ_UI.per);
-  if (DJ_UI.est) list = list.filter(r => djEstado(r) === DJ_UI.est);
+  if (DJ_UI.est === "faltan") list = list.filter(r => djEstado(r) !== "terminado");
+  else if (DJ_UI.est) list = list.filter(r => djEstado(r) === DJ_UI.est);
   if (DJ_UI.resp) list = list.filter(r => r.dj_rcvPor === DJ_UI.resp || r.dj_declaradoPor === DJ_UI.resp);
   if (DJ_UI.q) { const q = DJ_UI.q.toLowerCase(); list = list.filter(r => [r.clienteNombre, r.nit, r.clienteId, r.detalleServicio, r.mesRecepcion, r.nroRecepcion, r.rubro].join(" ").toLowerCase().includes(q)); }
   // Vencimientos (v181): RCV hasta el 9 y declaración día 13 + último dígito del NIT, corridos a día hábil
-  const vto = r => { const est = djEstado(r), per = recPeriodoKey(r);
-    const rcv = est !== "terminado" && !r.dj_rcvFinalizado ? vtoRcv(per) : null, dec = est !== "terminado" ? cmVencimiento(r.nit, per) : null;
+  // Solo el período vigente tiene cuenta regresiva; los anteriores ya están fuera de plazo (con multa).
+  const vig = djPerVigente();
+  const vto = r => { const est = djEstado(r), per = recPeriodoKey(r), term = est === "terminado";
+    if (term || !per || per > vig) return { min: 9999 };
+    if (per < vig) return { tarde: true, rcvTarde: !r.dj_rcvFinalizado, min: 9998 };
+    const rcv = !r.dj_rcvFinalizado ? vtoRcv(per) : null, dec = cmVencimiento(r.nit, per);
     const f = [rcv, dec].filter(Boolean).map(v => vtoFaltan(v.iso)); return { rcv, dec, min: f.length ? Math.min(...f) : 9999 }; };
+  const vtoCelda = v => v.tarde ? `<span style="font-size:11px;color:var(--danger);font-weight:700" title="Período anterior: ya está fuera de plazo">⛔ Fuera de plazo</span><div style="font-size:10.5px;color:var(--muted)">multa ${v.rcvTarde ? "RCV 100 + " : ""}F200 50 + F400 50 UFV</div>`
+    : (vtoBadge("RCV", v.rcv, "El RCV se hace hasta el 9 de cada mes, para todos") + vtoBadge("Decl.", v.dec, "Vencimiento según el último dígito del NIT (13 + dígito)")) || `<span style="color:var(--muted)">—</span>`;
   const urgentes = base.filter(r => vto(r).min <= 2);
   if (DJ_UI.urg) list = list.filter(r => vto(r).min <= 2);
   list = list.slice().sort((a, b) => (DJ_UI.orden === "vence" ? vto(a).min - vto(b).min : 0) || (a.fechaISO || "").localeCompare(b.fechaISO || "") || String(a.hora || "").localeCompare(String(b.hora || "")));
@@ -5579,17 +5590,18 @@ function paintDDJJ() {
   const rows = list.map((r, i) => `<tr class="dj-row" data-id="${r.id}" style="cursor:pointer">
       <td class="mono">${i + 1}</td>
       <td>${escape(recPeriodoTxt(recPeriodoKey(r)))}</td>
-      <td><b>${escape(r.clienteNombre || "—")}</b>${fichaOjo(r.nit)}${iueBadge(r.nit)}<div style="color:var(--muted);font-size:11.5px">NIT ${escape(String(r.nit || "—"))}${r.clienteId ? " · ID " + escape(String(r.clienteId)) : ""} · ${escape(r.rubro || "")}</div>${(v => vtoBadge("RCV hasta", v.rcv, "El RCV se hace hasta el 9 de cada mes, para todos") + vtoBadge("Declarar hasta", v.dec, "Vencimiento según el último dígito del NIT (13 + dígito)"))(vto(r))}</td>
-      <td style="font-size:12px">${escape(r.detalleServicio || "—")}<div style="color:var(--muted);font-size:11px">${escape(r.fecha || djFechaTxt(r.fechaISO))}</div></td>
+      <td>${vtoCelda(vto(r))}</td>
+      <td class="dj-cli"><b title="${escape(r.clienteNombre || "")}">${escape(r.clienteNombre || "—")}</b>${fichaOjo(r.nit)}${iueBadge(r.nit)}<div style="color:var(--muted);font-size:11.5px">NIT ${escape(String(r.nit || "—"))}${r.clienteId ? " · ID " + escape(String(r.clienteId)) : ""} · ${escape(r.rubro || "")}</div></td>
+      <td class="dj-cut" style="font-size:12px" title="${escape(r.detalleServicio || "")}">${escape(r.detalleServicio || "—")}<div style="color:var(--muted);font-size:11px">${escape(r.fecha || djFechaTxt(r.fechaISO))}</div></td>
       <td>${escape(r.dj_rcvPor || "—")}</td>
       <td style="text-align:center">${ck(r.dj_rcvIniciado)} ${ck(r.dj_rcvFinalizado)}${r.dj_rcvConsolidado ? `<div style="font-size:10.5px;color:var(--ok);font-weight:700" title="Consolidado sin multa">CONSOL.</div>` : ""}</td>
-      <td style="font-size:12px">${escape(r.dj_estadoRcv || "")}${r.dj_respuestaCliente ? `<div style="color:var(--muted);font-size:11px">${escape(r.dj_respuestaCliente)}</div>` : ""}</td>
+      <td class="dj-cut" style="font-size:12px" title="${escape([r.dj_estadoRcv, r.dj_respuestaCliente].filter(Boolean).join(" · "))}">${escape(r.dj_estadoRcv || "")}${r.dj_respuestaCliente ? `<div style="color:var(--muted);font-size:11px">${escape(r.dj_respuestaCliente)}</div>` : ""}</td>
       <td>${escape(r.dj_declaradoPor || "—")}<div style="color:var(--muted);font-size:11px">${escape(djFechaTxt(r.dj_fechaDeclaracion))}</div></td>
       <td class="mono" style="text-align:right">${escape(r.dj_ivaPagar || "")}</td>
       <td class="mono" style="text-align:right">${escape(r.dj_itPagar || "")}</td>
       <td>${djEstadoBadge(djEstado(r))}</td>
       <td style="font-size:12px">${escape(r.dj_pagoImpuestos || "")} ${r.dj_correoEnviado ? "✉️" : ""}</td></tr>`).join("");
-  const tabs = `<div class="subtabs" id="djtabs"><button class="subtab ${DJ_UI.tab === "lista" ? "on" : ""}" data-tab="lista">Lista de trabajo</button><button class="subtab ${DJ_UI.tab === "resumen" ? "on" : ""}" data-tab="resumen">Resumen</button><button class="subtab ${DJ_UI.tab === "iue" ? "on" : ""}" data-tab="iue">IUE a compensar</button></div>`;
+  const tabs = `<div class="subtabs" id="djtabs"><button class="subtab ${DJ_UI.tab === "lista" ? "on" : ""}" data-tab="lista">Lista de trabajo</button><button class="subtab ${DJ_UI.tab === "resumen" ? "on" : ""}" data-tab="resumen">Resumen</button><button class="subtab ${DJ_UI.tab === "iue" ? "on" : ""}" data-tab="iue">IUE a compensar</button><button class="btn sec" id="dj_tuto" type="button" style="margin:0 0 4px auto;align-self:center;border:1px solid var(--line);padding:6px 12px;font-size:13px">▶ Ver tutorial</button></div>`;
   const bindTabs = () => { el("v-declaraciones").querySelectorAll("#djtabs .subtab").forEach(b => b.onclick = () => { DJ_UI.tab = b.dataset.tab; paintDDJJ(); }); el("dj_tuto").onclick = () => verTutorial(DJ_TUTORIAL, "Tutorial · pestaña Declaraciones"); };
   if (DJ_UI.tab === "iue") {
     el("v-declaraciones").innerHTML = `${djCabecera()}${tabs}${iueHTML()}`;
@@ -5603,25 +5615,26 @@ function paintDDJJ() {
     return;
   }
   el("v-declaraciones").innerHTML = `${djCabecera()}${tabs}
-    <p class="lead">Declaraciones del período <b>Octubre 2026</b> en adelante, más <b>toda declaración que se recepcione desde ahora</b>, sea del mes que sea (lo anterior ya está culminado). Toca una fila para llenar el <b>RCV</b>, la <b>Declaración</b> y el <b>Seguimiento</b>.</p>
-    <div class="kpis">
-      <div class="kpi"><div class="n">${base.length}</div><div class="l">Total</div></div>
+    <div class="kpis dash-kpis dj-kpis">
+      <div class="kpi dj-kpi" data-k="" style="cursor:pointer;${DJ_UI.est === "" ? "outline:2px solid var(--accent)" : ""}"><div class="n">${base.length}</div><div class="l">Total</div></div>
+      <div class="kpi dj-kpi" data-k="faltan" style="cursor:pointer;${DJ_UI.est === "faltan" ? "outline:2px solid var(--accent)" : ""}"><div class="n" style="color:var(--warn)">${base.length - cnt("terminado")}</div><div class="l">Faltan</div></div>
       ${DJ_ESTADOS.map(([k, l]) => `<div class="kpi dj-kpi" data-k="${k}" style="cursor:pointer;${DJ_UI.est === k ? "outline:2px solid var(--accent)" : ""}"><div class="n" ${k === "terminado" ? 'style="color:var(--ok)"' : k === "falta_declarar" ? 'style="color:var(--danger)"' : ""}>${cnt(k)}</div><div class="l">${l}</div></div>`).join("")}
     </div>
-    ${urgentes.length || DJ_UI.urg ? `<div id="dj_urg" style="cursor:pointer;margin:8px 0;padding:10px 12px;border:1px solid var(--danger);border-radius:10px;color:var(--danger);font-size:13px">⚠️ <b>${urgentes.length}</b> ${urgentes.length === 1 ? "declaración vence" : "declaraciones vencen"} (RCV o declaración) <b>hoy o en los próximos 2 días</b>, o ya vencieron sin terminar. <u>${DJ_UI.urg ? "Ver todas" : "Ver solo esas"}</u></div>` : ""}
-    <p class="note" style="margin:4px 0">📅 RCV: hasta el <b>9</b> de cada mes. Declaración: día <b>13 + último dígito del NIT</b> (0 → 13 … 9 → 22). Si cae sábado, domingo o feriado, pasa al siguiente día hábil (marcado con *).</p>
+    ${urgentes.length || DJ_UI.urg ? `<div id="dj_urg" style="cursor:pointer;margin:8px 0;padding:10px 12px;border:1px solid var(--danger);border-radius:10px;color:var(--danger);font-size:13px">⚠️ <b>${urgentes.length}</b> ${urgentes.length === 1 ? "declaración" : "declaraciones"} de <b>${escape(recPeriodoTxt(vig))}</b> (el período que se declara este mes) ${urgentes.length === 1 ? "vence" : "vencen"} <b>hoy o en los próximos 2 días</b>, o ya vencieron sin terminar. <u>${DJ_UI.urg ? "Ver todas" : "Ver solo esas"}</u></div>` : ""}
+    <p class="note" style="margin:4px 0">📅 Plazos de <b>${escape(recPeriodoTxt(vig))}</b>: RCV hasta el <b>${escape(djFechaTxt(vtoRcv(vig).iso))}</b> (multa 100 UFV) · declaración el día <b>13 + último dígito del NIT</b> (F200 y F400, 50 UFV cada uno). Si cae sábado, domingo o feriado, pasa al siguiente día hábil (*). Los períodos anteriores ya están fuera de plazo.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 12px">
       <select id="dj_orden"><option value="">Orden: por recepción</option><option value="vence" ${DJ_UI.orden === "vence" ? "selected" : ""}>Orden: lo que vence primero</option></select>
       <select id="dj_per"><option value="">Todos los períodos</option>${periodos.map(k => `<option value="${k}" ${k === DJ_UI.per ? "selected" : ""}>${recPeriodoTxt(k)}</option>`).join("")}</select>
-      <select id="dj_est"><option value="">Todos los estados</option>${DJ_ESTADOS.map(([v, l]) => `<option value="${v}" ${v === DJ_UI.est ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="dj_est"><option value="faltan" ${DJ_UI.est === "faltan" ? "selected" : ""}>Los que faltan (sin terminar)</option>${DJ_ESTADOS.map(([v, l]) => `<option value="${v}" ${v === DJ_UI.est ? "selected" : ""}>${l}</option>`).join("")}<option value="" ${DJ_UI.est === "" ? "selected" : ""}>Todos los estados</option></select>
       <select id="dj_resp"><option value="">Todo el equipo</option>${djEquipo().map(n => `<option ${n === DJ_UI.resp ? "selected" : ""}>${escape(n)}</option>`).join("")}</select>
       <input id="dj_q" placeholder="Buscar cliente, NIT, ID…" value="${escape(DJ_UI.q)}" style="flex:1;min-width:200px">
       <button class="mini" id="dj_reload">↻ Actualizar</button>
     </div>
-    <div style="overflow:auto"><table style="font-size:13px"><thead>
-      <tr style="font-size:11px;letter-spacing:.04em"><th colspan="4" style="text-align:center;background:var(--panel2)">RECEPCIÓN</th><th colspan="3" style="text-align:center;background:var(--tint)">RCV</th><th colspan="4" style="text-align:center;background:var(--panel2)">DECLARACIÓN</th><th style="text-align:center;background:var(--tint)">SEGUIM.</th></tr>
-      <tr><th>#</th><th>Período</th><th>Cliente</th><th>Detalle / F. rec.</th><th>Realizado por</th><th>Inic. / Fin.</th><th>Estado RCV</th><th>Declarado por</th><th style="text-align:right">IVA</th><th style="text-align:right">IT</th><th>ESTADO</th><th>Pagó / ✉</th></tr></thead>
-    <tbody>${rows || `<tr><td colspan="12" style="color:var(--muted)">No hay declaraciones con este filtro.</td></tr>`}</tbody></table></div>`;
+    <style>.dj-tbl td,.dj-tbl th{white-space:nowrap;vertical-align:middle}.dj-tbl td.dj-cli{min-width:260px;max-width:340px;overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cli b{display:inline-block;max-width:300px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}.dj-tbl td.dj-cli div{overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cut{max-width:200px;overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cut div{overflow:hidden;text-overflow:ellipsis}.dj-kpis .kpi{padding:8px 12px}.dj-kpis .kpi .n{font-size:19px}.dj-kpis{margin-bottom:10px}</style>
+    <div style="overflow:auto"><table class="dj-tbl" style="font-size:13px"><thead>
+      <tr style="font-size:11px;letter-spacing:.04em"><th colspan="5" style="text-align:center;background:var(--panel2)">RECEPCIÓN</th><th colspan="3" style="text-align:center;background:var(--tint)">RCV</th><th colspan="4" style="text-align:center;background:var(--panel2)">DECLARACIÓN</th><th style="text-align:center;background:var(--tint)">SEGUIM.</th></tr>
+      <tr><th>#</th><th>Período</th><th>Vence</th><th>Cliente</th><th>Detalle / F. rec.</th><th>Realizado por</th><th>Inic. / Fin.</th><th>Estado RCV</th><th>Declarado por</th><th style="text-align:right">IVA</th><th style="text-align:right">IT</th><th>ESTADO</th><th>Pagó / ✉</th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="13" style="color:var(--muted)">No hay declaraciones con este filtro.</td></tr>`}</tbody></table></div>`;
   const re = () => paintDDJJ();
   bindTabs();
   el("dj_per").onchange = e => { DJ_UI.per = e.target.value; re(); };
@@ -5631,7 +5644,7 @@ function paintDDJJ() {
   el("dj_orden").onchange = e => { DJ_UI.orden = e.target.value; re(); };
   if (el("dj_urg")) el("dj_urg").onclick = () => { DJ_UI.urg = !DJ_UI.urg; if (DJ_UI.urg) DJ_UI.orden = "vence"; re(); };
   el("dj_q").oninput = e => { DJ_UI.q = e.target.value; clearTimeout(DJ_UI._t); DJ_UI._t = setTimeout(() => { re(); const q = el("dj_q"); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); };
-  el("v-declaraciones").querySelectorAll(".dj-kpi").forEach(k => k.onclick = () => { DJ_UI.est = DJ_UI.est === k.dataset.k ? "" : k.dataset.k; re(); });
+  el("v-declaraciones").querySelectorAll(".dj-kpi").forEach(k => k.onclick = () => { DJ_UI.est = DJ_UI.est === k.dataset.k && k.dataset.k !== "faltan" ? "faltan" : k.dataset.k; re(); });
   el("v-declaraciones").querySelectorAll(".dj-row").forEach(tr => tr.onclick = () => openDDJJ(LT_DATA.find(x => x.id === tr.dataset.id)));
 }
 // ---------- IUE A COMPENSAR (Ley 843, art. 77) ----------
@@ -5735,7 +5748,9 @@ function iueEnlazar() {
     b.disabled = true; try { const du = await djArchBajar(e.archivo); const w = window.open(); if (w) w.document.write(`<title>${escape(e.archivo.nombre || "Comprobante IUE")}</title><iframe src="${du}" style="border:0;width:100%;height:100vh"></iframe>`); } catch (x) { alert("No se pudo abrir: " + (x.code || x.message)); } b.disabled = false;
   });
 }
-function openIUE(e) {
+// op (v182): { nit, alGuardar } para abrirlo desde la ventana de una declaración con el cliente ya elegido
+function openIUE(e, op) {
+  op = op || {};
   const bg = document.createElement("div");
   bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:110;display:flex;align-items:center;justify-content:center;padding:20px";
   const act = BD.filter(c => c._docid && bdV(c, "nit"));
@@ -5769,6 +5784,7 @@ function openIUE(e) {
   ["iu_desde", "iu_vence"].forEach(id => $(id).addEventListener("input", () => { $(id).dataset.mano = "1"; info(); }));
   if (e) { $("iu_desde").dataset.mano = "1"; $("iu_vence").dataset.mano = "1"; }
   info();
+  if (!e && op.nit) { const c = act.find(x => String(bdV(x, "nit")).replace(/\D/g, "") === String(op.nit).replace(/\D/g, "")); if (c) $("iu_cli").value = (bdV(c, "nombre") || bdV(c, "razon")) + " · NIT " + bdV(c, "nit"); }
   $("iu_x").onclick = () => bg.remove();
   $("iu_file").onchange = async () => {
     const f = $("iu_file").files[0]; if (!f) return; archivo = f;
@@ -5803,7 +5819,7 @@ function openIUE(e) {
       if (archivo) { const a = await djArchSubir({ id: "iue_" + c._docid + "_" + g, nit: bdV(c, "nit") }, "iue", archivo); ent.archivo = { _id: a._id, mime: a.mime, partes: a.partes, nombre: a.nombre }; }
       await setDoc(doc(db, BD_COLL, c._docid), { _iue: { [g]: ent }, _upd: Date.now() }, { merge: true });
       c._iue = c._iue || {}; c._iue[g] = Object.assign(c._iue[g] || {}, ent); bdcPoner(c._docid, { _iue: c._iue }); IUE_CACHE = null;
-      bg.remove(); paintDDJJ();
+      bg.remove(); paintDDJJ(); if (op.alGuardar) op.alGuardar();
     } catch (x) { b.disabled = false; msg.className = "msg err"; msg.textContent = "No se pudo guardar: " + (x.code || x.message); }
   };
 }
@@ -5819,28 +5835,20 @@ function openDDJJ(r, alGuardar) {
   const ts = v => v ? `<span class="note" style="margin-left:4px">(${escape(v)})</span>` : "";
   const bg = document.createElement("div");
   bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:100;display:flex;align-items:center;justify-content:center;padding:20px";
-  bg.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:22px;width:860px;max-width:96vw;max-height:94vh;overflow:auto">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:6px">
-      <div><h3 style="margin:0">${escape(r.clienteNombre || "—")}${fichaOjo(r.nit)}</h3>
+  bg.innerHTML = `<div id="dj_modal" style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:0 0 22px;width:1200px;max-width:97vw;max-height:96vh;overflow:auto">
+    <div style="position:sticky;top:0;z-index:6;background:var(--panel);border-bottom:1px solid var(--line);padding:14px 22px 10px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+      <div style="min-width:0"><h3 style="margin:0">${escape(r.clienteNombre || "—")}${fichaOjo(r.nit)} <span class="badge ok" style="font-size:13px;vertical-align:middle">📅 ${escape(recPeriodoTxt(recPeriodoKey(r)))}</span></h3>
         <div class="note" style="margin:2px 0 0">NIT <b class="mono">${escape(String(r.nit || "—"))}</b>${r.nit ? ` <button class="mini" id="dj_nitcopy" title="Copiar NIT" type="button">📋</button>` : ""}${r.clienteId ? " · ID " + escape(String(r.clienteId)) : ""} · ${escape(r.rubro || "")} · ${escape(r.detalleServicio || "")} · Período <b>${escape(recPeriodoTxt(recPeriodoKey(r)))}</b> · Rec. ${escape(r.fecha || djFechaTxt(r.fechaISO))} N° ${escape(String(r.nroRecepcion || "—"))}</div></div>
-      <button class="mini" id="dj_x">✕</button></div>
+      <div style="display:flex;gap:8px;align-items:center;flex:none"><span class="msg" id="dj_msg" style="margin:0"></span>
+        ${canEdit ? '<button class="btn" id="dj_save">Guardar</button>' : ""}<button class="btn sec" id="dj_close" style="border:1px solid var(--line)">Cerrar</button></div></div>
+    <div style="padding:0 22px">
     <div id="dj_cred" class="note" style="margin:6px 0 10px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px">${canEdit ? "🔑 Cargando accesos del cliente…" : "🔑 Accesos visibles solo para quienes pueden editar."}</div>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;padding:8px 10px;border-radius:8px;background:var(--tint)"><button class="btn" type="button" id="dj_escanear" style="padding:8px 14px">📱 Escanear facturas con el celular</button><span class="note" style="margin:0">Muestra un QR: sacas fotos a las facturas físicas, la IA las lee y bajas el Excel para el Registro de Compras.</span></div>
     <style>.dj-dos{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:start;margin-bottom:10px}.dj-eq,.dj-ia{border-radius:10px;padding:10px 12px}.dj-eq{border:1px solid var(--line)}
       .dj-ia{border:1.5px dashed var(--accent);background:var(--panel2)}.dj-tit{font-size:12px;font-weight:700;letter-spacing:.03em;margin:0 0 8px;color:var(--muted)}.dj-ia .dj-tit{color:var(--accent)}
       .dj-dos .grid2{gap:0 12px}@media(max-width:760px){.dj-dos{grid-template-columns:1fr}}</style>
-    <div class="fs">1) Lo llena la IA <span class="note" style="font-weight:400">— al subir el RCV, el F200 y el F400 en «4) Entrega al cliente» (puedes corregir)</span></div>
-    <div class="dj-ia" style="margin-bottom:10px"><div class="grid3" style="gap:0 12px">
-        ${f("Cant. facturas", inp("dj_cantFacturas", r.dj_cantFacturas, "Ej. 12"))}
-        ${f("Total compras netas", inp("dj_totalCompras", r.dj_totalCompras, "0,00"))}
-        ${f("Total ventas", inp("dj_totalVentas", r.dj_totalVentas, "0,00"))}
-        ${f("Fecha de declaración", inp("dj_fechaDeclaracion", r.dj_fechaDeclaracion, "", "date"))}
-        ${f("IVA a pagar", inp("dj_ivaPagar", r.dj_ivaPagar, "0,00"))}
-        ${f("IT a pagar", inp("dj_itPagar", r.dj_itPagar, "0,00"))}
-        ${f("Crédito fiscal siguiente mes", inp("dj_creditoSigMes", r.dj_creditoSigMes, "0,00"))}
-        ${f("Compensación del IUE", inp("dj_compIUE", r.dj_compIUE, "0,00"))}
-      </div><div id="dj_iue"></div>
-      <div id="dj_calc" style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0 0;font-size:13px"></div></div>
+    <div class="fs" style="margin-top:0">1) Entrega al cliente <span class="note" style="font-weight:400">— lo verá en su Portal del Cliente; la IA lee los documentos y llena el formulario</span></div>
+    <div id="dj_arch"><p class="note"><span class="cx-spin"></span> Cargando archivos…</p></div>
     <div class="fs" style="margin-top:6px">2) Lo llena el equipo</div>
     <div class="dj-eq" style="margin-bottom:10px">
       <input type="hidden" id="dj_rcvPor" value="${escape(r.dj_rcvPor || "")}"><input type="hidden" id="dj_declaradoPor" value="${escape(r.dj_declaradoPor || "")}">
@@ -5859,18 +5867,25 @@ function openDDJJ(r, alGuardar) {
           ${f("Respuesta del cliente", sel("dj_respuestaCliente", DJ_RESP_CLIENTE, r.dj_respuestaCliente))}
         </div></details>
     </div>
-    <div class="fs" style="margin-top:6px">3) Seguimiento: Solo PedidosYa</div>
+    <div class="fs">3) Lo llena la IA <span class="note" style="font-weight:400">— al subir el RCV, el F200 y el F400 en «1) Entrega al cliente» (puedes corregir)</span></div>
+    <div class="dj-ia" style="margin-bottom:10px"><div class="grid3" style="gap:0 12px">
+        ${f("Cant. facturas", inp("dj_cantFacturas", r.dj_cantFacturas, "Ej. 12"))}
+        ${f("Total compras netas", inp("dj_totalCompras", r.dj_totalCompras, "0,00"))}
+        ${f("Total ventas", inp("dj_totalVentas", r.dj_totalVentas, "0,00"))}
+        ${f("Fecha de declaración", inp("dj_fechaDeclaracion", r.dj_fechaDeclaracion, "", "date"))}
+        ${f("IVA a pagar", inp("dj_ivaPagar", r.dj_ivaPagar, "0,00"))}
+        ${f("IT a pagar", inp("dj_itPagar", r.dj_itPagar, "0,00"))}
+        ${f("Crédito fiscal siguiente mes", inp("dj_creditoSigMes", r.dj_creditoSigMes, "0,00"))}
+        ${f("Compensación del IUE", inp("dj_compIUE", r.dj_compIUE, "0,00"))}
+      </div><div id="dj_iue"></div>
+      <div id="dj_calc" style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0 0;font-size:13px"></div></div>
+    <details id="dj_seg" style="margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:8px 12px"${r.dj_pagoImpuestos || r.dj_fechaPagoImp || r.dj_correoEnviado ? " open" : ""}><summary style="cursor:pointer;font-weight:700">4) Seguimiento (opcional · solo PedidosYa)</summary>
     <div class="grid3">
       ${f("¿El cliente pagó impuestos?", sel("dj_pagoImpuestos", DJ_PAGO_IMP, r.dj_pagoImpuestos))}
       ${f("Fecha que pagó impuestos", inp("dj_fechaPagoImp", r.dj_fechaPagoImp, "", "date"))}
       <div class="field"><label>&nbsp;</label>${chk("dj_correoEnviado", r.dj_correoEnviado, "Correo enviado al cliente" + ts([r.dj_correoFecha, r.dj_correoPor].filter(Boolean).join(" · ")))}</div>
     </div>
-    <div class="fs" style="margin-top:6px">4) Entrega al cliente <span class="note" style="font-weight:400">— lo verá en su Portal del Cliente; la IA lee los documentos y llena el formulario</span></div>
-    <div id="dj_arch"><p class="note"><span class="cx-spin"></span> Cargando archivos…</p></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px;align-items:center">
-      <span class="msg" id="dj_msg" style="margin:0 auto 0 0"></span>
-      <button class="btn sec" id="dj_close" style="border:1px solid var(--line)">Cerrar</button>
-      ${canEdit ? '<button class="btn" id="dj_save">Guardar</button>' : ""}
+    </details>
     </div></div>`;
   document.body.appendChild(bg);
   const $ = id => bg.querySelector("#" + id);
@@ -5895,7 +5910,7 @@ function openDDJJ(r, alGuardar) {
   const antesDeSalir = e => { if (sucio()) { e.preventDefault(); e.returnValue = ""; } };
   document.addEventListener("keydown", tecla); window.addEventListener("beforeunload", antesDeSalir);
   bg.onclick = e => { if (e.target === bg) close(); };
-  $("dj_x").onclick = close; $("dj_close").onclick = close;
+  $("dj_close").onclick = close;
   // Atajos: al marcar RCV o poner fecha, se completa el responsable con quien está usando el panel
   if (canEdit) {
     const yo = djYo();
@@ -5975,7 +5990,9 @@ function openDDJJ(r, alGuardar) {
     const box = $("dj_iue"), disp = iueDisponible(r.nit, recPeriodoKey(r), r.id);
     if (box) {
       const libre = Math.round(disp.reduce((t, e) => t + e.libre, 0) * 100) / 100, sug = Math.min(libre, c.itBruto || 0);
-      box.innerHTML = !disp.length ? "" : `<div class="note" style="margin-top:8px;padding:8px 10px;border:1px solid var(--ok);border-radius:8px">💰 <b>IUE a compensar:</b> saldo Bs ${iueFmt(libre)} (gestión ${disp.map(e => escape(e.gestion) + ", vence " + escape(djFechaTxt(e.vence))).join("; ")}). Ponlo a mano en el <b>Formulario 400</b> (compensación del IUE).${canEdit && sug > 0 ? ` <button class="mini" type="button" id="dj_iueusar">Usar Bs ${iueFmt(sug)}</button>` : ""}</div>`;
+      const btnReg = canEdit ? ` <button class="mini" type="button" id="dj_iuereg" title="Registrar el comprobante del Formulario 500 de este cliente (también aparece en «IUE a compensar»)">➕ Registrar IUE pagado (F500)</button>` : "";
+      box.innerHTML = !disp.length ? (btnReg ? `<div class="note" style="margin-top:8px">💰 ¿El cliente pagó IUE? ${btnReg}</div>` : "") : `<div class="note" style="margin-top:8px;padding:8px 10px;border:1px solid var(--ok);border-radius:8px">💰 <b>IUE a compensar:</b> saldo Bs ${iueFmt(libre)} (gestión ${disp.map(e => escape(e.gestion) + ", vence " + escape(djFechaTxt(e.vence))).join("; ")}). Ponlo a mano en el <b>Formulario 400</b> (compensación del IUE).${canEdit && sug > 0 ? ` <button class="mini" type="button" id="dj_iueusar">Usar Bs ${iueFmt(sug)}</button>` : ""}${btnReg}</div>`;
+      if ($("dj_iuereg")) $("dj_iuereg").onclick = () => openIUE(null, { nit: r.nit, alGuardar: () => pintarCalc(false) });
       if ($("dj_iueusar")) $("dj_iueusar").onclick = () => { $("dj_compIUE").value = fx(sug); pintarCalc(true); };
     }
   };

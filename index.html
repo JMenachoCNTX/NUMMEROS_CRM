@@ -111,6 +111,12 @@ nav.tabs button.active:hover{box-shadow:inset 3px 0 0 var(--sage),0 6px 16px rgb
 .topbar .sp{flex:1}
 .topbar button{background:var(--panel2);border:1px solid var(--line);color:var(--txt);width:38px;height:38px;display:grid;place-items:center;border-radius:10px}
 .topbar button:hover{border-color:var(--accent)}
+/* Interruptor claro / oscuro (v182): pista verde de la marca y perilla con sol o luna */
+.topbar button#themeBtn{flex:none;width:60px;min-width:60px;height:32px;padding:0;border-radius:999px;position:relative;display:block;background:#DAF1DE;border:1px solid #8EB69B;transition:background .2s}
+.topbar button#themeBtn .knob{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#FFFFFF;color:#235347;display:grid;place-items:center;box-shadow:0 1px 3px rgba(5,31,32,.25);transition:left .2s,background .2s}
+.topbar button#themeBtn .knob svg{width:15px;height:15px}
+.topbar button#themeBtn[aria-checked="true"]{background:#235347;border-color:#8EB69B}
+.topbar button#themeBtn[aria-checked="true"] .knob{left:31px;background:#DAF1DE;color:#051F20}
 .subtabs{display:flex;gap:6px;margin:4px 0 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .subtabs .subtab{background:none;border:none;color:var(--muted);padding:9px 16px;cursor:pointer;font-size:14px;font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px}
 .subtabs .subtab:hover{color:var(--txt)}
@@ -282,7 +288,7 @@ tbody tr:hover{background:var(--panel2)}
       <input id="password" type="password" placeholder="Tu contraseña / PIN" autocomplete="current-password" />
       <button class="btn block" id="loginBtn">Entrar</button>
       <div class="msg" id="loginMsg"></div>
-      <span class="ver" style="margin-top:18px">v181</span>
+      <span class="ver" style="margin-top:18px">v182</span>
     </div>
     <div class="loginhero">
       <div class="mark"><div class="numm-logo-light"></div></div>
@@ -310,7 +316,7 @@ tbody tr:hover{background:var(--panel2)}
       <div class="sb-brand">
         <img src="marca/logos/nummeros-logotipo-horizontal-blanco.svg" alt="NUMMEROS by CONTAX">
         <img class="iso" src="marca/logos/nummeros-isotipo-blanco.svg" alt="NUMMEROS">
-        <span class="ver" style="margin-left:auto">v181</span>
+        <span class="ver" style="margin-left:auto">v182</span>
       </div>
       <nav class="tabs">
       <div class="navgroup" data-sec="portal">PORTAL</div>
@@ -365,7 +371,7 @@ tbody tr:hover{background:var(--panel2)}
           <div id="cxClockTime" style="font-weight:600;font-size:15px"></div>
           <div id="cxClockDate" style="font-size:11px;color:var(--muted);text-transform:capitalize"></div>
         </div>
-        <button id="themeBtn" title="Claro / oscuro" aria-label="Cambiar tema"></button>
+        <button id="themeBtn" role="switch" aria-checked="false" title="Modo oscuro: encendido / apagado" aria-label="Modo oscuro"></button>
       </header>
       <main>
         <div class="fijo-aviso hidden" id="fijoAviso"></div>
@@ -416,7 +422,7 @@ tbody tr:hover{background:var(--panel2)}
 </div>
 
 <script src="config.js?v=82"></script>
-<script type="module" src="app.js?v=181"></script>
+<script type="module" src="app.js?v=182"></script>
 <script src="tablas.js?v=166" defer></script>
 <script src="version-aviso.js" defer></script>
 </body>

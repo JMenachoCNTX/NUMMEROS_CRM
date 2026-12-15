@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v181; puente versión 78, publicada el 14/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v182; puente versión 78, publicada el 14/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -360,3 +360,19 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
   - un recuadro rojo cuenta las declaraciones urgentes y permite filtrar solo esas;
   - el selector «Orden: lo que vence primero» ordena la lista por vencimiento.
 - Pendiente: el recordatorio del bot de Telegram (`PASARELA.gs`, 3 días y 1 día antes) todavía usa 13 + dígito sin correr a día hábil.
+
+### v182 · Declaraciones más ordenada (15/12/2026)
+- **Vencimientos:** la cuenta regresiva aparece solo para el **período vigente**, que es el mes anterior (`djPerVigente`). Los períodos más antiguos que no están terminados muestran «⛔ Fuera de plazo»: multa de RCV 100 UFV (si el RCV no se terminó), F200 50 UFV y F400 50 UFV. El recuadro de urgentes cuenta solo el período vigente.
+- **Lista de trabajo:**
+  - se quitó el texto de introducción;
+  - el botón del tutorial está en la fila de las subpestañas;
+  - los recuadros son más bajos y van en una sola fila, con uno nuevo, «Faltan»;
+  - hay una columna nueva, «Vence»;
+  - cada fila ocupa una sola altura: tabla `.dj-tbl` sin salto de línea, cliente más ancho y textos largos cortados con «…»;
+  - por defecto se muestran «Los que faltan (sin terminar)» (`DJ_UI.est = "faltan"`), y «Todos los estados» está al final del selector.
+- **Ventana de la declaración:**
+  - mide 1200 px;
+  - la cabecera queda fija con el cliente, el período, Guardar y Cerrar (ya no hay ✕ ni botones abajo);
+  - el orden es 1) Entrega al cliente, 2) Lo llena el equipo, 3) Lo llena la IA, 4) Seguimiento. El seguimiento es opcional y está plegado (`details#dj_seg`): se abre solo si ya tiene datos.
+- **IUE dentro de la ventana:** el botón «➕ Registrar IUE pagado (F500)» abre `openIUE(null, { nit, alGuardar })` con el cliente ya elegido. Lo que se guarda aparece también en «IUE a compensar».
+- **Claro / oscuro:** el botón ahora es un interruptor (`#themeBtn[role=switch]`, perilla con sol o luna) con la paleta NUMMEROS.
