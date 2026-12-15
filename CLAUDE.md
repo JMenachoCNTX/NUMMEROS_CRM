@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v180; puente versión 78, publicada el 14/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v181; puente versión 78, publicada el 14/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -348,3 +348,15 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 ### v180 · RRHH con los usuarios del Panel (puente 78, 14/12/2026)
 - **Usuarios → columna RRHH** (`users/{uid}.sistemas.rrhh`): Automático (solo el rol Admin), Administrador, Solo lectura (auditoría) o Sin acceso. Al cambiarla se llama a `ctrlSync` (el puente también actualiza RRHH). «Copiar accesos» agrega el link de RRHH.
 - **Puente 78** (`PASARELA.gs`, sección RRHH al final; `doPost` manda `rrhh_*` a `adminHandle`): `rrhh_sesion` crea la cuenta espejo en `rrhh-nummeros` (claims `nm`, `rol` admin|lectura, misma llave de `ctrlLlaves`); `rrhh_subir` / `rrhh_borrar` (Drive, carpeta «RRHH NUMMEROS - Documentos», solo dentro de ella) y `rrhh_correo` (Gmail, nombre «CONTAX - Recursos Humanos») solo para administradores de RRHH; todo queda en `bdlog`. `ctrlSync_` llama a `rrhhSync_`. Prueba manual: `probarAccesoRRHH()`.
+
+### v181 · Vencimientos con días hábiles en Declaraciones (15/12/2026)
+- Funciones `vtoFeriados`, `vtoHabil`, `vtoRcv`, `vtoFaltan` y `vtoBadge` en `app.js`. `cmVencimiento` corre ahora la fecha al siguiente día hábil, y eso también lo usan Control del mes y Comunicados.
+- Reglas:
+  - El RCV se hace hasta el **9** del mes siguiente al período, para todos los NIT.
+  - La declaración vence el día **13 + último dígito del NIT**.
+  - Si la fecha cae sábado, domingo o feriado nacional, pasa al siguiente día hábil. Los feriados fijos son 1/1, 22/1, 1/5, 21/6, 6/8, 2/11 y 25/12; si uno cae domingo, se descansa el lunes. Los móviles se calculan desde la Pascua: Carnaval (lunes y martes), Viernes Santo y Corpus Christi.
+- En la lista de Declaraciones:
+  - cada fila no terminada muestra «RCV hasta» (solo si el RCV no se finalizó) y «Declarar hasta», con los días que faltan. Es rojo si faltan 0 a 2 días o ya venció, y ámbar si faltan 3 a 5. El asterisco (*) indica que la fecha se corrió;
+  - un recuadro rojo cuenta las declaraciones urgentes y permite filtrar solo esas;
+  - el selector «Orden: lo que vence primero» ordena la lista por vencimiento.
+- Pendiente: el recordatorio del bot de Telegram (`PASARELA.gs`, 3 días y 1 día antes) todavía usa 13 + dígito sin correr a día hábil.

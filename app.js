@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "180";
+const APP_VERSION = "181";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -5500,7 +5500,7 @@ function djYo() { const n = (ME && (ME.name || ME.email || "")) || ""; return n.
 function djEquipo() { const yo = djYo(); return yo && DJ_EQUIPO_DEF.indexOf(yo) < 0 ? [yo].concat(DJ_EQUIPO_DEF) : DJ_EQUIPO_DEF.slice(); }
 function djHoy() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function djFechaTxt(iso) { if (!iso) return ""; const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso); }
-const DJ_UI = { q: "", est: "", per: "", resp: "", tab: "lista", agr: "periodo" };
+const DJ_UI = { q: "", est: "", per: "", resp: "", tab: "lista", agr: "periodo", orden: "", urg: false };
 // Agrupa estados para el resumen: En proceso = RCV en curso + Falta declarar; Entregado = Terminado
 function djGrupo(k) { return k === "terminado" ? "entregado" : (k === "rcv" || k === "falta_declarar") ? "en_proceso" : "pendiente"; }
 function djResumenHTML(base, conDinero) {
@@ -5567,13 +5567,19 @@ function paintDDJJ() {
   if (DJ_UI.est) list = list.filter(r => djEstado(r) === DJ_UI.est);
   if (DJ_UI.resp) list = list.filter(r => r.dj_rcvPor === DJ_UI.resp || r.dj_declaradoPor === DJ_UI.resp);
   if (DJ_UI.q) { const q = DJ_UI.q.toLowerCase(); list = list.filter(r => [r.clienteNombre, r.nit, r.clienteId, r.detalleServicio, r.mesRecepcion, r.nroRecepcion, r.rubro].join(" ").toLowerCase().includes(q)); }
-  list = list.slice().sort((a, b) => (a.fechaISO || "").localeCompare(b.fechaISO || "") || String(a.hora || "").localeCompare(String(b.hora || "")));
+  // Vencimientos (v181): RCV hasta el 9 y declaración día 13 + último dígito del NIT, corridos a día hábil
+  const vto = r => { const est = djEstado(r), per = recPeriodoKey(r);
+    const rcv = est !== "terminado" && !r.dj_rcvFinalizado ? vtoRcv(per) : null, dec = est !== "terminado" ? cmVencimiento(r.nit, per) : null;
+    const f = [rcv, dec].filter(Boolean).map(v => vtoFaltan(v.iso)); return { rcv, dec, min: f.length ? Math.min(...f) : 9999 }; };
+  const urgentes = base.filter(r => vto(r).min <= 2);
+  if (DJ_UI.urg) list = list.filter(r => vto(r).min <= 2);
+  list = list.slice().sort((a, b) => (DJ_UI.orden === "vence" ? vto(a).min - vto(b).min : 0) || (a.fechaISO || "").localeCompare(b.fechaISO || "") || String(a.hora || "").localeCompare(String(b.hora || "")));
   const cnt = k => base.filter(r => djEstado(r) === k).length;
   const ck = v => v ? `<span style="color:var(--ok);font-weight:700">✓</span>` : `<span style="color:var(--muted)">·</span>`;
   const rows = list.map((r, i) => `<tr class="dj-row" data-id="${r.id}" style="cursor:pointer">
       <td class="mono">${i + 1}</td>
       <td>${escape(recPeriodoTxt(recPeriodoKey(r)))}</td>
-      <td><b>${escape(r.clienteNombre || "—")}</b>${fichaOjo(r.nit)}${iueBadge(r.nit)}<div style="color:var(--muted);font-size:11.5px">NIT ${escape(String(r.nit || "—"))}${r.clienteId ? " · ID " + escape(String(r.clienteId)) : ""} · ${escape(r.rubro || "")}</div></td>
+      <td><b>${escape(r.clienteNombre || "—")}</b>${fichaOjo(r.nit)}${iueBadge(r.nit)}<div style="color:var(--muted);font-size:11.5px">NIT ${escape(String(r.nit || "—"))}${r.clienteId ? " · ID " + escape(String(r.clienteId)) : ""} · ${escape(r.rubro || "")}</div>${(v => vtoBadge("RCV hasta", v.rcv, "El RCV se hace hasta el 9 de cada mes, para todos") + vtoBadge("Declarar hasta", v.dec, "Vencimiento según el último dígito del NIT (13 + dígito)"))(vto(r))}</td>
       <td style="font-size:12px">${escape(r.detalleServicio || "—")}<div style="color:var(--muted);font-size:11px">${escape(r.fecha || djFechaTxt(r.fechaISO))}</div></td>
       <td>${escape(r.dj_rcvPor || "—")}</td>
       <td style="text-align:center">${ck(r.dj_rcvIniciado)} ${ck(r.dj_rcvFinalizado)}${r.dj_rcvConsolidado ? `<div style="font-size:10.5px;color:var(--ok);font-weight:700" title="Consolidado sin multa">CONSOL.</div>` : ""}</td>
@@ -5602,7 +5608,10 @@ function paintDDJJ() {
       <div class="kpi"><div class="n">${base.length}</div><div class="l">Total</div></div>
       ${DJ_ESTADOS.map(([k, l]) => `<div class="kpi dj-kpi" data-k="${k}" style="cursor:pointer;${DJ_UI.est === k ? "outline:2px solid var(--accent)" : ""}"><div class="n" ${k === "terminado" ? 'style="color:var(--ok)"' : k === "falta_declarar" ? 'style="color:var(--danger)"' : ""}>${cnt(k)}</div><div class="l">${l}</div></div>`).join("")}
     </div>
+    ${urgentes.length || DJ_UI.urg ? `<div id="dj_urg" style="cursor:pointer;margin:8px 0;padding:10px 12px;border:1px solid var(--danger);border-radius:10px;color:var(--danger);font-size:13px">⚠️ <b>${urgentes.length}</b> ${urgentes.length === 1 ? "declaración vence" : "declaraciones vencen"} (RCV o declaración) <b>hoy o en los próximos 2 días</b>, o ya vencieron sin terminar. <u>${DJ_UI.urg ? "Ver todas" : "Ver solo esas"}</u></div>` : ""}
+    <p class="note" style="margin:4px 0">📅 RCV: hasta el <b>9</b> de cada mes. Declaración: día <b>13 + último dígito del NIT</b> (0 → 13 … 9 → 22). Si cae sábado, domingo o feriado, pasa al siguiente día hábil (marcado con *).</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 12px">
+      <select id="dj_orden"><option value="">Orden: por recepción</option><option value="vence" ${DJ_UI.orden === "vence" ? "selected" : ""}>Orden: lo que vence primero</option></select>
       <select id="dj_per"><option value="">Todos los períodos</option>${periodos.map(k => `<option value="${k}" ${k === DJ_UI.per ? "selected" : ""}>${recPeriodoTxt(k)}</option>`).join("")}</select>
       <select id="dj_est"><option value="">Todos los estados</option>${DJ_ESTADOS.map(([v, l]) => `<option value="${v}" ${v === DJ_UI.est ? "selected" : ""}>${l}</option>`).join("")}</select>
       <select id="dj_resp"><option value="">Todo el equipo</option>${djEquipo().map(n => `<option ${n === DJ_UI.resp ? "selected" : ""}>${escape(n)}</option>`).join("")}</select>
@@ -5619,6 +5628,8 @@ function paintDDJJ() {
   el("dj_est").onchange = e => { DJ_UI.est = e.target.value; re(); };
   el("dj_resp").onchange = e => { DJ_UI.resp = e.target.value; re(); };
   el("dj_reload").onclick = async () => { await ltLoad(true); re(); };
+  el("dj_orden").onchange = e => { DJ_UI.orden = e.target.value; re(); };
+  if (el("dj_urg")) el("dj_urg").onclick = () => { DJ_UI.urg = !DJ_UI.urg; if (DJ_UI.urg) DJ_UI.orden = "vence"; re(); };
   el("dj_q").oninput = e => { DJ_UI.q = e.target.value; clearTimeout(DJ_UI._t); DJ_UI._t = setTimeout(() => { re(); const q = el("dj_q"); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); };
   el("v-declaraciones").querySelectorAll(".dj-kpi").forEach(k => k.onclick = () => { DJ_UI.est = DJ_UI.est === k.dataset.k ? "" : k.dataset.k; re(); });
   el("v-declaraciones").querySelectorAll(".dj-row").forEach(tr => tr.onclick = () => openDDJJ(LT_DATA.find(x => x.id === tr.dataset.id)));
@@ -6823,11 +6834,49 @@ function fiBind() {
 const CM_UI = { per: "", tab: "resumen", q: "", grp: "decl" };
 // Facturación se recepciona por el mes en curso (el siguiente al período de declaración): Oct-2026 de declaración ↔ Nov-2026 de facturación
 function cmPerFact(per) { const [y, m] = String(per).split("-").map(Number); return m === 12 ? (y + 1) + "-01" : y + "-" + String(m + 1).padStart(2, "0"); }
-// Vencimiento SIN según último dígito del NIT: 0→13, 1→14 … 9→22 del mes siguiente al período
+// ---------- DÍAS HÁBILES (v181) ----------
+// Inhábiles: sábado, domingo y feriados nacionales de Bolivia. Si un feriado fijo cae domingo, se descansa el lunes (DS 1210).
+// Móviles (según la Pascua): Carnaval (lunes y martes), Viernes Santo y Corpus Christi.
+const VTO_FER = {};
+function vtoIso(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function vtoFeriados(y) {
+  if (VTO_FER[y]) return VTO_FER[y];
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3),
+    h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451),
+    mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  const pascua = new Date(y, mes - 1, dia), mas = n => { const x = new Date(pascua); x.setDate(x.getDate() + n); return vtoIso(x); };
+  const s = new Set([mas(-48), mas(-47), mas(-2), mas(60)]);
+  [[1, 1], [1, 22], [5, 1], [6, 21], [8, 6], [11, 2], [12, 25]].forEach(([mm, dd]) => {
+    const x = new Date(y, mm - 1, dd); s.add(vtoIso(x));
+    if (x.getDay() === 0) { x.setDate(x.getDate() + 1); s.add(vtoIso(x)); }
+  });
+  return (VTO_FER[y] = s);
+}
+function vtoInhabil(d) { return d.getDay() === 0 || d.getDay() === 6 || vtoFeriados(d.getFullYear()).has(vtoIso(d)); }
+// Corre la fecha al siguiente día hábil (si ya es hábil, queda igual)
+function vtoHabil(y, m, dia) { const d = new Date(y, m - 1, dia); while (vtoInhabil(d)) d.setDate(d.getDate() + 1); return d; }
+function vtoMesSig(perKey) { let [y, m] = String(perKey).split("-").map(Number); m += 1; if (m > 12) { m = 1; y += 1; } return [y, m]; }
+// Vencimiento SIN según último dígito del NIT: 0→13, 1→14 … 9→22 del mes siguiente al período,
+// corrido al siguiente día hábil si cae sábado, domingo o feriado.
 function cmVencimiento(nit, perKey) {
   const d = fiNit(nit).slice(-1); if (d === "" || !perKey) return null;
-  let [y, m] = perKey.split("-").map(Number); m += 1; if (m > 12) { m = 1; y += 1; }
-  return { dia: 13 + Number(d), iso: `${y}-${String(m).padStart(2, "0")}-${String(13 + Number(d)).padStart(2, "0")}` };
+  const [y, m] = vtoMesSig(perKey), base = 13 + Number(d), f = vtoHabil(y, m, base);
+  return { dia: f.getDate(), iso: vtoIso(f), diaNormal: base, movido: f.getDate() !== base || f.getMonth() !== m - 1 };
+}
+// RCV: hasta el 9 del mes siguiente al período, para todos (sin importar el NIT), corrido al siguiente día hábil.
+function vtoRcv(perKey) {
+  if (!perKey) return null;
+  const [y, m] = vtoMesSig(perKey), f = vtoHabil(y, m, 9);
+  return { dia: f.getDate(), iso: vtoIso(f), movido: f.getDate() !== 9 };
+}
+// Días que faltan desde hoy (negativo = ya pasó)
+function vtoFaltan(iso) { const [y, m, d] = String(iso).split("-").map(Number); const h = new Date(); h.setHours(0, 0, 0, 0); return Math.round((new Date(y, m - 1, d) - h) / 86400000); }
+// Etiqueta de color: rojo si venció o faltan 0–2 días, ámbar 3–5, gris si falta más
+function vtoBadge(lbl, v, motivo) {
+  if (!v) return "";
+  const dd = vtoFaltan(v.iso), col = dd <= 2 ? "var(--danger)" : dd <= 5 ? "var(--warn)" : "var(--muted)";
+  const t = dd < 0 ? "venció hace " + (-dd) + " d" : dd === 0 ? "¡vence HOY!" : dd === 1 ? "vence mañana" : "faltan " + dd + " d";
+  return `<div style="font-size:11px;color:${col};${dd <= 5 ? "font-weight:700" : ""}" title="${escape(motivo + (v.movido ? " · se corrió al siguiente día hábil (fin de semana o feriado)" : ""))}">${dd <= 2 ? "⚠️ " : ""}${lbl} ${djFechaTxt(v.iso).slice(0, 5)}${v.movido ? "*" : ""} · ${t}</div>`;
 }
 function cmPlataforma(t) {
   const u = recNormTxt(t); const o = [];
