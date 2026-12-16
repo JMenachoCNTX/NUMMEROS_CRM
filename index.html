@@ -378,6 +378,18 @@ html.dark .main table:not(.bd-table) > tbody > tr:hover{background:#143A32}
 .kpi[data-k]:hover,.kpi[style*="cursor:pointer"]:hover,.rid-kpi:hover,.kpi.click:hover,.dj-kpi:hover,.cm-go:hover,.bd-kpi:hover,.bd-skpi:hover{transform:translateY(-2px);box-shadow:0 8px 18px rgba(5,31,32,.12);border-color:#8EB69B}
 .kpi.on,.kpi.sel,.rid-kpi.on{border-color:#235347;box-shadow:0 0 0 2px rgba(35,83,71,.25)}
 html.dark .kpi.on,html.dark .kpi.sel,html.dark .rid-kpi.on{border-color:#8EB69B;box-shadow:0 0 0 2px rgba(142,182,155,.3)}
+
+/* ===== v187 · Ventanas emergentes con un mismo diseño ===== */
+.cx-ov{background:rgba(5,31,32,.55)!important;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);animation:cxOvIn .16s ease}
+.cx-box{border-radius:18px!important;box-shadow:0 24px 60px rgba(5,31,32,.35)!important;animation:cxBoxIn .2s cubic-bezier(.2,.8,.3,1)}
+.cx-box > h2,.cx-box > h3,.cx-mtit h2,.cx-mtit h3{font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:700;font-size:22px;letter-spacing:.01em;color:var(--txt)}
+.cx-mhead{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--panel);border-bottom:1px solid var(--line);box-shadow:0 6px 14px -12px rgba(5,31,32,.5)}
+.cx-mtit{flex:1 1 220px;min-width:0}
+.cx-mtit h2,.cx-mtit h3{margin:0!important}
+.cx-macc{display:flex!important;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin:0!important;padding:0!important;border:0!important}
+@keyframes cxOvIn{from{opacity:0}to{opacity:1}}
+@keyframes cxBoxIn{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.cx-ov,.cx-box{animation:none}}
 </style>
 <!-- Vista previa al compartir el enlace (WhatsApp, Facebook, Telegram) -->
 <meta name="description" content="Panel de CONTAX: clientes, declaraciones, trámites, recepción y facturación en un solo lugar.">
@@ -406,7 +418,7 @@ html.dark .kpi.on,html.dark .kpi.sel,html.dark .rid-kpi.on{border-color:#8EB69B;
       <input id="password" type="password" placeholder="Tu contraseña / PIN" autocomplete="current-password" />
       <button class="btn block" id="loginBtn">Entrar</button>
       <div class="msg" id="loginMsg"></div>
-      <span class="ver" style="margin-top:18px">v186</span>
+      <span class="ver" style="margin-top:18px">v187</span>
     </div>
     <div class="loginhero">
       <div class="mark"><div class="numm-logo-light"></div></div>
@@ -434,7 +446,7 @@ html.dark .kpi.on,html.dark .kpi.sel,html.dark .rid-kpi.on{border-color:#8EB69B;
       <div class="sb-brand">
         <img src="marca/logos/nummeros-logotipo-horizontal-blanco.svg" alt="NUMMEROS by CONTAX">
         <img class="iso" src="marca/logos/nummeros-isotipo-blanco.svg" alt="NUMMEROS">
-        <span class="ver" style="margin-left:auto">v186</span>
+        <span class="ver" style="margin-left:auto">v187</span>
       </div>
       <nav class="tabs">
       <div class="navgroup" data-sec="portal">PORTAL</div>
@@ -541,7 +553,7 @@ html.dark .kpi.on,html.dark .kpi.sel,html.dark .rid-kpi.on{border-color:#8EB69B;
 </div>
 
 <script src="config.js?v=82"></script>
-<script type="module" src="app.js?v=186"></script>
+<script type="module" src="app.js?v=187"></script>
 <script src="tablas.js?v=166" defer></script>
 <script src="version-aviso.js" defer></script>
 </body>

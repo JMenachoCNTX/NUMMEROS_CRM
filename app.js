@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "186";
+const APP_VERSION = "187";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -55,6 +55,42 @@ function initSidebar() {
       lay.classList.add("sbhide"); guardar(true);
     });
   }
+}
+// v187 · Ventanas emergentes con un mismo diseño: fondo verde con desenfoque, caja redondeada y,
+// en las ventanas largas, el título y los botones (Guardar, Cancelar, Cerrar…) fijos arriba, como en Declaraciones.
+// Funciona solo: vigila las ventanas que se agregan a la página y las arregla sin cambiar cómo funcionan.
+const CXM_ACC = /^(guardar|cancelar|cerrar|confirmar|crear|enviar|aplicar|listo|aceptar|registrar|actualizar|eliminar|borrar|descargar|imprimir|agregar|sí|si|no)\b/i;
+function cxmEsVentana(bg) {
+  if (!(bg instanceof HTMLElement) || bg.parentNode !== document.body || bg.dataset.cxm) return false;
+  const st = bg.style;
+  if (st.position !== "fixed" || /zoom-out/.test(st.cursor || "") || st.justifyContent === "flex-end") return false;
+  return bg.children.length === 1 && bg.firstElementChild.tagName === "DIV";
+}
+function cxmArreglar(bg) {
+  const box = bg.firstElementChild; if (!box || box.querySelector(":scope > .cx-mhead")) return;
+  if (!/background/.test(box.getAttribute("style") || "") && !box.classList.contains("formcard")) return; // visores sin caja (video, fotos)
+  bg.classList.add("cx-ov"); box.classList.add("cx-box");
+  if (box.id === "dj_modal" || box.querySelector(':scope > [style*="sticky"]')) return; // ya trae su cabecera fija
+  const tit = box.querySelector(":scope > h2, :scope > h3"); if (!tit) return;
+  if (box.scrollHeight < 420) return; // las ventanas cortas (confirmaciones) dejan los botones abajo
+  const filas = [...box.querySelectorAll("div")].filter(d => !d.closest("table,.field,.cx-mhead") && !d.querySelector(":scope input:not([type=hidden]), :scope textarea, :scope select, :scope table, :scope div button") &&
+    [...d.children].some(b => b.tagName === "BUTTON" && CXM_ACC.test(b.textContent.replace(/^[^\wÁÉÍÓÚáéíóúÑñ]+/, "").trim())));
+  const acc = filas[filas.length - 1]; if (!acc || acc.contains(tit)) return;
+  const cs = getComputedStyle(box), pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0, pt = parseFloat(cs.paddingTop) || 0;
+  const head = document.createElement("div"); head.className = "cx-mhead";
+  head.style.margin = `-${pt}px -${pr}px 14px -${pl}px`; head.style.top = `-${pt}px`; head.style.padding = `14px ${pr || 18}px 12px ${pl || 18}px`;
+  const izq = document.createElement("div"); izq.className = "cx-mtit"; izq.appendChild(tit);
+  acc.classList.add("cx-macc"); acc.style.margin = "0";
+  head.appendChild(izq); head.appendChild(acc); box.insertBefore(head, box.firstChild);
+}
+function initModales() {
+  if (window.__cxModales) return; window.__cxModales = true;
+  const vigilar = bg => {
+    bg.dataset.cxm = "1"; cxmArreglar(bg);
+    new MutationObserver(() => { if (bg.firstElementChild) cxmArreglar(bg); }).observe(bg, { childList: true });
+    if (bg.firstElementChild) new MutationObserver(() => cxmArreglar(bg)).observe(bg.firstElementChild, { childList: true });
+  };
+  new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (cxmEsVentana(n)) vigilar(n); }))).observe(document.body, { childList: true });
 }
 function initFab() {
   const f = el("cxFab"); if (!f) return;
@@ -355,6 +391,7 @@ onAuthStateChanged(auth, async (user) => {
   initTheme();
   initSidebar();
   initFab();
+  initModales();
   initClock();
   const first = buildNav();
   if (first) switchView(first.dataset.v, first);

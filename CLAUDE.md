@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v186; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v187; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -412,3 +412,12 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - Bloque CSS «v186» en `index.html` (no se tocó `tablas.js`, que se comparte con CONTROL):
   - **Tablas** (menos `.bd-table`): esquinas redondeadas (`border-collapse:separate` + `overflow:clip`, para que el encabezado fijo siga funcionando), títulos en Akshar sobre `#163832` (en oscuro `#051F20`), celdas de 10×14px y la fila resaltada al pasar el cursor.
   - **Recuadros de números** (`.kpi`, `.rid-kpi`): radio 16px, una línea de color arriba (`#235347` → `#8EB69B`), el número en Akshar y los que se pueden tocar se levantan al pasar el cursor.
+
+### v187 · Ventanas emergentes con un mismo diseño (15/12/2026)
+- `initModales()` (en `app.js`, junto a `initFab`) vigila con un `MutationObserver` las ventanas que se agregan al `body`: un fondo `position:fixed` con una sola caja dentro.
+  - No toca los visores sin caja (video, fotos), los que se cierran con `zoom-out` ni los paneles laterales.
+  - A cada ventana le pone las clases `.cx-ov` (fondo verde con desenfoque) y `.cx-box` (radio 18px, sombra y animación de entrada).
+- Si la ventana es larga (más de 420px) y tiene un `h2`/`h3` y una fila de botones (Guardar, Cancelar, Cerrar…), `cxmArreglar()` mueve el título y esa fila a una cabecera fija arriba (`.cx-mhead`), como en Declaraciones.
+  - Los botones se mueven con sus funciones intactas.
+  - Las confirmaciones cortas dejan los botones abajo.
+  - `#dj_modal` y las ventanas que ya traen una cabecera fija no se tocan.
