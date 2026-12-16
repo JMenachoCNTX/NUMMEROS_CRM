@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v191; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v192; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -449,3 +449,4 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 
 ### v191 · Aviso de nueva versión grande (16/12/2026)
 - `version-aviso.js` (mismo archivo en CONTROL): si el `<script>` tiene `data-nombre` (Panel: «El Panel»; CONTROL: «CONTROL»), muestra una ventana grande centrada con la imagen de la vista previa del enlace (`meta og:image`, aquí `og/panel.jpg`), «Nueva versión», «El Panel se actualizó», «Actualizar ahora» y «Más tarde» (Esc), sin emojis, igual que el Portal de repartidores 3.46. Sin `data-nombre` (pagos.html y cliente.html, marca CONTAX) sigue la franja chica de abajo. En `localhost` se prueba con `?verAviso`.
+- **v192:** la ventana grande también en la pasarela (`pagos.html`: «La pasarela de pagos se actualizó», imagen `og/pasarela.jpg`, «Si estás a mitad de un pago, termínalo antes de actualizar.») y en el Portal del Cliente (`cliente.html`: «Tu portal se actualizó», `og/cliente.jpg`). Atributo opcional `data-texto` (la frase final); la letra es la de cada página (Century Gothic en pasarela y portal).
