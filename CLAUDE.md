@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v185; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v186; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -407,3 +407,8 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
   - la sección elegida va en verde claro `#DAF1DE`, con la perilla en `#235347`, como el interruptor claro/oscuro;
   - los títulos de grupo usan la letra Akshar.
 - Interruptor **«Menú compacto»** (`#sbCompact`) al pie del menú. Pone o quita la clase `sbhide` de `.layout`, que deja solo los íconos; al pasar el cursor, el menú se despliega. Se sincroniza con un `MutationObserver` cuando el menú se contrae solo (clic fuera). En el modo compacto, la sección elegida se ve como una perilla clara con aro.
+
+### v186 · Tablas y recuadros con un mismo diseño (15/12/2026)
+- Bloque CSS «v186» en `index.html` (no se tocó `tablas.js`, que se comparte con CONTROL):
+  - **Tablas** (menos `.bd-table`): esquinas redondeadas (`border-collapse:separate` + `overflow:clip`, para que el encabezado fijo siga funcionando), títulos en Akshar sobre `#163832` (en oscuro `#051F20`), celdas de 10×14px y la fila resaltada al pasar el cursor.
+  - **Recuadros de números** (`.kpi`, `.rid-kpi`): radio 16px, una línea de color arriba (`#235347` → `#8EB69B`), el número en Akshar y los que se pueden tocar se levantan al pasar el cursor.

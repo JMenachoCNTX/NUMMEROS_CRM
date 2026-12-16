@@ -353,6 +353,31 @@ nav.tabs button.active .ic{background:#235347;color:#DAF1DE;box-shadow:0 1px 3px
   .layout.sbhide .sb:not(:hover) .sb-compact span{display:none}
 }
 @media(max-width:900px){.sb-compact{display:none}}
+
+/* ===== v186 · Tablas y recuadros con un mismo diseño en todo el Panel ===== */
+/* Tablas: esquinas redondeadas, títulos en Akshar sobre verde de marca, filas más aireadas y pasada suave */
+.main table:not(.bd-table){border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:14px;overflow:clip;background:var(--panel)}
+.main table:not(.rid-tabla):not(.bd-table) > thead > tr:not(.cn-grupos) > th{background:#163832 !important;color:#DAF1DE !important;font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:600;font-size:13px;letter-spacing:.07em;padding:11px 14px;border-bottom:0 !important}
+html.dark .main table:not(.rid-tabla):not(.bd-table) > thead > tr:not(.cn-grupos) > th{background:#051F20 !important;color:#8EB69B !important}
+.main table:not(.rid-tabla):not(.bd-table) > thead > tr > th.tf-th:hover{background:#235347 !important;color:#fff !important}
+.main .rid-tabla thead tr:not(.flt) th{font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:600;font-size:13px;letter-spacing:.07em;background:#163832}
+.main table:not(.bd-table) td{padding:10px 14px;border-bottom:1px solid var(--line)}
+.main table:not(.bd-table) > tbody > tr:last-child > td{border-bottom:0}
+.main table:not(.bd-table) > tbody > tr{transition:background .12s}
+.main table:not(.bd-table) > tbody > tr:hover{background:#EEF7F0}
+html.dark .main table:not(.bd-table) > tbody > tr:hover{background:#143A32}
+.main table:not(.bd-table) td.mono,.main table td .mono{font-variant-numeric:tabular-nums}
+/* Recuadros de números (KPI): todos iguales, número grande en Akshar y línea de color arriba */
+.kpi,.rid-kpi{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 16px 12px;box-shadow:0 1px 3px rgba(5,31,32,.06);overflow:hidden;transition:transform .14s,box-shadow .14s,border-color .14s}
+.kpi::before,.rid-kpi::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,#235347,#8EB69B)}
+.kpi .n,.rid-kpi .n{font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:700;font-size:28px;letter-spacing:.01em;line-height:1.05}
+.kpis.dash-kpis{padding:3px 2px 4px}.dash-kpis .kpi .n{font-size:24px}
+.rid-kpi .n{font-size:22px}
+.kpi .l,.rid-kpi .l{font-size:12px;font-weight:600;color:var(--muted);margin-top:4px;letter-spacing:.01em}
+.kpi[data-k],.kpi[style*="cursor:pointer"],.rid-kpi,.kpi.click,.dj-kpi,.cm-go,.bd-kpi,.bd-skpi{cursor:pointer}
+.kpi[data-k]:hover,.kpi[style*="cursor:pointer"]:hover,.rid-kpi:hover,.kpi.click:hover,.dj-kpi:hover,.cm-go:hover,.bd-kpi:hover,.bd-skpi:hover{transform:translateY(-2px);box-shadow:0 8px 18px rgba(5,31,32,.12);border-color:#8EB69B}
+.kpi.on,.kpi.sel,.rid-kpi.on{border-color:#235347;box-shadow:0 0 0 2px rgba(35,83,71,.25)}
+html.dark .kpi.on,html.dark .kpi.sel,html.dark .rid-kpi.on{border-color:#8EB69B;box-shadow:0 0 0 2px rgba(142,182,155,.3)}
 </style>
 <!-- Vista previa al compartir el enlace (WhatsApp, Facebook, Telegram) -->
 <meta name="description" content="Panel de CONTAX: clientes, declaraciones, trámites, recepción y facturación en un solo lugar.">
@@ -381,7 +406,7 @@ nav.tabs button.active .ic{background:#235347;color:#DAF1DE;box-shadow:0 1px 3px
       <input id="password" type="password" placeholder="Tu contraseña / PIN" autocomplete="current-password" />
       <button class="btn block" id="loginBtn">Entrar</button>
       <div class="msg" id="loginMsg"></div>
-      <span class="ver" style="margin-top:18px">v185</span>
+      <span class="ver" style="margin-top:18px">v186</span>
     </div>
     <div class="loginhero">
       <div class="mark"><div class="numm-logo-light"></div></div>
@@ -409,7 +434,7 @@ nav.tabs button.active .ic{background:#235347;color:#DAF1DE;box-shadow:0 1px 3px
       <div class="sb-brand">
         <img src="marca/logos/nummeros-logotipo-horizontal-blanco.svg" alt="NUMMEROS by CONTAX">
         <img class="iso" src="marca/logos/nummeros-isotipo-blanco.svg" alt="NUMMEROS">
-        <span class="ver" style="margin-left:auto">v185</span>
+        <span class="ver" style="margin-left:auto">v186</span>
       </div>
       <nav class="tabs">
       <div class="navgroup" data-sec="portal">PORTAL</div>
@@ -516,7 +541,7 @@ nav.tabs button.active .ic{background:#235347;color:#DAF1DE;box-shadow:0 1px 3px
 </div>
 
 <script src="config.js?v=82"></script>
-<script type="module" src="app.js?v=185"></script>
+<script type="module" src="app.js?v=186"></script>
 <script src="tablas.js?v=166" defer></script>
 <script src="version-aviso.js" defer></script>
 </body>
