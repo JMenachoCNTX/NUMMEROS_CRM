@@ -2808,9 +2808,22 @@ function tgMensaje_(m) {
   var texto = String(m.text || m.caption || "").trim().replace(/@[A-Za-z0-9_]+bot\b/i, "").trim();
   var cmd = (texto.match(/^\/([a-z]+)/i) || [])[1]; cmd = cmd ? cmd.toLowerCase() : "";
   if (!yo) {
-    if (!grupo || cmd === "start" || cmd === "ayuda" || cmd === "help") {
+    // Puente 81: en el grupo, quien manda un comprobante (foto/PDF), «gasto …» o un comando sin estar
+    // autorizado también queda en «Piden acceso» (antes se ignoraba en silencio y no llegaba al Panel).
+    var pideEnGrupo = grupo && (m.photo || m.document || cmd || /^gasto\b/i.test(texto));
+    if (!grupo || pideEnGrupo) {
+      var yaPidio = !!(usuarios.solicitudes || {})[id];
       tgSolicitar_(usuarios, id, de, nombreTg);
-      tgEnviar_(chat, "👋 Hola " + tgEsc_(nombreTg) + ". Este bot es solo para el equipo de CONTAX.\n\nTu pedido de acceso ya le llegó al administrador (Panel → Configuración → Bot de Telegram). Cuando te autorice, vuelve a escribir.");
+      // En el grupo avisa una sola vez cada 6 h por persona, para no llenar la charla.
+      var cacheG = CacheService.getScriptCache(), kG = "tg_pide_" + id;
+      if (!grupo || !cacheG.get(kG)) {
+        if (grupo) cacheG.put(kG, "1", 21600);
+        var txtP = "👋 Hola " + tgEsc_(nombreTg) + ". Todavía no estás autorizado en el bot de egresos." +
+          (yaPidio ? "" : "\n\nTu pedido de acceso ya le llegó al administrador (Panel → Configuración → Bot de Telegram).") +
+          "\nCuando te autorice, vuelve a mandar los comprobantes (los de antes no se anotaron).";
+        if (grupo) tgApi_("sendMessage", { chat_id: chat, reply_to_message_id: m.message_id, parse_mode: "HTML", text: txtP }, tgToken_());
+        else tgEnviar_(chat, txtP);
+      }
     }
     return;
   }

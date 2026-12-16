@@ -359,6 +359,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
   - cada fila no terminada muestra «RCV hasta» (solo si el RCV no se finalizó) y «Declarar hasta», con los días que faltan. Es rojo si faltan 0 a 2 días o ya venció, y ámbar si faltan 3 a 5. El asterisco (*) indica que la fecha se corrió;
   - un recuadro rojo cuenta las declaraciones urgentes y permite filtrar solo esas;
   - el selector «Orden: lo que vence primero» ordena la lista por vencimiento.
+- **Puente 81 (16/12/2026) · bot de Egresos en el grupo:** quien no está autorizado y manda en el grupo una foto/PDF, «gasto …» o un comando ahora queda en «Piden acceso» (Configuración → Bot de Telegram) y el bot le responde una vez cada 6 h (`tg_pide_<id>`). Antes se ignoraba en silencio y no aparecía en el Panel (caso Sol). Los comprobantes mandados antes de autorizar no se guardan: hay que reenviarlos.
 - Puente 79 (15/12/2026): el recordatorio del bot de Telegram (`tgcRecordatorios_`, 3 días y 1 día antes) usa `pasDiaHabil_`/`pasFeriados_`, las mismas reglas de días hábiles, y la IA de la pasarela conoce la regla. Respaldo del 78: `respaldo-puente-78-2026-12-15.gs`.
 
 ### v182 · Declaraciones más ordenada (15/12/2026)
