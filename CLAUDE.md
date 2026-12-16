@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v190; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v191; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -446,3 +446,6 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
   - «Ingresos por mes» es un gráfico de columnas (`dashColumnas`) con los 12 meses de la gestión: valor corto arriba (1,2k), el mes elegido en verde oscuro y, al tocar una columna, se elige ese mes (sigue usando `.dash-mes[data-k]`). Muestra el total de la gestión.
   - «Por servicio» tiene una dona (`dashDona`, colores en `DASH_DONA_COL`) con el total en el centro y los porcentajes.
   - Las barras de «Avance del trabajo» usan el degradado de la marca.
+
+### v191 · Aviso de nueva versión grande (16/12/2026)
+- `version-aviso.js` (mismo archivo en CONTROL): si el `<script>` tiene `data-nombre` (Panel: «El Panel»; CONTROL: «CONTROL»), muestra una ventana grande centrada con la imagen de la vista previa del enlace (`meta og:image`, aquí `og/panel.jpg`), «Nueva versión», «El Panel se actualizó», «Actualizar ahora» y «Más tarde» (Esc), sin emojis, igual que el Portal de repartidores 3.46. Sin `data-nombre` (pagos.html y cliente.html, marca CONTAX) sigue la franja chica de abajo. En `localhost` se prueba con `?verAviso`.
