@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "184";
+const APP_VERSION = "185";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -37,6 +37,13 @@ function initSidebar() {
   try { if (localStorage.getItem("cx-sb") === "hide") lay.classList.add("sbhide"); } catch (e) {}
   const guardar = h => { try { localStorage.setItem("cx-sb", h ? "hide" : "show"); } catch (e) {} };
   b.onclick = (ev) => { ev.stopPropagation(); const h = lay.classList.toggle("sbhide"); guardar(h); };
+  // v185 · interruptor «Menú compacto» dentro del menú (refleja el estado, también cuando se contrae solo)
+  const sw = el("sbCompact");
+  if (sw) {
+    const pinta = () => sw.setAttribute("aria-checked", lay.classList.contains("sbhide") ? "true" : "false");
+    sw.onclick = ev => { ev.stopPropagation(); const h = lay.classList.toggle("sbhide"); guardar(h); pinta(); };
+    new MutationObserver(pinta).observe(lay, { attributes: true, attributeFilter: ["class"] }); pinta();
+  }
   // Tooltip con el nombre de cada pestaña (útil cuando el menú está contraído)
   document.querySelectorAll("nav.tabs button").forEach(x => { const t = x.querySelector("span"); if (t && !x.title) x.title = t.textContent.trim(); });
   // Clic en cualquier parte fuera del menú → se contrae (solo en pantallas grandes)

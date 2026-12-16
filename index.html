@@ -328,6 +328,31 @@ html.dark #cxFab svg{background:#051F20;color:#8EB69B}
 /* Inicio: la imagen ocupa toda la pantalla */
 #v-inicio .inicio-hero{margin:-14px -28px -48px;border-radius:0!important;min-height:calc(100vh - 69px)!important;height:calc(100vh - 69px)}
 @media(max-width:900px){#v-inicio .inicio-hero{margin:-14px -16px -40px}}
+
+/* ===== v185 · Menú lateral: secciones en píldora, ícono en perilla redonda (como el interruptor) y botón «Menú compacto» ===== */
+.navgroup{font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:600;font-size:12.5px;letter-spacing:.16em;color:#8EB69B;margin:16px 12px 6px}
+nav.tabs{gap:3px}
+nav.tabs button{border-radius:999px;padding:5px 14px 5px 5px;gap:10px;font-size:13.5px;color:#DAF1DE;transition:background .15s,color .15s,transform .15s}
+nav.tabs button .ic{box-sizing:content-box;width:17px;height:17px;flex:0 0 17px;padding:6px;border-radius:50%;background:rgba(142,182,155,.13);color:#8EB69B;transition:background .15s,color .15s}
+nav.tabs button:hover{background:rgba(218,241,222,.09);color:#fff;transform:translateX(2px);box-shadow:none}
+nav.tabs button:hover .ic{background:rgba(142,182,155,.26);color:#DAF1DE}
+nav.tabs button:active{transform:none;box-shadow:none}
+nav.tabs button.active,nav.tabs button.active:hover{background:#DAF1DE;color:#051F20;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.28);transform:none}
+nav.tabs button.active .ic{background:#235347;color:#DAF1DE;box-shadow:0 1px 3px rgba(5,31,32,.35)}
+.sb-compact{display:flex;align-items:center;gap:10px;margin:6px 12px 8px;padding:6px 10px;border-radius:999px;background:rgba(218,241,222,.06);color:#DAF1DE;font-size:12.5px;font-weight:600;white-space:nowrap}
+.sb-compact:hover{background:rgba(218,241,222,.12)}
+.sb-compact .sw{flex:none;width:38px;height:22px;border-radius:999px;background:#163832;border:1px solid #8EB69B;position:relative;transition:background .2s}
+.sb-compact .sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#DAF1DE;transition:left .2s}
+.sb-compact[aria-checked="true"] .sw{background:#235347}
+.sb-compact[aria-checked="true"] .sw::after{left:18px;background:#8EB69B}
+@media(min-width:901px){
+  .layout.sbhide .sb:not(:hover) nav.tabs button{justify-content:center;padding:4px 0}
+  .layout.sbhide .sb:not(:hover) nav.tabs button.active{background:transparent;box-shadow:none}
+  .layout.sbhide .sb:not(:hover) nav.tabs button.active .ic{background:#DAF1DE;color:#051F20;box-shadow:0 0 0 2px #8EB69B}
+  .layout.sbhide .sb:not(:hover) .sb-compact{justify-content:center;margin:6px 8px 8px;padding:6px 0;background:none}
+  .layout.sbhide .sb:not(:hover) .sb-compact span{display:none}
+}
+@media(max-width:900px){.sb-compact{display:none}}
 </style>
 <!-- Vista previa al compartir el enlace (WhatsApp, Facebook, Telegram) -->
 <meta name="description" content="Panel de CONTAX: clientes, declaraciones, trámites, recepción y facturación en un solo lugar.">
@@ -356,7 +381,7 @@ html.dark #cxFab svg{background:#051F20;color:#8EB69B}
       <input id="password" type="password" placeholder="Tu contraseña / PIN" autocomplete="current-password" />
       <button class="btn block" id="loginBtn">Entrar</button>
       <div class="msg" id="loginMsg"></div>
-      <span class="ver" style="margin-top:18px">v184</span>
+      <span class="ver" style="margin-top:18px">v185</span>
     </div>
     <div class="loginhero">
       <div class="mark"><div class="numm-logo-light"></div></div>
@@ -384,7 +409,7 @@ html.dark #cxFab svg{background:#051F20;color:#8EB69B}
       <div class="sb-brand">
         <img src="marca/logos/nummeros-logotipo-horizontal-blanco.svg" alt="NUMMEROS by CONTAX">
         <img class="iso" src="marca/logos/nummeros-isotipo-blanco.svg" alt="NUMMEROS">
-        <span class="ver" style="margin-left:auto">v184</span>
+        <span class="ver" style="margin-left:auto">v185</span>
       </div>
       <nav class="tabs">
       <div class="navgroup" data-sec="portal">PORTAL</div>
@@ -422,6 +447,7 @@ html.dark #cxFab svg{background:#051F20;color:#8EB69B}
       <button data-v="users" data-sec="admin"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 4.8a3 3 0 0 1 0 6.4"/><path d="M18 14.6c2.3.5 3.8 2.2 3.8 4.9"/></svg><span>Usuarios</span></button>
       <button data-v="importar" data-sec="admin"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M8 11l4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>Importar</span></button>
       </nav>
+      <button class="sb-compact" id="sbCompact" type="button" role="switch" aria-checked="false" title="Menú compacto: solo íconos (al pasar el cursor se despliega)"><span class="sw"></span><span>Menú compacto</span></button>
       <div class="sb-foot">
         <div class="ava">C</div>
         <div class="who" id="who"></div>
@@ -490,7 +516,7 @@ html.dark #cxFab svg{background:#051F20;color:#8EB69B}
 </div>
 
 <script src="config.js?v=82"></script>
-<script type="module" src="app.js?v=184"></script>
+<script type="module" src="app.js?v=185"></script>
 <script src="tablas.js?v=166" defer></script>
 <script src="version-aviso.js" defer></script>
 </body>

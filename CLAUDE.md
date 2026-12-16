@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v184; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v185; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -400,3 +400,10 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - Facturación: el orden de las subpestañas es Facturas pendientes (la que abre por defecto), Facturas por mes y Suscriptores Activos.
 - Declaraciones: el botón «Ver tutorial» va al lado del riel de subpestañas (`.dj-tabsfila`).
 - Ícono de pestaña propio, `marca/iconos/icono-pestana.svg` («P» de Panel). Cada sistema tiene el suyo: C Control, R Portal, RH RRHH, $ PE$O, Σ Contable, CO Conciliaciones, E EdiThor.
+
+### v185 · Menú lateral renovado (15/12/2026)
+- Bloque CSS «v185» en `index.html`:
+  - cada sección del menú es una píldora con su ícono dentro de una perilla redonda;
+  - la sección elegida va en verde claro `#DAF1DE`, con la perilla en `#235347`, como el interruptor claro/oscuro;
+  - los títulos de grupo usan la letra Akshar.
+- Interruptor **«Menú compacto»** (`#sbCompact`) al pie del menú. Pone o quita la clase `sbhide` de `.layout`, que deja solo los íconos; al pasar el cursor, el menú se despliega. Se sincroniza con un `MutationObserver` cuando el menú se contrae solo (clic fuera). En el modo compacto, la sección elegida se ve como una perilla clara con aro.
