@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v183; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v184; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -389,3 +389,14 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
   - **Dependientes (FORM 110):** `djEsF110` y `djTiposDe` hacen que solo se pida el **Formulario 110** (tipo `f110`).
   - **Entrega al cliente:** el botón «⬆ Subir Documentos» está al lado del título. Debajo va un resumen con el estado de cada documento, y la lista de documentos uno por uno queda plegada en «☰ Subir uno por uno».
   - **Lista:** el orden es #, Cliente, Detalle, Período, Vence y luego lo demás. # y Cliente quedan fijos al mover la tabla a la derecha. Los botones de tipo (Sin Mov., Manuales, Electrónicas, Mixtas, F110, Otros) usan `djTipoDecl`, según el detalle del servicio.
+
+### v184 · Más estética: inicio a pantalla completa, botones píldora, subpestañas segmentadas e íconos por sistema (15/12/2026)
+- Bloque CSS «v184» al final del `<style>` de `index.html`:
+  - `.btn` y los `.mini` (solo botones, enlaces y etiquetas) son píldoras como el interruptor claro/oscuro: la secundaria es verde claro `#DAF1DE` con borde `#8EB69B`;
+  - `.subtabs` es un riel verde claro, la pestaña activa en `#235347` y la letra Plus Jakarta (ya no Akshar);
+  - `#cxFab` (Asistente IA) es una píldora de marca con el ícono en una perilla redonda;
+  - `main` tiene menos espacio arriba (14px).
+- Inicio: `.inicio-hero` ocupa toda la pantalla, de borde a borde.
+- Facturación: el orden de las subpestañas es Facturas pendientes (la que abre por defecto), Facturas por mes y Suscriptores Activos.
+- Declaraciones: el botón «Ver tutorial» va al lado del riel de subpestañas (`.dj-tabsfila`).
+- Ícono de pestaña propio, `marca/iconos/icono-pestana.svg` («P» de Panel). Cada sistema tiene el suyo: C Control, R Portal, RH RRHH, $ PE$O, Σ Contable, CO Conciliaciones, E EdiThor.

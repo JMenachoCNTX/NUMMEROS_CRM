@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "183";
+const APP_VERSION = "184";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -582,12 +582,12 @@ async function renderInicio() {
   const lista = oscuro ? INICIO_IMGS.oscuro : INICIO_IMGS.claro.concat(INICIO_IMGS.oscuro.slice(0, 2));
   const img = lista[Math.floor(Math.random() * lista.length)];
   el("v-inicio").innerHTML = `
-    <div style="position:relative;overflow:hidden;border-radius:18px;min-height:min(74vh,640px);display:flex;align-items:flex-end;background:#051F20">
+    <div class="inicio-hero" style="position:relative;overflow:hidden;border-radius:18px;min-height:min(74vh,640px);display:flex;align-items:flex-end;background:#051F20">
       <img src="marca/colaboracion/${img}.jpg" alt="Los clásicos de NUMMEROS junto al Contador Virtual de CONTAX" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">
       <div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(5,31,32,0) 35%,rgba(5,31,32,.88) 100%)"></div>
-      <div style="position:relative;padding:28px 30px;color:#fff;width:100%">
-        <img src="marca/logos/nummeros-logotipo-firma-blanco.svg" alt="NUMMEROS by CONTAX" style="height:44px;width:auto;display:block;margin-bottom:14px">
-        <h1 style="font-size:26px;margin:0 0 4px;font-weight:600;color:#fff">${saludo}, ${nombre}.</h1>
+      <div style="position:relative;padding:40px 44px;color:#fff;width:100%">
+        <img src="marca/logos/nummeros-logotipo-firma-blanco.svg" alt="NUMMEROS by CONTAX" style="height:56px;width:auto;display:block;margin-bottom:14px">
+        <h1 style="font-size:34px;margin:0 0 6px;font-weight:600;color:#fff">${saludo}, ${nombre}.</h1>
         <p style="margin:0;color:#DAF1DE;font-size:15px">Sistemas a la medida de tu empresa.</p>
       </div>
     </div>`;
@@ -5615,7 +5615,7 @@ function paintDDJJ() {
       <td class="mono" style="text-align:right">${escape(r.dj_itPagar || "")}</td>
       <td>${djEstadoBadge(djEstado(r))}</td>
       <td style="font-size:12px">${escape(r.dj_pagoImpuestos || "")} ${r.dj_correoEnviado ? "✉️" : ""}</td></tr>`).join("");
-  const tabs = `<div class="subtabs" id="djtabs"><button class="subtab ${DJ_UI.tab === "lista" ? "on" : ""}" data-tab="lista">Lista de trabajo</button><button class="subtab ${DJ_UI.tab === "resumen" ? "on" : ""}" data-tab="resumen">Resumen</button><button class="subtab ${DJ_UI.tab === "iue" ? "on" : ""}" data-tab="iue">IUE a compensar</button><button class="btn sec" id="dj_tuto" type="button" style="margin:0 0 4px auto;align-self:center;border:1px solid var(--line);padding:6px 12px;font-size:13px">▶ Ver tutorial</button></div>`;
+  const tabs = `<div class="dj-tabsfila"><div class="subtabs" id="djtabs"><button class="subtab ${DJ_UI.tab === "lista" ? "on" : ""}" data-tab="lista">Lista de trabajo</button><button class="subtab ${DJ_UI.tab === "resumen" ? "on" : ""}" data-tab="resumen">Resumen</button><button class="subtab ${DJ_UI.tab === "iue" ? "on" : ""}" data-tab="iue">IUE a compensar</button></div><button class="btn sec" id="dj_tuto" type="button" style="padding:6px 14px;font-size:13.5px">▶ Ver tutorial</button></div>`;
   const bindTabs = () => { el("v-declaraciones").querySelectorAll("#djtabs .subtab").forEach(b => b.onclick = () => { DJ_UI.tab = b.dataset.tab; paintDDJJ(); }); el("dj_tuto").onclick = () => verTutorial(DJ_TUTORIAL, "Tutorial · pestaña Declaraciones"); };
   if (DJ_UI.tab === "iue") {
     el("v-declaraciones").innerHTML = `${djCabecera()}${tabs}${iueHTML()}`;
@@ -8024,7 +8024,7 @@ function paintRepFinanzas() {
 }
 
 // ---------- FACTURACIÓN (subpestañas) ----------
-const FAC_UI = { tab: "activos", per: "", q: "", ycont: "CONTAX", yver: "faltan", ytipo: "", yfull: false, ymtipo: "", yord: "nombre", ydir: 1, yres: "dia", yresAb: false };
+const FAC_UI = { tab: "pendientes", per: "", q: "", ycont: "CONTAX", yver: "faltan", ytipo: "", yfull: false, ymtipo: "", yord: "nombre", ydir: 1, yres: "dia", yresAb: false };
 // ============================================================
 //  Lista de facturación de repartidores (la de CONTROL · Facturas)
 //  Se lee en vivo del Portal de repartidores (portal-nummeros) con la cuenta de CONTROL
@@ -8550,9 +8550,9 @@ function paintFacturacion() {
   const sc = el("yf_caja") ? el("yf_caja").scrollTop : 0;
   el("v-facturacion").innerHTML = `<h1>Facturación</h1>
     <div class="subtabs" id="factabs">
-      <button class="subtab ${FAC_UI.tab === "activos" ? "on" : ""}" data-tab="activos">Suscriptores Activos</button>
       <button class="subtab ${FAC_UI.tab === "pendientes" ? "on" : ""}" data-tab="pendientes">Facturas pendientes</button>
       <button class="subtab ${FAC_UI.tab === "mes" ? "on" : ""}" data-tab="mes">Facturas por mes</button>
+      <button class="subtab ${FAC_UI.tab === "activos" ? "on" : ""}" data-tab="activos">Suscriptores Activos</button>
     </div>${body}`;
   if (el("yf_caja")) el("yf_caja").scrollTop = sc;
   el("v-facturacion").querySelectorAll("#factabs .subtab").forEach(b => b.onclick = () => { FAC_UI.tab = b.dataset.tab; paintFacturacion(); });

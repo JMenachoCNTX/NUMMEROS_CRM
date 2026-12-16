@@ -10,8 +10,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="version" content="22" />
 <title>NUMMEROS by CONTAX · Administración</title>
-<link rel="icon" href="marca/iconos/favicon.ico">
-<link rel="icon" type="image/png" sizes="32x32" href="marca/iconos/icono-app-principal-32.png">
+<link rel="icon" type="image/svg+xml" href="marca/iconos/icono-pestana.svg">
 <link rel="apple-touch-icon" href="marca/iconos/icono-app-principal-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -291,6 +290,44 @@ select option{background:var(--panel);color:var(--txt);font-weight:500}
   select option:checked{background:var(--accent);color:var(--accent-ink);font-weight:600}
   select option::checkmark{display:none}
 }
+
+/* ===== v184 · Botones tipo píldora (como el interruptor claro/oscuro), subpestañas segmentadas, asistente e inicio a pantalla completa ===== */
+.btn{border-radius:999px;padding:9px 18px;border:1px solid var(--accent);box-shadow:0 1px 2px rgba(5,31,32,.12)}
+.btn:hover{box-shadow:0 6px 16px rgba(35,83,71,.28)}
+.btn.sec,.btn.ghost{background:#DAF1DE;color:#163832;border:1px solid #8EB69B}
+.btn.sec:hover,.btn.ghost:hover{background:#cfead5;border-color:#235347;color:#051F20}
+html.dark .btn.sec,html.dark .btn.ghost{background:#163832;color:#DAF1DE;border-color:#235347}
+html.dark .btn.sec:hover,html.dark .btn.ghost:hover{background:#235347;border-color:#8EB69B;color:#fff}
+:is(button,a,label).mini{border-radius:999px;padding:5px 12px;background:#EEF7F0;border:1px solid #8EB69B;color:#163832}
+:is(button,a,label).mini:hover{background:#DAF1DE;border-color:#235347;color:#051F20}
+html.dark :is(button,a,label).mini{background:#0B2B26;border-color:#235347;color:#DAF1DE}
+html.dark :is(button,a,label).mini:hover{background:#163832;border-color:#8EB69B;color:#fff}
+select{border-radius:999px;padding-left:14px}
+.field select,.formcard select,textarea select{border-radius:10px}
+/* Subpestañas: un solo riel verde claro con la pestaña activa como el botón del interruptor */
+.subtabs{display:flex;width:fit-content;gap:2px;margin:0 0 12px;padding:4px;border:1px solid #8EB69B;border-bottom:1px solid #8EB69B;border-radius:999px;background:#DAF1DE;flex-wrap:wrap;max-width:100%}
+.subtabs .subtab{font-family:'Plus Jakarta Sans','Segoe UI',system-ui,sans-serif;font-size:13.5px;font-weight:600;letter-spacing:0;color:#235347;padding:7px 16px;border:none;border-radius:999px;margin:0;background:transparent;transition:background .15s,color .15s,box-shadow .15s}
+.dj-tabsfila{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px}.dj-tabsfila .subtabs{margin:0}
+.subtabs .subtab:hover{color:#051F20;background:rgba(255,255,255,.55)}
+.subtabs .subtab.on{background:#235347;color:#fff;border:none;box-shadow:0 1px 4px rgba(5,31,32,.25)}
+html.dark .subtabs{background:#0B2B26;border-color:#235347}
+html.dark .subtabs .subtab{color:#8EB69B}
+html.dark .subtabs .subtab:hover{color:#DAF1DE;background:rgba(142,182,155,.12)}
+html.dark .subtabs .subtab.on{background:#8EB69B;color:#051F20}
+/* Más espacio útil arriba */
+main{padding-top:14px}
+h1{margin-bottom:8px}
+/* Botón «Asistente IA» como píldora de marca con el ícono en una perilla redonda */
+#cxFab{font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-size:16px;font-weight:600;letter-spacing:.02em;padding:6px 18px 6px 6px;gap:10px;background:#235347;color:#fff;border:2px solid #8EB69B;box-shadow:0 8px 22px rgba(5,31,32,.35)}
+#cxFab svg{width:20px;height:20px;box-sizing:content-box;padding:7px;border-radius:50%;background:#DAF1DE;color:#235347}
+#cxFab:hover{background:#163832}
+#cxFab.on{background:#051F20}
+html.dark #cxFab{background:#8EB69B;color:#051F20;border-color:#DAF1DE}
+html.dark #cxFab svg{background:#051F20;color:#8EB69B}
+@media(max-width:560px){#cxFab{padding:6px}}
+/* Inicio: la imagen ocupa toda la pantalla */
+#v-inicio .inicio-hero{margin:-14px -28px -48px;border-radius:0!important;min-height:calc(100vh - 69px)!important;height:calc(100vh - 69px)}
+@media(max-width:900px){#v-inicio .inicio-hero{margin:-14px -16px -40px}}
 </style>
 <!-- Vista previa al compartir el enlace (WhatsApp, Facebook, Telegram) -->
 <meta name="description" content="Panel de CONTAX: clientes, declaraciones, trámites, recepción y facturación en un solo lugar.">
@@ -319,7 +356,7 @@ select option{background:var(--panel);color:var(--txt);font-weight:500}
       <input id="password" type="password" placeholder="Tu contraseña / PIN" autocomplete="current-password" />
       <button class="btn block" id="loginBtn">Entrar</button>
       <div class="msg" id="loginMsg"></div>
-      <span class="ver" style="margin-top:18px">v183</span>
+      <span class="ver" style="margin-top:18px">v184</span>
     </div>
     <div class="loginhero">
       <div class="mark"><div class="numm-logo-light"></div></div>
@@ -347,7 +384,7 @@ select option{background:var(--panel);color:var(--txt);font-weight:500}
       <div class="sb-brand">
         <img src="marca/logos/nummeros-logotipo-horizontal-blanco.svg" alt="NUMMEROS by CONTAX">
         <img class="iso" src="marca/logos/nummeros-isotipo-blanco.svg" alt="NUMMEROS">
-        <span class="ver" style="margin-left:auto">v183</span>
+        <span class="ver" style="margin-left:auto">v184</span>
       </div>
       <nav class="tabs">
       <div class="navgroup" data-sec="portal">PORTAL</div>
@@ -453,7 +490,7 @@ select option{background:var(--panel);color:var(--txt);font-weight:500}
 </div>
 
 <script src="config.js?v=82"></script>
-<script type="module" src="app.js?v=183"></script>
+<script type="module" src="app.js?v=184"></script>
 <script src="tablas.js?v=166" defer></script>
 <script src="version-aviso.js" defer></script>
 </body>
