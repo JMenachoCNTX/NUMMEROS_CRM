@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v189; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v190; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -439,3 +439,10 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - A esa celda le pone la clase `.cx-vacio` y le agrega un clásico en un círculo con un título amable; el texto original queda debajo:
   - si el texto habla de filtro o búsqueda: `arquimedes-pensando.jpg`, el título «No encontramos coincidencias» y la pista «Prueba con otro filtro…»;
   - si no: `euclides-lentes.jpg` y el título «Aquí todavía no hay nada».
+
+### v190 · Esqueleto al cargar y gráficos del Dashboard (15/12/2026)
+- **Esqueleto:** `cxEsqueletoPintar()`, que corre con el mismo observador de `initVacios`. Cuando una vista solo tiene `<h1>` y el `p.lead` con `.cx-spin` «Cargando…», agrega `.cx-skel`: 4 recuadros y una tabla gris con brillo animado. Se va sola al dibujarse la vista.
+- **Dashboard:**
+  - «Ingresos por mes» es un gráfico de columnas (`dashColumnas`) con los 12 meses de la gestión: valor corto arriba (1,2k), el mes elegido en verde oscuro y, al tocar una columna, se elige ese mes (sigue usando `.dash-mes[data-k]`). Muestra el total de la gestión.
+  - «Por servicio» tiene una dona (`dashDona`, colores en `DASH_DONA_COL`) con el total en el centro y los porcentajes.
+  - Las barras de «Avance del trabajo» usan el degradado de la marca.

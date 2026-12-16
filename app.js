@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "189";
+const APP_VERSION = "190";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -152,10 +152,22 @@ function cxVaciosPintar() {
     if (filtro) { const p = document.createElement("div"); p.className = "cx-vacio-pista"; p.textContent = "Prueba con otro filtro o con otra búsqueda."; td.querySelector(".cx-vacio-in > div").appendChild(p); }
   });
 }
+// v190 · Mientras una sección carga («Cargando…» como único contenido), se muestra la forma gris de la página
+function cxEsqueletoPintar() {
+  document.querySelectorAll(".main .view > p.lead:last-child").forEach(p => {
+    if (p.dataset.skel || !p.querySelector(".cx-spin") || !/cargando|leyendo/i.test(p.textContent)) return;
+    p.dataset.skel = "1";
+    const k = '<div class="sk-kpi"><i class="sk" style="width:46%;height:22px"></i><i class="sk" style="width:70%;height:10px;margin-top:10px"></i></div>';
+    const f = w => `<div class="sk-fila"><i class="sk" style="width:${w[0]}%"></i><i class="sk" style="width:${w[1]}%"></i><i class="sk" style="width:${w[2]}%"></i><i class="sk" style="width:${w[3]}%"></i></div>`;
+    const d = document.createElement("div"); d.className = "cx-skel"; d.setAttribute("aria-hidden", "true");
+    d.innerHTML = `<div class="sk-kpis">${k.repeat(4)}</div><div class="sk-tabla"><div class="sk-cab"></div>${[[70, 50, 35, 55], [60, 40, 45, 30], [80, 55, 30, 50], [55, 45, 40, 60], [65, 35, 50, 40], [75, 50, 35, 45]].map(f).join("")}</div>`;
+    p.after(d);
+  });
+}
 function initVacios() {
   if (window.__cxVacios) return; window.__cxVacios = true;
   let prog = false;
-  new MutationObserver(() => { if (!prog) { prog = true; requestAnimationFrame(() => { prog = false; cxVaciosPintar(); }); } })
+  new MutationObserver(() => { if (!prog) { prog = true; requestAnimationFrame(() => { prog = false; cxVaciosPintar(); cxEsqueletoPintar(); }); } })
     .observe(document.body, { childList: true, subtree: true });
 }
 function initFab() {
@@ -4729,7 +4741,7 @@ function paintDashboard() {
   const eeff = LT.filter(r => enListaTrabajo(r, "eeff") && enSel(r));
   const fact = LT.filter(r => recCatDe(r) === "facturacion" && (esGest ? String(recPeriodoKey(r)).slice(0, 4) === anio : recPeriodoKey(r) === DASH_UI.sel));
   const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
-  const barra = (lbl, a, b, color) => `<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><span>${lbl}</span><b class="mono">${a} / ${b}</b></div><div style="height:10px;background:var(--panel2);border-radius:20px;overflow:hidden"><i style="display:block;height:100%;width:${pct(a, b)}%;background:${color || "var(--accent)"};border-radius:20px"></i></div></div>`;
+  const barra = (lbl, a, b, color) => `<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><span>${lbl}</span><b class="mono">${a} / ${b}</b></div><div style="height:10px;background:var(--panel2);border-radius:20px;overflow:hidden"><i style="display:block;height:100%;width:${pct(a, b)}%;background:${color || "linear-gradient(90deg,#235347,#8EB69B)"};border-radius:20px;transition:width .5s"></i></div></div>`;
   const kpi = (n, l, c) => `<div class="kpi"><div class="n"${c ? ` style="color:${c}"` : ""}>${n}</div><div class="l">${l}</div></div>`;
   el("v-dashboard").innerHTML = `<h1>Dashboard</h1><p class="lead">Cómo vamos: recepciones y avance del trabajo del equipo${verBs ? "" : " (sin importes)"}.</p>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px"><label style="margin:0;font-weight:600">Ver:</label>
@@ -4751,11 +4763,12 @@ function paintDashboard() {
         ${barra(esGest ? "Facturación de la gestión · facturados" : "Facturación de " + recPeriodoTxt(DASH_UI.sel) + " · facturados", fact.filter(r => r.estadoFactura === "facturado").length, fact.length)}
       </div>
       <div class="formcard" style="max-width:none"><h3 style="margin:0 0 12px">${verBs ? "Ingresos por mes" : "Recepciones por mes"} · gestión ${anio}</h3>
-        ${mesesK.length ? mesesK.map(k => `<div class="dash-mes" data-k="${k}" title="Ver ${recPeriodoTxt(k)}" style="display:flex;align-items:center;gap:10px;margin-bottom:9px;cursor:pointer;${k === DASH_UI.sel ? "font-weight:700" : ""}"><span class="mono" style="width:90px;color:${k === DASH_UI.sel ? "var(--accent)" : "var(--muted)"}">${recPeriodoTxt(k)}</span><span style="flex:1;height:10px;background:var(--panel2);border-radius:20px;overflow:hidden"><i style="display:block;height:100%;width:${Math.round(val(k) / maxMes * 100)}%;background:${k === DASH_UI.sel || esGest ? "var(--accent)" : "#8EB69B"};border-radius:20px"></i></span><span class="mono" style="width:${verBs ? 120 : 50}px;text-align:right">${verBs ? money(meses[k].m) : meses[k].n}</span></div>`).join("") : '<div class="note">Aún no hay datos.</div>'}
+        ${dashColumnas(anio, meses, verBs, esGest)}
+        
       </div>
     </div>
     <div class="grid2" style="gap:16px;align-items:start">
-      <div class="formcard" style="max-width:none"><h3 style="margin:0 0 12px">Por servicio · ${escape(selTxt)}</h3>
+      <div class="formcard" style="max-width:none"><h3 style="margin:0 0 12px">Por servicio · ${escape(selTxt)}</h3>${dashDona(porCat, verBs)}
         <table><thead><tr><th>Servicio</th><th style="text-align:right">Cantidad</th>${verBs ? '<th style="text-align:right">Ingresos</th>' : ""}</tr></thead><tbody>${Object.keys(porCat).sort((a, b) => porCat[b].n - porCat[a].n).map(k => `<tr><td>${escape(k)}</td><td class="mono" style="text-align:right">${porCat[k].n}</td>${verBs ? `<td class="mono" style="text-align:right">${money(porCat[k].m)}</td>` : ""}</tr>`).join("") || '<tr><td class="note" colspan="3">Sin datos</td></tr>'}</tbody></table>
       </div>
       <div class="formcard" style="max-width:none"><h3 style="margin:0 0 12px">Recepciones por persona · ${escape(selTxt)}</h3>
@@ -4768,6 +4781,30 @@ function paintDashboard() {
   if (el("dash_sel")) el("dash_sel").onchange = e => { DASH_UI.sel = e.target.value; paintDashboard(); };
   document.querySelectorAll("#v-dashboard .dash-mes").forEach(d => d.onclick = () => { DASH_UI.sel = d.dataset.k; paintDashboard(); });
   ["cmpA", "cmpB"].forEach(k => { const x = el("dash_" + k); if (x) x.onchange = () => { DASH_UI[k] = x.value; paintDashboard(); }; });
+}
+// v190 · Gráficos del Dashboard con la paleta NUMMEROS
+const DASH_MESES_C = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+function dashCorto(v, verBs) { if (!verBs) return String(v); return v >= 1e6 ? (v / 1e6).toFixed(1).replace(".", ",") + " M" : v >= 1000 ? (v / 1000).toFixed(1).replace(".", ",") + "k" : String(Math.round(v)); }
+function dashColumnas(anio, meses, verBs, esGest) {
+  const ks = DASH_MESES_C.map((_, i) => anio + "-" + String(i + 1).padStart(2, "0"));
+  const val = k => meses[k] ? (verBs ? meses[k].m : meses[k].n) : 0;
+  const max = Math.max(1, ...ks.map(val)), tot = ks.reduce((a, k) => a + val(k), 0);
+  if (!tot) return '<div class="note">Aún no hay datos en esta gestión.</div>';
+  return `<div class="dash-cols">${ks.map((k, i) => { const v = val(k), on = k === DASH_UI.sel;
+    return `<div class="dash-mes dash-col${on ? " on" : ""}${v ? "" : " cero"}" data-k="${k}" title="${recPeriodoTxt(k)}: ${verBs ? money(v) : v + " recepciones"}${meses[k] && verBs ? " · " + meses[k].n + " recepciones" : ""}">
+      <span class="v">${v ? dashCorto(v, verBs) : ""}</span><span class="b"><i style="height:${Math.max(v ? 4 : 0, Math.round(v / max * 100))}%"></i></span><span class="m">${DASH_MESES_C[i]}</span></div>`; }).join("")}</div>
+    <div class="note" style="margin:8px 0 0">Total de la gestión ${anio}: <b class="mono">${verBs ? money(tot) : tot}</b>${esGest ? "" : " · toca una columna para ver ese mes"}.</div>`;
+}
+const DASH_DONA_COL = { "Declaraciones": "#235347", "Facturación": "#8EB69B", "Estados financieros": "#051F20", "Trámites": "#B9DCC3", "Otros": "#5E7A70" };
+function dashDona(porCat, verBs) {
+  const ks = Object.keys(porCat).sort((a, b) => (verBs ? porCat[b].m - porCat[a].m : porCat[b].n - porCat[a].n));
+  const v = k => verBs ? porCat[k].m : porCat[k].n, tot = ks.reduce((a, k) => a + v(k), 0);
+  if (!tot) return "";
+  const R = 52, C = 2 * Math.PI * R; let ac = 0;
+  const arcos = ks.map(k => { const l = v(k) / tot * C, s = `<circle r="${R}" cx="70" cy="70" fill="none" stroke="${DASH_DONA_COL[k] || "#8EB69B"}" stroke-width="22" stroke-dasharray="${l.toFixed(2)} ${(C - l).toFixed(2)}" stroke-dashoffset="${(-ac).toFixed(2)}"><title>${escape(k)}: ${verBs ? money(v(k)) : v(k)} (${Math.round(v(k) / tot * 100)} %)</title></circle>`; ac += l; return s; }).join("");
+  return `<div class="dash-dona"><div class="dash-dona-g"><svg viewBox="0 0 140 140" width="150" height="150" style="transform:rotate(-90deg)"><circle r="${R}" cx="70" cy="70" fill="none" stroke="var(--panel2)" stroke-width="22"/>${arcos}</svg>
+    <div class="dash-dona-c"><b>${dashCorto(tot, verBs)}</b><span>${verBs ? "Bs en total" : "recepciones"}</span></div></div>
+    <div class="dash-ley">${ks.map(k => `<div><i style="background:${DASH_DONA_COL[k] || "#8EB69B"}"></i>${escape(k)}<b>${Math.round(v(k) / tot * 100)} %</b></div>`).join("")}</div></div>`;
 }
 // v166 · Comparar los ingresos de un mes con otro (por servicio), y el mismo mes del año anterior
 function dashComparaHTML(ALL, mesesTodos, mesAct, fLocal, verBs) {

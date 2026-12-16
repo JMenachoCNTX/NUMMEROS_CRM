@@ -425,6 +425,41 @@ html.dark .cx-vacio-in img{border-color:#163832;box-shadow:0 0 0 1px #235347}
 .cx-vacio-tx{color:var(--muted);font-size:13px;white-space:normal}
 .cx-vacio-pista{margin-top:4px;font-size:12px;color:var(--muted);opacity:.85}
 @media(max-width:560px){.cx-vacio-in{flex-direction:column;text-align:center}}
+
+/* ===== v190 · Esqueleto mientras carga y gráficos del Dashboard ===== */
+.cx-skel{margin-top:6px}
+.cx-skel .sk{display:block;height:12px;border-radius:999px;background:linear-gradient(90deg,#E4EFE7 0%,#F3F9F4 40%,#E4EFE7 80%);background-size:300% 100%;animation:cxSk 1.3s ease-in-out infinite}
+html.dark .cx-skel .sk{background:linear-gradient(90deg,#123630 0%,#1B463D 40%,#123630 80%);background-size:300% 100%}
+.sk-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
+.sk-kpi{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
+.sk-tabla{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.sk-cab{height:40px;background:#163832;opacity:.85}
+html.dark .sk-cab{background:#051F20}
+.sk-fila{display:grid;grid-template-columns:2fr 1.4fr 1fr 1fr;gap:18px;padding:15px 14px;border-top:1px solid var(--line)}
+@keyframes cxSk{0%{background-position:100% 0}100%{background-position:-100% 0}}
+@media (prefers-reduced-motion:reduce){.cx-skel .sk{animation:none}}
+.dash-cols{display:grid;grid-template-columns:repeat(12,1fr);gap:6px;align-items:end;height:210px;padding-top:4px}
+.dash-col{display:flex;flex-direction:column;align-items:center;height:100%;cursor:pointer;min-width:0}
+.dash-col .v{font-size:10.5px;font-weight:700;color:var(--muted);height:16px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.dash-col .b{flex:1;width:100%;display:flex;align-items:flex-end;justify-content:center;border-radius:8px;background:linear-gradient(180deg,transparent,rgba(218,241,222,.35))}
+.dash-col .b i{display:block;width:72%;max-width:34px;border-radius:8px 8px 3px 3px;background:#8EB69B;transition:height .5s cubic-bezier(.2,.8,.3,1),background .15s}
+.dash-col:hover .b i{background:#5E9C77}
+.dash-col.on .b i{background:linear-gradient(180deg,#2E6B5A,#235347);box-shadow:0 4px 12px rgba(35,83,71,.35)}
+.dash-col.on .v{color:#235347}
+.dash-col .m{font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:600;font-size:12.5px;color:var(--muted);margin-top:6px}
+.dash-col.on .m{color:var(--txt)}
+html.dark .dash-col .b{background:linear-gradient(180deg,transparent,rgba(22,56,50,.5))}
+html.dark .dash-col.on .b i{background:linear-gradient(180deg,#DAF1DE,#8EB69B)}
+html.dark .dash-col.on .v{color:#8EB69B}
+.dash-dona{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin:0 0 14px;position:relative}
+.dash-dona-g{position:relative;width:150px;height:150px;flex:none}.dash-dona-c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;pointer-events:none}
+.dash-dona-c b{display:block;font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-size:24px;font-weight:700;line-height:1}
+.dash-dona-c span{font-size:11px;color:var(--muted)}
+.dash-ley{display:flex;flex-direction:column;gap:6px;min-width:160px;flex:1}
+.dash-ley div{display:flex;align-items:center;gap:8px;font-size:13px}
+.dash-ley i{width:12px;height:12px;border-radius:4px;flex:none}
+.dash-ley b{margin-left:auto;font-variant-numeric:tabular-nums}
+.dash-dona circle{transition:opacity .15s}.dash-dona svg:hover circle[stroke-dasharray]{opacity:.75}.dash-dona svg circle[stroke-dasharray]:hover{opacity:1}
 </style>
 <!-- Vista previa al compartir el enlace (WhatsApp, Facebook, Telegram) -->
 <meta name="description" content="Panel de CONTAX: clientes, declaraciones, trámites, recepción y facturación en un solo lugar.">
@@ -453,7 +488,7 @@ html.dark .cx-vacio-in img{border-color:#163832;box-shadow:0 0 0 1px #235347}
       <input id="password" type="password" placeholder="Tu contraseña / PIN" autocomplete="current-password" />
       <button class="btn block" id="loginBtn">Entrar</button>
       <div class="msg" id="loginMsg"></div>
-      <span class="ver" style="margin-top:18px">v189</span>
+      <span class="ver" style="margin-top:18px">v190</span>
     </div>
     <div class="loginhero">
       <div class="mark"><div class="numm-logo-light"></div></div>
@@ -481,7 +516,7 @@ html.dark .cx-vacio-in img{border-color:#163832;box-shadow:0 0 0 1px #235347}
       <div class="sb-brand">
         <img src="marca/logos/nummeros-logotipo-horizontal-blanco.svg" alt="NUMMEROS by CONTAX">
         <img class="iso" src="marca/logos/nummeros-isotipo-blanco.svg" alt="NUMMEROS">
-        <span class="ver" style="margin-left:auto">v189</span>
+        <span class="ver" style="margin-left:auto">v190</span>
       </div>
       <nav class="tabs">
       <div class="navgroup" data-sec="portal">PORTAL</div>
@@ -588,7 +623,7 @@ html.dark .cx-vacio-in img{border-color:#163832;box-shadow:0 0 0 1px #235347}
 </div>
 
 <script src="config.js?v=82"></script>
-<script type="module" src="app.js?v=189"></script>
+<script type="module" src="app.js?v=190"></script>
 <script src="tablas.js?v=166" defer></script>
 <script src="version-aviso.js" defer></script>
 </body>
