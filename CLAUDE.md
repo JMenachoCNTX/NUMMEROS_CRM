@@ -37,7 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
-- **Versiones:** el commit empieza con "vNN: ..." (hoy v188; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
+- **Versiones:** el commit empieza con "vNN: ..." (hoy v189; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
 ## Cuidados importantes
@@ -432,3 +432,10 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
   - vigila los `.msg`. Cuando uno **cambia** a `ok` o `err` con texto, sale el aviso. Los mensajes que ya vienen dentro de una vista recién dibujada no avisan.
   - El `.msg.ok` suelto se oculta (`.cx-msg-oculto`, con `visibility`, así no se mueve el diseño) salvo que tenga enlaces o botones. El `.msg.err` se queda junto al formulario.
 - `confirm()` no cambió.
+
+### v189 · Pantallas vacías con un clásico de la marca (15/12/2026)
+- `initVacios()` vigila la página. `cxVaciosPintar()` busca en `.main` las tablas cuyo `tbody` tiene una sola fila con una sola celda `colspan` (el típico «Sin datos…»).
+  - No toca: celdas vacías, «Cargando…», celdas con `.cx-spin`/inputs/tablas, ni `.fs`.
+- A esa celda le pone la clase `.cx-vacio` y le agrega un clásico en un círculo con un título amable; el texto original queda debajo:
+  - si el texto habla de filtro o búsqueda: `arquimedes-pensando.jpg`, el título «No encontramos coincidencias» y la pista «Prueba con otro filtro…»;
+  - si no: `euclides-lentes.jpg` y el título «Aquí todavía no hay nada».

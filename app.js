@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "188";
+const APP_VERSION = "189";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -136,6 +136,27 @@ function initAvisos() {
     }
     if (pend.size && !prog) { prog = true; requestAnimationFrame(revisar); }
   }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class"] });
+}
+// v189 · Pantallas vacías: cuando una tabla no tiene filas (una sola celda que ocupa todo el ancho), se muestra
+// un clásico de NUMMEROS en un círculo con un título amable, en vez de una línea gris suelta.
+function cxVaciosPintar() {
+  document.querySelectorAll(".main tbody > tr:only-child > td[colspan]:only-child:not(.cx-vacio):not(.fs)").forEach(td => {
+    const tx = (td.textContent || "").trim();
+    if (!tx || tx.length > 260 || /cargando|leyendo|buscando…/i.test(tx) || td.querySelector(".cx-spin,input,select,textarea,table")) return;
+    const filtro = /filtro|búsqueda|buscar|coincid/i.test(tx);
+    const cont = document.createElement("div"); cont.className = "cx-vacio-tx";
+    while (td.firstChild) cont.appendChild(td.firstChild);
+    td.classList.add("cx-vacio");
+    td.innerHTML = `<div class="cx-vacio-in"><img src="marca/clasicos/${filtro ? "arquimedes-pensando" : "euclides-lentes"}.jpg" alt="" loading="lazy"><div><b>${filtro ? "No encontramos coincidencias" : "Aquí todavía no hay nada"}</b></div></div>`;
+    td.querySelector(".cx-vacio-in > div").appendChild(cont);
+    if (filtro) { const p = document.createElement("div"); p.className = "cx-vacio-pista"; p.textContent = "Prueba con otro filtro o con otra búsqueda."; td.querySelector(".cx-vacio-in > div").appendChild(p); }
+  });
+}
+function initVacios() {
+  if (window.__cxVacios) return; window.__cxVacios = true;
+  let prog = false;
+  new MutationObserver(() => { if (!prog) { prog = true; requestAnimationFrame(() => { prog = false; cxVaciosPintar(); }); } })
+    .observe(document.body, { childList: true, subtree: true });
 }
 function initFab() {
   const f = el("cxFab"); if (!f) return;
@@ -438,6 +459,7 @@ onAuthStateChanged(auth, async (user) => {
   initFab();
   initModales();
   initAvisos();
+  initVacios();
   initClock();
   const first = buildNav();
   if (first) switchView(first.dataset.v, first);

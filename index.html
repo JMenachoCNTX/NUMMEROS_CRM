@@ -413,6 +413,18 @@ html.dark .cx-aviso.err .ico{background:#E0786F;color:#051F20}
 @keyframes cxAvOut{to{opacity:0;transform:translateX(16px)}}
 @keyframes cxAvBar{from{transform:scaleX(1)}to{transform:scaleX(0)}}
 @media (prefers-reduced-motion:reduce){.cx-aviso,.cx-aviso.sale{animation:none}.cx-aviso .bar{display:none}}
+
+/* ===== v189 · Pantallas vacías con un clásico de la marca ===== */
+.main td.cx-vacio{padding:34px 18px!important;text-align:center;color:var(--txt)!important;background:var(--panel)}
+.main tbody > tr:hover > td.cx-vacio{background:var(--panel)}
+.cx-vacio-in{display:inline-flex;align-items:center;gap:18px;text-align:left;max-width:560px}
+.cx-vacio-in img{flex:none;width:92px;height:92px;border-radius:50%;object-fit:cover;border:3px solid #DAF1DE;box-shadow:0 0 0 1px #8EB69B,0 6px 16px rgba(5,31,32,.15)}
+.cx-vacio-in b{display:block;font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:700;font-size:19px;color:#235347;margin-bottom:3px}
+html.dark .cx-vacio-in b{color:#8EB69B}
+html.dark .cx-vacio-in img{border-color:#163832;box-shadow:0 0 0 1px #235347}
+.cx-vacio-tx{color:var(--muted);font-size:13px;white-space:normal}
+.cx-vacio-pista{margin-top:4px;font-size:12px;color:var(--muted);opacity:.85}
+@media(max-width:560px){.cx-vacio-in{flex-direction:column;text-align:center}}
 </style>
 <!-- Vista previa al compartir el enlace (WhatsApp, Facebook, Telegram) -->
 <meta name="description" content="Panel de CONTAX: clientes, declaraciones, trámites, recepción y facturación en un solo lugar.">
@@ -441,7 +453,7 @@ html.dark .cx-aviso.err .ico{background:#E0786F;color:#051F20}
       <input id="password" type="password" placeholder="Tu contraseña / PIN" autocomplete="current-password" />
       <button class="btn block" id="loginBtn">Entrar</button>
       <div class="msg" id="loginMsg"></div>
-      <span class="ver" style="margin-top:18px">v188</span>
+      <span class="ver" style="margin-top:18px">v189</span>
     </div>
     <div class="loginhero">
       <div class="mark"><div class="numm-logo-light"></div></div>
@@ -469,7 +481,7 @@ html.dark .cx-aviso.err .ico{background:#E0786F;color:#051F20}
       <div class="sb-brand">
         <img src="marca/logos/nummeros-logotipo-horizontal-blanco.svg" alt="NUMMEROS by CONTAX">
         <img class="iso" src="marca/logos/nummeros-isotipo-blanco.svg" alt="NUMMEROS">
-        <span class="ver" style="margin-left:auto">v188</span>
+        <span class="ver" style="margin-left:auto">v189</span>
       </div>
       <nav class="tabs">
       <div class="navgroup" data-sec="portal">PORTAL</div>
@@ -576,7 +588,7 @@ html.dark .cx-aviso.err .ico{background:#E0786F;color:#051F20}
 </div>
 
 <script src="config.js?v=82"></script>
-<script type="module" src="app.js?v=188"></script>
+<script type="module" src="app.js?v=189"></script>
 <script src="tablas.js?v=166" defer></script>
 <script src="version-aviso.js" defer></script>
 </body>
