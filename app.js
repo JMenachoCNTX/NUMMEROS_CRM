@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "187";
+const APP_VERSION = "188";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -91,6 +91,51 @@ function initModales() {
     if (bg.firstElementChild) new MutationObserver(() => cxmArreglar(bg)).observe(bg.firstElementChild, { childList: true });
   };
   new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (cxmEsVentana(n)) vigilar(n); }))).observe(document.body, { childList: true });
+}
+// v188 · Avisos en la esquina («toasts») que se van solos: reemplazan los mensajes sueltos de «guardado» y las ventanitas alert().
+//  - Cada vez que un mensaje .msg cambia a verde (ok) o rojo (err), sale también un aviso abajo a la derecha.
+//    El mensaje verde suelto se oculta; el rojo se queda junto al formulario para ubicar el error.
+//  - alert("…") muestra un aviso en vez de la ventanita del navegador.
+function cxAviso(texto, tipo) {
+  texto = String(texto == null ? "" : texto).trim(); if (!texto) return;
+  tipo = tipo || (/^(no se|error|⚠|✕|falta|solo el|elige|debe|revisa)/i.test(texto) ? "err" : "ok");
+  let caja = document.getElementById("cxAvisos");
+  if (!caja) { caja = document.createElement("div"); caja.id = "cxAvisos"; caja.setAttribute("aria-live", "polite"); document.body.appendChild(caja); }
+  const ult = caja.lastElementChild; if (ult && ult.dataset.t === texto) { ult.remove(); }
+  const a = document.createElement("div"); a.className = "cx-aviso " + tipo; a.dataset.t = texto; a.setAttribute("role", tipo === "err" ? "alert" : "status");
+  const ms = Math.min(12000, (tipo === "err" ? 6000 : 3500) + texto.length * 35);
+  a.innerHTML = `<span class="ico">${tipo === "err" ? "!" : tipo === "info" ? "i" : "✓"}</span><span class="tx"></span><button type="button" class="x" aria-label="Cerrar aviso">✕</button><span class="bar" style="animation-duration:${ms}ms"></span>`;
+  a.querySelector(".tx").textContent = texto.replace(/^[✓✅✔✕❌⚠️]+\s*/u, "");
+  caja.appendChild(a); while (caja.children.length > 4) caja.firstElementChild.remove();
+  let t = null; const fuera = () => { clearTimeout(t); a.classList.add("sale"); setTimeout(() => a.remove(), 220); };
+  const arm = () => { clearTimeout(t); t = setTimeout(fuera, ms); };
+  a.querySelector(".x").onclick = fuera; a.onmouseenter = () => { clearTimeout(t); a.classList.add("pausa"); }; a.onmouseleave = () => { a.classList.remove("pausa"); arm(); };
+  arm();
+}
+function initAvisos() {
+  if (window.__cxAvisos) return; window.__cxAvisos = true;
+  window.alert = m => cxAviso(m);
+  const pend = new Set(); let prog = false;
+  const revisar = () => {
+    prog = false;
+    pend.forEach(m => {
+      if (!m.isConnected) return;
+      const tipo = m.classList.contains("err") ? "err" : m.classList.contains("ok") ? "ok" : "";
+      const tx = (m.textContent || "").trim();
+      m.classList.toggle("cx-msg-oculto", tipo === "ok" && !!tx && !m.querySelector("a,button"));
+      if (!tipo || !tx || m.__cxUlt === tipo + tx) return;
+      m.__cxUlt = tipo + tx; cxAviso(tx, tipo);
+    });
+    pend.clear();
+  };
+  new MutationObserver(ms => {
+    for (const x of ms) {
+      const t = x.target.nodeType === 1 ? x.target : x.target.parentElement; if (!t) continue;
+      const m = t.classList && t.classList.contains("msg") ? t : (t.closest && t.closest(".msg"));
+      if (m) pend.add(m);
+    }
+    if (pend.size && !prog) { prog = true; requestAnimationFrame(revisar); }
+  }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class"] });
 }
 function initFab() {
   const f = el("cxFab"); if (!f) return;
@@ -392,6 +437,7 @@ onAuthStateChanged(auth, async (user) => {
   initSidebar();
   initFab();
   initModales();
+  initAvisos();
   initClock();
   const first = buildNav();
   if (first) switchView(first.dataset.v, first);

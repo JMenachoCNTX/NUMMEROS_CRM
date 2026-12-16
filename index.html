@@ -390,6 +390,29 @@ html.dark .kpi.on,html.dark .kpi.sel,html.dark .rid-kpi.on{border-color:#8EB69B;
 @keyframes cxOvIn{from{opacity:0}to{opacity:1}}
 @keyframes cxBoxIn{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.cx-ov,.cx-box{animation:none}}
+
+/* ===== v188 · Avisos en la esquina que se van solos ===== */
+#cxAvisos{position:fixed;right:22px;bottom:86px;z-index:10050;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none;max-width:min(420px,calc(100vw - 32px))}
+.cx-aviso{pointer-events:auto;position:relative;overflow:hidden;display:flex;align-items:center;gap:10px;padding:8px 10px 10px 8px;border-radius:16px;background:#FFFFFF;color:#163832;border:1px solid #8EB69B;box-shadow:0 12px 30px rgba(5,31,32,.25);font-size:13.5px;font-weight:600;line-height:1.35;animation:cxAvIn .22s cubic-bezier(.2,.8,.3,1)}
+.cx-aviso .ico{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:700;font-size:15px;background:#235347;color:#DAF1DE}
+.cx-aviso .tx{flex:1;min-width:0;white-space:pre-line;overflow-wrap:anywhere}
+.cx-aviso .x{flex:none;background:transparent!important;border:0!important;box-shadow:none!important;width:auto!important;height:auto!important;color:inherit;opacity:.55;font-size:13px;padding:4px 6px;border-radius:999px;cursor:pointer}
+.cx-aviso .x:hover{opacity:1;background:rgba(35,83,71,.1)}
+.cx-aviso .bar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:#8EB69B;transform-origin:left;animation-name:cxAvBar;animation-timing-function:linear;animation-fill-mode:forwards}
+.cx-aviso.pausa .bar{animation-play-state:paused}
+.cx-aviso.err{border-color:#E5A39C;color:#7A271A}
+.cx-aviso.err .ico{background:#B4453C;color:#fff}
+.cx-aviso.err .bar{background:#E0786F}
+html.dark .cx-aviso{background:#0B2B26;color:#DAF1DE;border-color:#235347}
+html.dark .cx-aviso .ico{background:#8EB69B;color:#051F20}
+html.dark .cx-aviso.err{border-color:#8a3b33;color:#F4C7C2}
+html.dark .cx-aviso.err .ico{background:#E0786F;color:#051F20}
+.cx-aviso.sale{animation:cxAvOut .2s ease forwards}
+.msg.cx-msg-oculto{visibility:hidden}
+@keyframes cxAvIn{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes cxAvOut{to{opacity:0;transform:translateX(16px)}}
+@keyframes cxAvBar{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@media (prefers-reduced-motion:reduce){.cx-aviso,.cx-aviso.sale{animation:none}.cx-aviso .bar{display:none}}
 </style>
 <!-- Vista previa al compartir el enlace (WhatsApp, Facebook, Telegram) -->
 <meta name="description" content="Panel de CONTAX: clientes, declaraciones, trámites, recepción y facturación en un solo lugar.">
@@ -418,7 +441,7 @@ html.dark .kpi.on,html.dark .kpi.sel,html.dark .rid-kpi.on{border-color:#8EB69B;
       <input id="password" type="password" placeholder="Tu contraseña / PIN" autocomplete="current-password" />
       <button class="btn block" id="loginBtn">Entrar</button>
       <div class="msg" id="loginMsg"></div>
-      <span class="ver" style="margin-top:18px">v187</span>
+      <span class="ver" style="margin-top:18px">v188</span>
     </div>
     <div class="loginhero">
       <div class="mark"><div class="numm-logo-light"></div></div>
@@ -446,7 +469,7 @@ html.dark .kpi.on,html.dark .kpi.sel,html.dark .rid-kpi.on{border-color:#8EB69B;
       <div class="sb-brand">
         <img src="marca/logos/nummeros-logotipo-horizontal-blanco.svg" alt="NUMMEROS by CONTAX">
         <img class="iso" src="marca/logos/nummeros-isotipo-blanco.svg" alt="NUMMEROS">
-        <span class="ver" style="margin-left:auto">v187</span>
+        <span class="ver" style="margin-left:auto">v188</span>
       </div>
       <nav class="tabs">
       <div class="navgroup" data-sec="portal">PORTAL</div>
@@ -553,7 +576,7 @@ html.dark .kpi.on,html.dark .kpi.sel,html.dark .rid-kpi.on{border-color:#8EB69B;
 </div>
 
 <script src="config.js?v=82"></script>
-<script type="module" src="app.js?v=187"></script>
+<script type="module" src="app.js?v=188"></script>
 <script src="tablas.js?v=166" defer></script>
 <script src="version-aviso.js" defer></script>
 </body>
