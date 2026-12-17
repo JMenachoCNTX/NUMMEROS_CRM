@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "193";
+const APP_VERSION = "194";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -8173,7 +8173,7 @@ function paintRepFinanzas() {
 }
 
 // ---------- FACTURACIÓN (subpestañas) ----------
-const FAC_UI = { tab: "pendientes", per: "", q: "", ycont: "CONTAX", yver: "faltan", ytipo: "", yfull: false, ymtipo: "", yord: "nombre", ydir: 1, yres: "dia", yresAb: false };
+const FAC_UI = { tab: "pendientes", per: "", q: "", ycont: "CONTAX", yver: "faltan", ytipo: "", yfull: false, ymtipo: "", yord: "nombre", ydir: 1, yres: "dia", yresAb: false, yfilt: {} };
 // ============================================================
 //  Lista de facturación de repartidores (la de CONTROL · Facturas)
 //  Se lee en vivo del Portal de repartidores (portal-nummeros) con la cuenta de CONTROL
@@ -8508,6 +8508,7 @@ function yfHTML() {
   };
   const comentario = x => { const e = x.emi; if (!e || (!e.comentario && !e.motivo)) return "";
     return `${e.estado === "noSePudo" && e.motivo ? `<b style="color:#B4453C">${escape(e.motivo)}</b><br>` : ""}${escape(e.comentario || "")}<div style="color:var(--muted);font-size:11px">${escape(yfQuien(e.por))} · ${fmtF(e.fecha || e.fechaISO)}</div>`; };
+  YF.vista = l; const nFil = Object.keys(FAC_UI.yfilt).filter(c => (FAC_UI.yfilt[c] || []).length).length; l = yfFiltrar(l);
   return `<div id="yf_caja"${FAC_UI.yfull ? ` class="rec-full"` : ""}>
     <p class="note" style="margin:0 0 10px">Solo las facturas que CONTAX <b>debe emitir</b>: las de semanas cargadas en CONTROL hasta el mes que el cliente pagó (suscripción de facturación o declaración). Si después se dio de baja, lo ya pagado se le sigue emitiendo; las semanas de meses que no pagó no salen${sinPago.length ? ` (<b>${sinPago.length}</b> ahora, de ${nCliG(sinPago)} clientes)` : ""}. Copia los accesos para entrar al SIAT y luego marca la factura como emitida o explica por qué no se pudo; el repartidor verá el motivo en su Portal. Se actualiza cada 10 minutos.</p>
     ${yfPorAnularHTML(canEd, cred, fmtF)}
@@ -8523,7 +8524,7 @@ function yfHTML() {
       <button class="btn ghost" id="yf_rec">↻ Actualizar</button>
       <button class="btn ghost" id="yf_full">${FAC_UI.yfull ? "✕ Salir (Esc)" : "⛶ Pantalla completa"}</button>
     </div>
-    <p style="color:var(--muted);font-size:13px;margin:0 0 6px">${l.length} facturas · ${nCli(l)} clientes · ${fmtBsY(l.reduce((s, x) => s + x.importe, 0))} · toca un título para ordenar</p>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 6px">${l.length} facturas · ${nCli(l)} clientes · ${fmtBsY(l.reduce((s, x) => s + x.importe, 0))} · toca un título para ordenar o ▾ para filtrar${nFil ? ` · <b>${nFil === 1 ? "1 columna filtrada" : nFil + " columnas filtradas"}</b> <a href="#" id="yf_sinf" style="color:#235347">Quitar filtros</a>` : ""}</p>
     ${yfTablaGrupos(l, canEd, cred, comentario, fmtF)}</div>`;
 }
 const nCliG = a => new Set(a.map(x => String(x.id))).size;
@@ -8608,6 +8609,29 @@ async function yfReportarYango(ids) {
 }
 // Lista agrupada: todas las facturas de un mismo cliente juntas (nombre y accesos una sola vez). Se ordena por los títulos.
 const YF_ORD_EST = { porEmitir: 1, noSePudo: 2, observada: 3, revision: 4, preaprobada: 5, contax: 6, aprobada: 7 };
+// v194 · Filtro por valores en los títulos de Facturas pendientes (como Google Sheets). FAC_UI.yfilt = { columna: [valores ocultos] }
+const YF_COLS = { nombre: "Repartidor", semana: "Semana", importe: "Importe", estado: "Estado", com: "Comentarios" };
+function yfValor(k, x, nom) {
+  if (k === "nombre") return nom[String(x.id)] || "(Sin nombre)";
+  if (k === "semana") return String(x.semana).replace(/G\d+$/, "");
+  if (k === "importe") return fmtBsY(x.importe);
+  if (k === "estado") return (YF_EST[x.estado] || [0, x.estado])[1] || "(Vacías)";
+  const e = x.emi || {}; return String((e.estado === "noSePudo" && e.motivo ? e.motivo + " · " : "") + (e.comentario || "")).trim() || "(Vacías)";
+}
+function yfNombres(l) { const m = {}; l.forEach(x => { if (x.nombre && !m[String(x.id)]) m[String(x.id)] = x.nombre; }); return m; }
+function yfFiltrar(l, menos) {
+  const f = FAC_UI.yfilt || {}, ks = Object.keys(f).filter(k => k !== menos && f[k] && f[k].length); if (!ks.length) return l;
+  const nom = yfNombres(l), oc = {}; ks.forEach(k => oc[k] = new Set(f[k]));
+  return l.filter(x => ks.every(k => !oc[k].has(yfValor(k, x, nom))));
+}
+function yfAbrirFiltro(k, btn) {
+  const base = yfFiltrar(YF.vista || [], k), nom = yfNombres(YF.vista || []), cuenta = {};
+  base.forEach(x => { const v = yfValor(k, x, nom); cuenta[v] = (cuenta[v] || 0) + 1; });
+  (FAC_UI.yfilt[k] || []).forEach(v => { if (!cuenta[v]) cuenta[v] = 0; });
+  window.TablasNummeros.filtroValores(btn, { titulo: YF_COLS[k], cuenta, ocultos: FAC_UI.yfilt[k] || [],
+    hayFiltros: Object.keys(FAC_UI.yfilt).some(c => (FAC_UI.yfilt[c] || []).length),
+    alAceptar: oc => { FAC_UI.yfilt[k] = oc; paintFacturacion(); }, alQuitarTodo: () => { FAC_UI.yfilt = {}; paintFacturacion(); } });
+}
 function yfTablaGrupos(l, canEd, cred, comentario, fmtF) {
   const g = {}; l.forEach(x => (g[x.id] = g[x.id] || { id: x.id, l: [] }).l.push(x));
   const grupos = Object.values(g); grupos.forEach(G => { G.l.sort((a, b) => yfSemN(a.semana) - yfSemN(b.semana)); G.nombre = (G.l.find(x => x.nombre) || {}).nombre || ""; G.cli = G.l[0].cli;
@@ -8615,7 +8639,8 @@ function yfTablaGrupos(l, canEd, cred, comentario, fmtF) {
   const k = FAC_UI.yord, d = FAC_UI.ydir, porNom = (a, b) => yfNorm(a.nombre || "zzz").localeCompare(yfNorm(b.nombre || "zzz"));
   const cmp = { nombre: porNom, semana: (a, b) => a.sem - b.sem, importe: (a, b) => a.bs - b.bs, estado: (a, b) => a.est - b.est, cant: (a, b) => a.l.length - b.l.length }[k] || porNom;
   grupos.sort((a, b) => d * cmp(a, b) || porNom(a, b));
-  const th = (key, t, der) => `<th data-yford="${key}" style="cursor:pointer;user-select:none;white-space:nowrap${der ? ";text-align:right" : ""}" title="Ordenar">${t} <span style="color:${k === key ? "var(--brand,#235347)" : "var(--muted)"}">${k === key ? (d > 0 ? "▲" : "▼") : "↕"}</span></th>`;
+  const tfb = key => YF_COLS[key] ? `<button type="button" class="tf-btn${(FAC_UI.yfilt[key] || []).length ? " on" : ""}" data-yftf="${key}" title="Filtrar por valores">▾</button>` : "";
+  const th = (key, t, der) => `<th data-yford="${key}" style="cursor:pointer;user-select:none;white-space:nowrap${der ? ";text-align:right" : ""}" title="Ordenar">${t} <span style="color:${k === key ? "var(--brand,#235347)" : "var(--muted)"}">${k === key ? (d > 0 ? "▲" : "▼") : "↕"}</span>${tfb(key)}</th>`;
   let n = 0; const vis = []; for (const G of grupos) { if (n >= 500) break; vis.push(G); n += G.l.length; }
   // Accesos SIN compactos debajo del nombre (2 por línea)
   const acc = c => !c || !canEd ? "" : `<div class="yf-acc">${[["NIT", bdV(c, "nit")], ["Usuario", bdV(c, "usuario")], ["Contraseña", bdV(c, "password")], ["SIAT", bdV(c, "passSiat")]].filter(y => y[1])
@@ -8648,7 +8673,7 @@ function yfTablaGrupos(l, canEd, cred, comentario, fmtF) {
     .yf-acc em{font-style:normal;color:var(--muted)}
     .yf-acc .mini{padding:0 4px;font-size:11px}
   </style>`;
-  return `${css}<div style="overflow:auto"><table class="yf-tab"><thead><tr>${th("cant", "#")}${th("nombre", canEd ? "Repartidor y accesos SIN (A-Z)" : "Repartidor (A-Z)")}${th("semana", "Semana")}${th("importe", "Importe", 1)}${th("estado", "Estado")}<th>Comentarios</th><th></th></tr></thead>
+  return `${css}<div style="overflow:auto"><table class="yf-tab" data-tbl-no><thead><tr>${th("cant", "#")}${th("nombre", canEd ? "Repartidor y accesos SIN (A-Z)" : "Repartidor (A-Z)")}${th("semana", "Semana")}${th("importe", "Importe", 1)}${th("estado", "Estado")}<th style="white-space:nowrap">Comentarios${tfb("com")}</th><th></th></tr></thead>
     ${vis.map((G, gi) => `<tbody class="yf-g">${G.l.map((x, j) => filaHTML(G, x, j, gi)).join("")}</tbody>`).join("") || `<tbody><tr><td colspan="7" style="color:var(--muted)">Nada con estos filtros. 🎉</td></tr></tbody>`}
     </table></div>${n < l.length ? `<p style="color:var(--muted)">Se muestran las primeras ${n} facturas; usa el buscador.</p>` : ""}`;
 }
@@ -8711,6 +8736,8 @@ function paintFacturacion() {
   if (el("yf_mtipo")) el("yf_mtipo").onchange = e => { FAC_UI.ymtipo = e.target.value; paintFacturacion(); };
   if (el("yf_tipo")) el("yf_tipo").onchange = e => { FAC_UI.ytipo = e.target.value; paintFacturacion(); };
   el("v-facturacion").querySelectorAll("[data-yford]").forEach(t => t.onclick = () => { const k = t.dataset.yford; if (FAC_UI.yord === k) FAC_UI.ydir = -FAC_UI.ydir; else { FAC_UI.yord = k; FAC_UI.ydir = k === "nombre" || k === "semana" ? 1 : -1; } paintFacturacion(); });
+  el("v-facturacion").querySelectorAll("[data-yftf]").forEach(b => b.onclick = ev => { ev.stopPropagation(); ev.preventDefault(); yfAbrirFiltro(b.dataset.yftf, b); });
+  if (el("yf_sinf")) el("yf_sinf").onclick = ev => { ev.preventDefault(); FAC_UI.yfilt = {}; paintFacturacion(); };
   el("v-facturacion").querySelectorAll("[data-yfres]").forEach(b => b.onclick = () => { FAC_UI.yres = b.dataset.yfres; FAC_UI.yresAb = true; paintFacturacion(); });
   if (el("yf_res")) el("yf_res").ontoggle = e => { FAC_UI.yresAb = e.target.open; };
   el("v-facturacion").querySelectorAll("[data-yfem]").forEach(b => b.onclick = () => yfMarcarEmitida(b.dataset.yfem, b));

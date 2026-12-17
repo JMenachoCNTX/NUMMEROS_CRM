@@ -184,6 +184,48 @@
     setTimeout(() => { document.addEventListener("mousedown", fuera, true); document.addEventListener("keydown", esc, true); q.focus(); }, 0);
   }
 
+  /* v194 · El mismo menú «Filtrar por valores» para tablas que se arman con sus propios datos (por ejemplo,
+     Facturación → Facturas pendientes, que agrupa filas y no puede usar el filtro automático).
+     o = { titulo, cuenta: {valor: cantidad}, ocultos: [valores ocultos], hayFiltros, alAceptar(ocultos[]), alQuitarTodo() } */
+  function filtroValores(btn, o) {
+    cerrar();
+    const cuenta = o.cuenta || {}, vals = Object.keys(cuenta).sort(comparar), ocultos = new Set(o.ocultos || []);
+    const m = document.createElement("div"); m.className = "tf-menu";
+    const esc_ = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    m.innerHTML = `<div class="tf-t" style="margin-top:0">Filtrar por valores · ${esc_(o.titulo || "")}</div>
+      <input class="tf-q" placeholder="Buscar valor…">
+      <div class="tf-lk"><a data-a="todo">Seleccionar todo</a><a data-a="nada">Borrar</a>${o.hayFiltros ? `<a data-a="quitar" style="margin-left:auto">Quitar todos los filtros</a>` : ""}</div>
+      <div class="tf-ls"></div>
+      <div class="tf-pie"><button data-a="cancel">Cancelar</button><button class="ok" data-a="ok">Aceptar</button></div>`;
+    const ls = m.querySelector(".tf-ls"), q = m.querySelector(".tf-q");
+    const pintar = () => {
+      const f = norm(q.value).toLowerCase();
+      const vis = vals.filter(v => !f || v.toLowerCase().indexOf(f) >= 0).slice(0, 600);
+      ls.innerHTML = vis.map(v => `<label><input type="checkbox" data-v="${esc_(v)}" ${ocultos.has(v) ? "" : "checked"}><span>${esc_(v.length > 70 ? v.slice(0, 70) + "…" : v)}</span><small>${cuenta[v]}</small></label>`).join("") || `<div style="padding:6px 8px;color:var(--muted,#667)">Sin coincidencias</div>`;
+      ls.querySelectorAll("input").forEach(c => c.onchange = () => { c.checked ? ocultos.delete(c.dataset.v) : ocultos.add(c.dataset.v); });
+    };
+    q.oninput = pintar; pintar();
+    const antes = ocultos.size;
+    m.addEventListener("click", ev => {
+      const a = ev.target.closest("[data-a]"); if (!a) return;
+      const f = norm(q.value).toLowerCase(), enVista = vals.filter(v => !f || v.toLowerCase().indexOf(f) >= 0);
+      if (a.dataset.a === "todo") { enVista.forEach(v => ocultos.delete(v)); pintar(); }
+      else if (a.dataset.a === "nada") { enVista.forEach(v => ocultos.add(v)); pintar(); }
+      else if (a.dataset.a === "cancel") cerrar();
+      else if (a.dataset.a === "quitar") { cerrar(); if (o.alQuitarTodo) o.alQuitarTodo(); }
+      else if (a.dataset.a === "ok") {
+        if (f && ocultos.size === antes) vals.forEach(v => { if (v.toLowerCase().indexOf(f) < 0) ocultos.add(v); });
+        cerrar(); if (o.alAceptar) o.alAceptar([...ocultos]);
+      }
+    });
+    q.addEventListener("keydown", ev => { if (ev.key === "Enter") { ev.preventDefault(); m.querySelector('[data-a="ok"]').click(); } });
+    document.body.appendChild(m); abierto = m;
+    const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px";
+    m.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + "px";
+    setTimeout(() => { document.addEventListener("mousedown", fuera, true); document.addEventListener("keydown", esc, true); q.focus(); }, 0);
+  }
+
   function revisar() {
     document.querySelectorAll("table").forEach(t => {
       if (!t._tfHecha) mejorar(t);
@@ -195,5 +237,5 @@
   const obs = new MutationObserver(() => { try { revisar(); } catch (e) { console.warn("tablas.js", e); } });
   function iniciar() { revisar(); obs.observe(document.body, { childList: true, subtree: true }); }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", iniciar); else iniciar();
-  window.TablasNummeros = { revisar };
+  window.TablasNummeros = { revisar, filtroValores };
 })();
