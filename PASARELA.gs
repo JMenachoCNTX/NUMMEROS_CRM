@@ -2765,7 +2765,8 @@ var TG_AYUDA = "🧾 <b>Bot de CONTAX</b>\n\n" +
   "• <b>Gasto:</b> mándame la <b>foto</b> o el <b>PDF</b> del comprobante (puedes escribir algo junto a la foto). Sin comprobante: <code>35 taxi al banco</code>.\n" +
   "• <b>Cobro:</b> escribe /cobro y mándame el comprobante (o escribe «cobro» junto a la foto). Queda en Panel → Recepción para registrarlo.\n" +
   "• /resumen · gastos del mes por cuenta.\n" +
-  "• /buscar nombre o NIT · datos de un cliente (en el chat privado basta con escribir el nombre o el NIT).\n\n" +
+  "• /buscar nombre o NIT · datos de un cliente (en el chat privado basta con escribir el nombre o el NIT).\n" +
+  "• /cuentas · lista de cuentas contables. /nuevacuenta NOMBRE · crea una. En cada gasto, «➕ Nueva cuenta» la crea y la asigna.\n\n" +
   "En un grupo: <code>gasto 35 taxi</code> y <code>/buscar …</code>.";
 // Activador de tiempo (cada minuto): lee los mensajes nuevos del bot y los atiende
 function tgRevisar() {
@@ -2829,6 +2830,22 @@ function tgMensaje_(m) {
   }
   var arg = texto.replace(/^\/[a-z]+\s*/i, "").trim();
   if (cmd === "start" || cmd === "ayuda" || cmd === "help") { tgEnviar_(chat, TG_AYUDA); return; }
+  // Puente 82: cuentas contables desde el bot
+  if (cmd === "cuentas") return tgEnviar_(chat, "📂 <b>Cuentas contables</b>\n" + tgCuentas_().map(function (c, i) { return (i + 1) + ". " + tgEsc_(c); }).join("\n") + "\n\nPara crear una: <code>/nuevacuenta NOMBRE</code>");
+  if (cmd === "nuevacuenta") {
+    if (!arg) return tgEnviar_(chat, "Escribe el nombre, ej. <code>/nuevacuenta PUBLICIDAD</code>");
+    var rc = tgCuentaNueva_(arg, yo);
+    return tgEnviar_(chat, rc.error ? "⚠️ " + tgEsc_(rc.error) : (rc.nueva ? "✅ Cuenta creada: <b>" : "Esa cuenta ya existe: <b>") + tgEsc_(rc.cuenta) + "</b>");
+  }
+  var modoC = CacheService.getScriptCache().get("tg_modo_" + id);
+  if (modoC && modoC.indexOf("cuenta|") === 0 && texto && !cmd && !m.photo && !m.document) {
+    var pc = modoC.split("|");
+    // En el grupo solo vale si responde al mensaje del bot que pidió el nombre
+    if (!grupo || (m.reply_to_message && String(m.reply_to_message.message_id) === pc[2])) {
+      CacheService.getScriptCache().remove("tg_modo_" + id);
+      return tgCuentaParaGasto_(chat, yo, pc[1], texto);
+    }
+  }
   if (cmd === "resumen") return tgResumen_(chat, arg);
   if (cmd === "buscar" || cmd === "cliente") return arg ? tgBuscar_(chat, arg) : tgEnviar_(chat, "Escribe el nombre o el NIT, ej. <code>/buscar juan perez</code>");
   if (cmd === "cobro") {
@@ -2961,7 +2978,7 @@ function tgResumenEg_(eg) {
 }
 function tgFilas_(lista, actual, pref, id, porFila) {
   var filas = [], fila = [];
-  lista.slice(0, 24).forEach(function (n, i) {
+  lista.slice(0, 60).forEach(function (n, i) {
     fila.push({ text: (n === actual ? "✔ " : "") + n, callback_data: pref + "|" + id + "|" + i });
     if (fila.length === porFila) { filas.push(fila); fila = []; }
   });
@@ -2970,6 +2987,7 @@ function tgFilas_(lista, actual, pref, id, porFila) {
 }
 function tgBotones_(id, actual) {
   var filas = tgFilas_(tgCuentas_(), actual, "c", id, 3);
+  filas.push([{ text: "➕ Nueva cuenta", callback_data: "N|" + id }]);
   filas.push([{ text: "🏦 Cuenta de origen", callback_data: "O|" + id }, { text: "🗑 Anular", callback_data: "a|" + id }]);
   return filas;
 }
@@ -2990,6 +3008,13 @@ function tgBoton_(q) {
     eg.cuentaContable = cuenta;
     tgEditar_(msg.chat.id, msg.message_id, tgResumenEg_(eg), tgBotones_(docId, cuenta));
     resp("Cuenta: " + cuenta);
+  } else if (p[0] === "N") {
+    var pr = tgApi_("sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, parse_mode: "HTML",
+      text: "✍️ " + tgEsc_(yo.nombre || "") + ", escribe el <b>nombre de la nueva cuenta contable</b> para el gasto N° " + eg.nroGasto + " respondiendo a este mensaje (tienes 15 minutos).",
+      reply_markup: { force_reply: true, input_field_placeholder: "Ej. PUBLICIDAD" } });
+    var pid = pr && pr.result ? pr.result.message_id : "";
+    CacheService.getScriptCache().put("tg_modo_" + id, "cuenta|" + docId + "|" + pid, 900);
+    resp("Escribe el nombre de la cuenta");
   } else if (p[0] === "O") {
     tgPreguntarOrigen_(msg.chat.id, docId, eg); resp("");
   } else if (p[0] === "o") {
@@ -3005,6 +3030,35 @@ function tgBoton_(q) {
     tgEditar_(msg.chat.id, msg.message_id, "🗑 <b>Gasto N° " + eg.nroGasto + " anulado</b> (Bs " + tgEsc_(pasFmt_(eg.importe)) + " · " + tgEsc_(eg.detalle) + ")", []);
     resp("Anulado");
   } else resp("");
+}
+// ---------- Cuentas contables nuevas (puente 82) ----------
+// Se agregan a config/app.recListas.cuentas (la misma lista de Panel → Configuración → Recepción → «Cuentas contables»).
+function tgCuentaNueva_(nombre, yo) {
+  var n = String(nombre || "").replace(/\s+/g, " ").trim().toUpperCase();
+  if (n.length < 3 || n.length > 40) return { error: "El nombre debe tener entre 3 y 40 letras." };
+  if (!/[A-ZÁÉÍÓÚÑ]/.test(n) || /[<>|]/.test(n)) return { error: "Usa solo letras, números y espacios." };
+  var app = fsGet_("config/app") || {}, L = app.recListas || {};
+  var lista = tgLista_(L.cuentas, TG_CUENTAS_DEF).slice();
+  var ya = lista.filter(function (c) { return tgNorm_(c) === tgNorm_(n); })[0];
+  if (ya) return { cuenta: ya, nueva: false };
+  if (lista.length >= 60) return { error: "Ya hay 60 cuentas. Ordénalas en Panel → Configuración → Recepción." };
+  lista.push(n);
+  var nuevo = {}; for (var k in L) nuevo[k] = L[k]; nuevo.cuentas = lista;
+  fsUpsert_("config/app", { recListas: nuevo });
+  try { CacheService.getScriptCache().removeAll(["cfgapp", "cfgapp_n"]); } catch (e) {}
+  try { fsCreate_("bdlog", { fechaISO: new Date().toISOString(), accion: "cuenta_contable_creada", nombre: n, detalle: "Cuenta contable de Egresos creada desde Telegram", porUid: "telegram", porNombre: ((yo && yo.nombre) || "") + " (Telegram)" }); } catch (e) {}
+  return { cuenta: n, nueva: true };
+}
+function tgCuentaParaGasto_(chat, yo, docId, texto) {
+  var r = tgCuentaNueva_(texto, yo);
+  if (r.error) return tgEnviar_(chat, "⚠️ " + tgEsc_(r.error) + "\nToca otra vez «➕ Nueva cuenta» para intentarlo.");
+  var eg = /^[A-Za-z0-9]{10,40}$/.test(docId || "") ? fsGet_("egresos/" + docId) : null;
+  var cab = (r.nueva ? "✅ Cuenta nueva creada" : "✔ Esa cuenta ya existía") + ": <b>" + tgEsc_(r.cuenta) + "</b>";
+  if (!eg) return tgEnviar_(chat, cab + "\n(Ese gasto ya no existe.)");
+  fsUpsert_("egresos/" + docId, { cuentaContable: r.cuenta, cuentaPor: yo.nombre || "" });
+  eg.cuentaContable = r.cuenta;
+  if (eg.tgChat && eg.tgMsg) { try { tgEditar_(eg.tgChat, eg.tgMsg, tgResumenEg_(eg), tgBotones_(docId, r.cuenta)); } catch (e) {} }
+  tgEnviar_(chat, cab + "\nEl gasto N° " + eg.nroGasto + " quedó en esa cuenta.");
 }
 // ---------- Cobros (ingresos) ----------
 function tgCobro_(chat, yo, texto, dataUrl, m) {
