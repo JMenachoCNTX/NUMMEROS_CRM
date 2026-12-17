@@ -8508,7 +8508,7 @@ function yfHTML() {
   };
   const comentario = x => { const e = x.emi; if (!e || (!e.comentario && !e.motivo)) return "";
     return `${e.estado === "noSePudo" && e.motivo ? `<b style="color:#B4453C">${escape(e.motivo)}</b><br>` : ""}${escape(e.comentario || "")}<div style="color:var(--muted);font-size:11px">${escape(yfQuien(e.por))} · ${fmtF(e.fecha || e.fechaISO)}</div>`; };
-  YF.vista = l; const nFil = Object.keys(FAC_UI.yfilt).filter(c => (FAC_UI.yfilt[c] || []).length).length; l = yfFiltrar(l);
+  YF.vista = l; const nFil = Object.keys(FAC_UI.yfilt).filter(c => (FAC_UI.yfilt[c] || []).length).length, lf = yfFiltrar(l);
   return `<div id="yf_caja"${FAC_UI.yfull ? ` class="rec-full"` : ""}>
     <p class="note" style="margin:0 0 10px">Solo las facturas que CONTAX <b>debe emitir</b>: las de semanas cargadas en CONTROL hasta el mes que el cliente pagó (suscripción de facturación o declaración). Si después se dio de baja, lo ya pagado se le sigue emitiendo; las semanas de meses que no pagó no salen${sinPago.length ? ` (<b>${sinPago.length}</b> ahora, de ${nCliG(sinPago)} clientes)` : ""}. Copia los accesos para entrar al SIAT y luego marca la factura como emitida o explica por qué no se pudo; el repartidor verá el motivo en su Portal. Se actualiza cada 10 minutos.</p>
     ${yfPorAnularHTML(canEd, cred, fmtF)}
@@ -8524,8 +8524,8 @@ function yfHTML() {
       <button class="btn ghost" id="yf_rec">↻ Actualizar</button>
       <button class="btn ghost" id="yf_full">${FAC_UI.yfull ? "✕ Salir (Esc)" : "⛶ Pantalla completa"}</button>
     </div>
-    <p style="color:var(--muted);font-size:13px;margin:0 0 6px">${l.length} facturas · ${nCli(l)} clientes · ${fmtBsY(l.reduce((s, x) => s + x.importe, 0))} · toca un título para ordenar o ▾ para filtrar${nFil ? ` · <b>${nFil === 1 ? "1 columna filtrada" : nFil + " columnas filtradas"}</b> <a href="#" id="yf_sinf" style="color:#235347">Quitar filtros</a>` : ""}</p>
-    ${yfTablaGrupos(l, canEd, cred, comentario, fmtF)}</div>`;
+    <p style="color:var(--muted);font-size:13px;margin:0 0 6px">${lf.length} facturas · ${nCli(lf)} clientes · ${fmtBsY(lf.reduce((s, x) => s + x.importe, 0))} · toca un título para ordenar o ▾ para filtrar${nFil ? ` · <b>${nFil === 1 ? "1 columna filtrada" : nFil + " columnas filtradas"}</b> <a href="#" id="yf_sinf" style="color:#235347">Quitar filtros</a>` : ""}</p>
+    ${yfTablaGrupos(lf, canEd, cred, comentario, fmtF)}</div>`;
 }
 const nCliG = a => new Set(a.map(x => String(x.id))).size;
 // v153 · Desistir: CONTAX deja de intentar emitir esas semanas (el cliente no responde, no da acceso o no pagó el mes siguiente).
