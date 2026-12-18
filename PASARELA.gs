@@ -2766,7 +2766,9 @@ var TG_AYUDA = "🧾 <b>Bot de CONTAX</b>\n\n" +
   "• <b>Cobro:</b> escribe /cobro y mándame el comprobante (o escribe «cobro» junto a la foto). Queda en Panel → Recepción para registrarlo.\n" +
   "• /resumen · gastos del mes por cuenta.\n" +
   "• /buscar nombre o NIT · datos de un cliente (en el chat privado basta con escribir el nombre o el NIT).\n" +
-  "• /cuentas · lista de cuentas contables. /nuevacuenta NOMBRE · crea una. En cada gasto, «➕ Nueva cuenta» la crea y la asigna.\n\n" +
+  "• /cuentas · lista de cuentas contables. /nuevacuenta NOMBRE · crea una. En cada gasto, «➕ Nueva cuenta» la crea y la asigna.\n" +
+  "• /excel · te mando en Excel los gastos del mes (otro mes: <code>/excel 11/2026</code>).\n" +
+  "• Si un gasto se parece a otro ya anotado (mismo monto y proveedor o detalle en pocos días), te aviso para que lo anules si está repetido.\n\n" +
   "En un grupo: <code>gasto 35 taxi</code> y <code>/buscar …</code>.";
 // Activador de tiempo (cada minuto): lee los mensajes nuevos del bot y los atiende
 function tgRevisar() {
@@ -2778,7 +2780,7 @@ function tgRevisar() {
     try { tgcRecordatorios_(); } catch (e) { console.error(e); }
     if (!token) return;
     var p = tgProps_(), offset = Number(p.getProperty("TG_OFFSET") || 0);
-    if (p.getProperty("TG_CMDS") !== "2") { tgComandos_(token); p.setProperty("TG_CMDS", "2"); }
+    if (p.getProperty("TG_CMDS") !== "3") { tgComandos_(token); p.setProperty("TG_CMDS", "3"); }
     var r = tgApi_("getUpdates", { offset: offset, timeout: 0, allowed_updates: ["message", "callback_query"] }, token);
     (r.result || []).forEach(function (u) {
       p.setProperty("TG_OFFSET", String(u.update_id + 1));   // aunque falle, no se vuelve a procesar
@@ -2791,6 +2793,9 @@ function tgRevisar() {
 function tgComandos_(token) {
   tgApi_("setMyCommands", { commands: [
     { command: "resumen", description: "Gastos del mes por cuenta" },
+    { command: "excel", description: "Gastos del mes en Excel" },
+    { command: "cuentas", description: "Lista de cuentas contables" },
+    { command: "nuevacuenta", description: "Crear una cuenta contable" },
     { command: "cobro", description: "Registrar el comprobante de un cobro" },
     { command: "buscar", description: "Buscar un cliente por nombre o NIT" },
     { command: "ayuda", description: "Cómo usar el bot" }] }, token);
@@ -2847,6 +2852,7 @@ function tgMensaje_(m) {
     }
   }
   if (cmd === "resumen") return tgResumen_(chat, arg);
+  if (cmd === "excel") return tgExcel_(chat, arg);
   if (cmd === "buscar" || cmd === "cliente") return arg ? tgBuscar_(chat, arg) : tgEnviar_(chat, "Escribe el nombre o el NIT, ej. <code>/buscar juan perez</code>");
   if (cmd === "cobro") {
     CacheService.getScriptCache().put("tg_modo_" + id, "cobro", 900);
@@ -2948,6 +2954,7 @@ function tgGuardarDrive_(dataUrl, nombre, carpetaNom) {
 }
 function tgCrear_(chat, yo, e) {
   if (!(e.importe > 0)) { tgEnviar_(chat, "No pude leer el importe 😕. Escríbelo junto con el detalle, ej. <code>150 compra de tóner</code>, o regístralo en el Panel."); return; }
+  var rep = []; try { rep = tgParecidos_(e); } catch (er) { console.error(er); }
   var nro = fsContador_("nextGasto", 1002);
   var eg = {
     nroGasto: nro, fechaISO: new Date().toISOString(), fecha: e.fecha || tgHoy_(),
@@ -2958,6 +2965,10 @@ function tgCrear_(chat, yo, e) {
     cuentaOrigen: e.cuentaOrigen || "", origenLeido: e.origenLeido || {}, origenPendiente: !e.cuentaOrigen,
     origen: "telegram", porRevisar: true, registradoPorUid: "telegram", registradoPorNombre: (yo.nombre || "") + " (Telegram)"
   };
+  if (rep.length) {
+    eg.posibleRepetido = rep.map(function (x) { return x.nroGasto; });
+    eg.posibleRepetidoTxt = rep.map(function (x) { return "N° " + x.nroGasto + " (" + (x.fecha || "") + " · Bs " + pasFmt_(x.importe) + " · " + String(x.detalle || "").slice(0, 60) + (x.atencion ? " · " + x.atencion : "") + ")"; }).join("\n");
+  }
   var doc = fsCreate_("egresos", eg), id = String(doc.name || "").split("/").pop();
   var env = tgEnviar_(chat, tgResumenEg_(eg), tgBotones_(id, eg.cuentaContable));
   if (env && env.result) { try { fsUpsert_("egresos/" + id, { tgChat: String(chat), tgMsg: env.result.message_id }); } catch (er) {} }
@@ -2974,6 +2985,7 @@ function tgResumenEg_(eg) {
     "\n📂 Cuenta: " + (eg.cuentaContable ? "<b>" + tgEsc_(eg.cuentaContable) + "</b>" : "<i>sin elegir — elígela abajo</i>") +
     "\n🏦 Sale de: " + (eg.cuentaOrigen ? "<b>" + tgEsc_(eg.cuentaOrigen) + "</b>" : "<i>falta elegir</i>") +
     (eg.tipoPago ? "\n💳 " + tgEsc_(eg.tipoPago) : "") +
+    (eg.posibleRepetidoTxt ? "\n\n⚠️ <b>¿Repetido?</b> Se parece a:\n" + tgEsc_(eg.posibleRepetidoTxt) + "\nSi es el mismo gasto, toca 🗑 Anular." : "") +
     "\n\nSi algo está mal, corrígelo en Panel → Egresos.";
 }
 function tgFilas_(lista, actual, pref, id, porFila) {
@@ -3146,6 +3158,142 @@ function tgResumen_(chat, arg) {
     (a.rev ? "\n\n🔎 " + a.rev + " gasto(s) por revisar en Panel → Egresos." : "") +
     "\n\n<i>Otro mes: /resumen 11/2026</i>";
   tgEnviar_(chat, txt);
+}
+
+// ---------- Puente 83 · Aviso de gasto repetido ----------
+// Busca gastos de los últimos 10 días con el MISMO importe y además: mismo N° de factura, mismo proveedor
+// o alguna palabra importante del detalle en común; y fechas a 7 días o menos. Solo avisa (no bloquea).
+var TG_PALABRAS_VACIAS = { PAGO: 1, PAGOS: 1, GASTO: 1, COMPRA: 1, FACT: 1, FACTURA: 1, PARA: 1, POR: 1, CON: 1, DEL: 1, LOS: 1, LAS: 1, UNA: 1, UNO: 1, SRL: 1, LTDA: 1 };
+function tgPalabras_(t) { return tgNorm_(t).split(" ").filter(function (w) { return w.length >= 4 && !TG_PALABRAS_VACIAS[w] && !/^\d+$/.test(w); }); }
+function tgDiaDe_(e) {   // fecha del gasto como número de día (dd/mm/aaaa o aaaa-mm-dd; si no, la de registro)
+  var f = String(e.fecha || ""), m = f.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/), m2 = f.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  var d = m ? Date.UTC(+m[3], +m[2] - 1, +m[1]) : m2 ? Date.UTC(+m2[1], +m2[2] - 1, +m2[3]) : (e.fechaISO ? new Date(e.fechaISO).getTime() : NaN);
+  return Math.floor(d / 86400000);
+}
+function tgParecidos_(e) {
+  var imp = Math.round(Number(e.importe) * 100) / 100; if (!(imp > 0)) return [];
+  var desde = new Date(Date.now() - 10 * 86400000).toISOString();
+  var docs = fsQuery_("egresos", [["fechaISO", "GREATER_THAN_OR_EQUAL", desde]], 500).map(function (x) { return x.data; });
+  var dia = tgDiaDe_({ fecha: e.fecha, fechaISO: new Date().toISOString() });
+  var prov = tgNorm_(e.proveedor), fac = String(e.nroFactura || "").replace(/\D/g, "").replace(/^0+/, "");
+  var pal = tgPalabras_([e.detalle, e.proveedor].join(" "));
+  return docs.filter(function (x) {
+    if (Math.abs((Number(x.importe) || 0) - imp) > 0.009) return false;
+    var dx = tgDiaDe_(x); if (!isNaN(dx) && !isNaN(dia) && Math.abs(dx - dia) > 7) return false;
+    var facX = String(x.nroFactura || "").replace(/\D/g, "").replace(/^0+/, "");
+    if (fac && facX && fac === facX) return true;
+    if (prov && prov === tgNorm_(x.proveedor)) return true;
+    var palX = tgPalabras_([x.detalle, x.proveedor].join(" "));
+    return pal.some(function (w) { return palX.indexOf(w) >= 0; }) || (!pal.length && !palX.length);
+  }).sort(function (a, b) { return (Number(b.nroGasto) || 0) - (Number(a.nroGasto) || 0); }).slice(0, 3);
+}
+
+// ---------- Puente 83 · /excel: gastos del mes en un archivo Excel ----------
+function tgXmlEsc_(t) { return String(t == null ? "" : t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ""); }
+function tgXlsCol_(i) { var s = ""; i++; while (i > 0) { var r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); } return s; }
+// hojas: [{nombre, anchos:[…], filas:[[celda…]…]}]; celda = texto, número, {v, s} (s: 1 título, 2 fecha, 3 importe, 4 total texto, 5 total importe) o {f: fórmula, s}
+function tgXlsx_(hojas, nombreArchivo) {
+  var hojaXml = function (h) {
+    var x = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' +
+      h.anchos.map(function (w, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join("") + "</cols><sheetData>";
+    h.filas.forEach(function (fila, r) {
+      x += '<row r="' + (r + 1) + '">';
+      fila.forEach(function (c, i) {
+        if (c === "" || c == null) return;
+        var ref = tgXlsCol_(i) + (r + 1), o = (typeof c === "object") ? c : { v: c }, st = o.s ? ' s="' + o.s + '"' : "";
+        if (o.f) x += '<c r="' + ref + '"' + st + "><f>" + tgXmlEsc_(o.f) + "</f>" + (typeof o.v === "number" ? "<v>" + o.v + "</v>" : "") + "</c>";
+        else if (typeof o.v === "number" && isFinite(o.v)) x += '<c r="' + ref + '"' + st + "><v>" + o.v + "</v></c>";
+        else x += '<c r="' + ref + '"' + st + ' t="inlineStr"><is><t xml:space="preserve">' + tgXmlEsc_(o.v) + "</t></is></c>";
+      });
+      x += "</row>";
+    });
+    return x + "</sheetData>" + (h.filas.length > 1 ? '<autoFilter ref="A1:' + tgXlsCol_(h.anchos.length - 1) + (h.filtroHasta || h.filas.length) + '"/>' : "") + "</worksheet>";
+  };
+  var estilos = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="#,##0.00"/></numFmts>' +
+    '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
+    '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FF235347"/><bgColor indexed="64"/></patternFill></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFDAF1DE"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>' +
+    '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+    '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+    '<xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/>' +
+    '<xf numFmtId="165" fontId="2" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/>' +
+    '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  var archivos = [
+    ["[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      hojas.map(function (h, i) { return '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'; }).join("") + "</Types>"],
+    ["_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ["xl/workbook.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
+      hojas.map(function (h, i) { return '<sheet name="' + tgXmlEsc_(h.nombre) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>'; }).join("") + "</sheets>" +
+      (hojas[0].filtroHasta || hojas[0].filas.length > 1 ? '<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">\'' + tgXmlEsc_(hojas[0].nombre) + "'!$A$1:$" + tgXlsCol_(hojas[0].anchos.length - 1) + "$" + (hojas[0].filtroHasta || hojas[0].filas.length) + "</definedName></definedNames>" : "") + "</workbook>"],
+    ["xl/_rels/workbook.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      hojas.map(function (h, i) { return '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>'; }).join("") +
+      '<Relationship Id="rId' + (hojas.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+    ["xl/styles.xml", estilos]
+  ];
+  hojas.forEach(function (h, i) { archivos.push(["xl/worksheets/sheet" + (i + 1) + ".xml", hojaXml(h)]); });
+  var blobs = archivos.map(function (a) { return Utilities.newBlob(a[1], "application/xml", a[0]); });
+  return Utilities.zip(blobs, nombreArchivo).setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+}
+function tgExcelArmar_(arg) {
+  var cur = Utilities.formatDate(new Date(), "America/La_Paz", "yyyy-MM");
+  var am = String(arg || "").match(/^(\d{1,2})[\/-](\d{4})$/); if (am) cur = am[2] + "-" + ("0" + am[1]).slice(-2);
+  var y = Number(cur.slice(0, 4)), mo = Number(cur.slice(5, 7));
+  if (!(mo >= 1 && mo <= 12)) return { error: "Escribe el mes así: <code>/excel 11/2026</code>" };
+  var desde = new Date(Date.UTC(y, mo - 2, 1)).toISOString(), hasta = new Date(Date.UTC(y, mo + 1, 1)).toISOString();   // un mes de margen a cada lado
+  var docs = fsQuery_("egresos", [["fechaISO", "GREATER_THAN_OR_EQUAL", desde], ["fechaISO", "LESS_THAN", hasta]], 5000)
+    .map(function (x) { return x.data; }).filter(function (e) { return tgMesDe_(e) === cur; });
+  docs.sort(function (a, b) { return (tgDiaDe_(a) - tgDiaDe_(b)) || ((Number(a.nroGasto) || 0) - (Number(b.nroGasto) || 0)); });
+  var nomMes = PAS_MESES[mo - 1] + " " + y;
+  var cab = ["N° Gasto", "Fecha", "Cuenta contable", "Detalle", "Proveedor", "N° Factura", "Forma de pago", "Sale de", "Registró", "Desde", "Estado", "Comprobante", "Importe (Bs)"];
+  var filas = [cab.map(function (t) { return { v: t, s: 1 }; })], porC = {}, total = 0;
+  docs.forEach(function (e) {
+    var dia = tgDiaDe_(e), imp = Math.round((Number(e.importe) || 0) * 100) / 100;
+    total += imp; var c = e.cuentaContable || "SIN CUENTA"; porC[c] = (porC[c] || 0) + imp;
+    filas.push([Number(e.nroGasto) || String(e.nroGasto || ""), isNaN(dia) ? String(e.fecha || "") : { v: dia + 25569, s: 2 },
+      e.cuentaContable || "", e.detalle || "", e.proveedor || "", e.nroFactura || "", e.tipoPago || "", e.cuentaOrigen || "",
+      e.atencion || String(e.registradoPorNombre || "").replace(/ \(Telegram\)$/, ""), e.origen === "telegram" ? "Telegram" : "Panel",
+      (e.porRevisar ? "Por revisar" : "Revisado") + (e.posibleRepetido ? " · ¿repetido?" : ""), e.compUrl || "", { v: imp, s: 3 }]);
+  });
+  var n = docs.length;
+  filas.push([{ v: "TOTAL", s: 4 }, { v: n + " gastos", s: 4 }, { v: "", s: 4 }, { v: "", s: 4 }, { v: "", s: 4 }, { v: "", s: 4 }, { v: "", s: 4 }, { v: "", s: 4 }, { v: "", s: 4 }, { v: "", s: 4 }, { v: "", s: 4 }, { v: "", s: 4 },
+    n ? { f: "SUBTOTAL(9,M2:M" + (n + 1) + ")", v: Math.round(total * 100) / 100, s: 5 } : { v: 0, s: 5 }]);
+  var cuentas = Object.keys(porC).sort(function (a, b) { return porC[b] - porC[a]; });
+  var res = [[{ v: "Cuenta contable", s: 1 }, { v: "Gastos", s: 1 }, { v: "Importe (Bs)", s: 1 }, { v: "%", s: 1 }]];
+  cuentas.forEach(function (c) {
+    var k = docs.filter(function (e) { return (e.cuentaContable || "SIN CUENTA") === c; }).length;
+    res.push([c, k, { v: Math.round(porC[c] * 100) / 100, s: 3 }, { v: total ? Math.round(porC[c] / total * 10000) / 100 : 0, s: 3 }]);
+  });
+  res.push([{ v: "TOTAL", s: 4 }, { v: n, s: 4 }, { v: Math.round(total * 100) / 100, s: 5 }, { v: total ? 100 : 0, s: 5 }]);
+  var archivo = "Gastos_CONTAX_" + cur + ".xlsx";
+  var blob = tgXlsx_([
+    { nombre: "Gastos " + cur, anchos: [10, 12, 24, 44, 26, 12, 16, 34, 16, 10, 22, 40, 14], filas: filas, filtroHasta: n + 1 },
+    { nombre: "Por cuenta", anchos: [30, 10, 16, 10], filas: res }
+  ], archivo);
+  return { blob: blob, n: n, total: total, nomMes: nomMes, archivo: archivo };
+}
+function tgExcel_(chat, arg) {
+  tgApi_("sendChatAction", { chat_id: chat, action: "upload_document" });
+  var x = tgExcelArmar_(arg);
+  if (x.error) return tgEnviar_(chat, x.error);
+  if (!x.n) return tgEnviar_(chat, "No hay gastos anotados en " + tgEsc_(x.nomMes) + ".");
+  var r = UrlFetchApp.fetch("https://api.telegram.org/bot" + tgToken_() + "/sendDocument", { method: "post", muteHttpExceptions: true,
+    payload: { chat_id: String(chat), parse_mode: "HTML", document: x.blob.setName(x.archivo),
+      caption: "📊 <b>Gastos de " + tgEsc_(x.nomMes) + "</b>\n" + x.n + " gastos · Total <b>Bs " + pasFmt_(x.total) + "</b>\nHoja 1: el detalle · Hoja 2: por cuenta contable." } });
+  var j = {}; try { j = JSON.parse(r.getContentText()); } catch (e) {}
+  if (!j.ok) tgEnviar_(chat, "⚠️ No pude mandar el Excel: " + tgEsc_(j.description || r.getResponseCode()));
+}
+// Prueba desde el editor (no envía nada): arma el Excel del mes y revisa que el archivo esté bien.
+function tgExcelProbar() {
+  var x = tgExcelArmar_("");
+  var partes = Utilities.unzip(x.blob.setContentType("application/zip")).map(function (b) { return b.getName(); });
+  console.log("Gastos: " + x.n + " · Total: " + x.total + " · Bytes: " + x.blob.getBytes().length + " · Partes: " + partes.join(", "));
 }
 // ---------- /buscar ----------
 // Índice liviano de la BD (30 min en caché): t = NIT, n = nombre, c = código, l = celular, i = C.I., e = estado, s = tipo de suscriptor
