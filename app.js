@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "198";
+const APP_VERSION = "199";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -8680,11 +8680,11 @@ function yfDesistir(clave) {
   bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:110;display:flex;align-items:center;justify-content:center;padding:20px";
   bg.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;width:520px;max-width:96vw;max-height:94vh;overflow:auto">
     <h3 style="margin:0 0 4px">Desistir de emitir</h3>
-    <p style="color:var(--muted);margin:0 0 12px">${escape(x0.nombre)} · ID ${escape(x0.id)}. Estas facturas salen de la lista; el repartidor verá el motivo en su Portal.</p>
+    <p style="color:var(--muted);margin:0 0 12px">${escape(x0.nombre)} · ID ${escape(x0.id)}. Viene marcada solo esta semana; marca otras si también desistes de ellas. Las marcadas salen de la lista y el repartidor verá el motivo en su Portal.</p>
     <label>Motivo</label><select id="yd_mot">${YF_DESISTIR.map(m => `<option>${escape(m)}</option>`).join("")}</select>
     <label style="margin-top:10px">Comentario</label><textarea id="yd_com" rows="3" maxlength="300" placeholder="Ej.: le escribimos 3 veces por WhatsApp (05/12, 10/12, 15/12) y no respondió"></textarea>
     <label style="margin-top:10px">Semanas</label>
-    <div id="yd_sem" style="display:grid;gap:4px;margin:4px 0 8px">${otras.map(x => `<label style="font-weight:400;display:flex;gap:8px;align-items:center;margin:0"><input type="checkbox" value="${escape(x.semana)}" checked> ${escape(String(x.semana).replace(/G\d+$/, ""))} · ${fmtBsY(x.importe)}</label>`).join("")}</div>
+    <div id="yd_sem" style="display:grid;gap:4px;margin:4px 0 8px">${otras.map(x => `<label style="font-weight:400;display:flex;gap:8px;align-items:center;margin:0"><input type="checkbox" value="${escape(x.semana)}" ${x.semana === x0.semana ? "checked" : ""}> ${escape(String(x.semana).replace(/G\d+$/, ""))} · ${fmtBsY(x.importe)}</label>`).join("")}</div>
     <p class="msg" id="yd_msg" style="min-height:18px"></p>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" id="yd_no">Cancelar</button><button class="btn" id="yd_ok" style="background:#B4453C;border-color:#B4453C">Desistir</button></div></div>`;
   document.body.appendChild(bg);
