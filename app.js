@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "197";
+const APP_VERSION = "198";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -5757,7 +5757,7 @@ function asigNom(a) { const u = USERS.find(x => x.uid === a.uid); return String(
 function asigChip(a) {
   if (!a || !a.uid) return "";
   const mio = ME && a.uid === ME.uid;
-  return ` <span class="asig-chip" style="background:${asigColor(a.uid)}" title="Asignado a ${escape(a.nombre || "")}${a.por ? " por " + escape(a.por) : ""}">${mio ? "★ " : ""}${escape(asigNom(a))}</span>`;
+  return ` <span class="asig-chip" style="background:${asigColor(a.uid)}" title="Asignado a ${escape(a.nombre || "")}${a.por ? " por " + escape(a.por) : ""}">${escape(asigNom(a))}${mio ? " (yo)" : ""}</span>`;
 }
 function asigBorde(a) { return a && a.uid ? `box-shadow:inset 5px 0 0 ${asigColor(a.uid)}` : ""; }
 function asigCargarUsuarios() { if (USERS.length) return Promise.resolve(); return getDocs(collection(db, "users")).then(sn => { if (!USERS.length) sn.forEach(d => USERS.push({ ...d.data(), uid: d.id })); }).catch(() => {}); }
