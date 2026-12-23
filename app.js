@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "196";
+const APP_VERSION = "197";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -5692,7 +5692,7 @@ function djTipoDecl(r) {
   if (/ELECTR/.test(d)) return "electr";
   return "otros";
 }
-const DJ_UI = { q: "", est: "faltan", tipo: "", per: "", resp: "", tab: "lista", agr: "periodo", orden: "", urg: false };
+const DJ_UI = { q: "", est: "faltan", tipo: "", per: "", resp: "", tab: "lista", agr: "periodo", orden: "", urg: false, asig: "", sel: new Set() };
 // Período vigente = el mes anterior al actual (en diciembre se declara noviembre). Sus plazos son los que corren este mes;
 // los períodos más antiguos ya están fuera de plazo (multa RCV 100 UFV, F200 50 UFV y F400 50 UFV).
 function djPerVigente() { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
@@ -5748,9 +5748,99 @@ function verTutorial(url, titulo) {
   document.addEventListener("keydown", tecla);
   document.body.appendChild(bg);
 }
+// ===== v197 · Reparto del trabajo: marcar varios y asignarlos a alguien del panel (Declaraciones y Facturación por separado) =====
+// Declaraciones: en la recepción (recepciones.dj_asig). Facturación: en la ficha del cliente (bdclientes._asigFac), porque la lista es por repartidor.
+// Cada persona tiene su color (según su lugar en la lista de usuarios activos), así todos ven quién hará qué.
+const ASIG_COLORES = ["#1E5BB8", "#29A8D8", "#7A5AA6", "#C77C2E", "#C2477A", "#138A84", "#8A5A2B", "#B4453C", "#2E7D5B", "#5E7A70"];
+function asigColor(uid) { const i = evAsignables().findIndex(u => u.uid === uid); if (i >= 0) return ASIG_COLORES[i % ASIG_COLORES.length]; let h = 0; for (const ch of String(uid || "")) h = (h * 31 + ch.charCodeAt(0)) % 997; return ASIG_COLORES[h % ASIG_COLORES.length]; }
+function asigNom(a) { const u = USERS.find(x => x.uid === a.uid); return String((u && (u.name || u.email)) || a.nombre || "—").split(/[\s@]/)[0]; }
+function asigChip(a) {
+  if (!a || !a.uid) return "";
+  const mio = ME && a.uid === ME.uid;
+  return ` <span class="asig-chip" style="background:${asigColor(a.uid)}" title="Asignado a ${escape(a.nombre || "")}${a.por ? " por " + escape(a.por) : ""}">${mio ? "★ " : ""}${escape(asigNom(a))}</span>`;
+}
+function asigBorde(a) { return a && a.uid ? `box-shadow:inset 5px 0 0 ${asigColor(a.uid)}` : ""; }
+function asigCargarUsuarios() { if (USERS.length) return Promise.resolve(); return getDocs(collection(db, "users")).then(sn => { if (!USERS.length) sn.forEach(d => USERS.push({ ...d.data(), uid: d.id })); }).catch(() => {}); }
+function asigPasa(a, f) { if (!f) return true; const uid = a && a.uid; if (f === "-") return !uid; if (f === "yo") return !!(ME && uid === ME.uid); return uid === f; }
+function asigFiltroHTML(id, val) {
+  return `<select id="${id}" title="Ver por persona asignada"><option value="">Asignados: todos</option><option value="yo" ${val === "yo" ? "selected" : ""}>Asignados a mí</option><option value="-" ${val === "-" ? "selected" : ""}>Sin asignar</option>${evAsignables().map(u => `<option value="${escape(u.uid)}" ${val === u.uid ? "selected" : ""}>${escape(u.name || u.email)}</option>`).join("")}</select>`;
+}
+function asigBarraHTML(pref, sel, nVis) {
+  const yo = ME && ME.uid;
+  return `<style>.asig-chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;color:#fff;vertical-align:middle;white-space:nowrap}
+    .asig-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);font-size:13px}
+    .asig-ck{width:17px;height:17px;margin:0 6px 0 0;vertical-align:middle;cursor:pointer;accent-color:#235347}</style>
+    <div class="asig-bar" id="${pref}_asigbar">
+      <span id="${pref}_asigtxt">${sel.size ? `<b>${sel.size}</b> marcados` : "Marca ☑ los que harás y asígnalos a tu nombre."}</span>
+      <button class="mini" type="button" id="${pref}_asigTodos">Marcar los ${nVis} de la lista</button>
+      <span id="${pref}_asigctl" style="display:${sel.size ? "inline-flex" : "none"};gap:8px;align-items:center;flex-wrap:wrap">
+        <select id="${pref}_asigU">${evAsignables().map(u => `<option value="${escape(u.uid)}" ${u.uid === yo ? "selected" : ""}>${escape(u.name || u.email)}${u.uid === yo ? " (yo)" : ""}</option>`).join("")}</select>
+        <button class="btn" type="button" id="${pref}_asigOk" style="padding:6px 14px">Asignar</button>
+        <button class="mini" type="button" id="${pref}_asigQuitar">Quitar asignación</button>
+        <button class="mini" type="button" id="${pref}_asigLimpiar">Desmarcar</button>
+      </span><span class="msg" id="${pref}_asigmsg"></span></div>`;
+}
+// Enlaza casillas y botones. guardar(ids, asig|null) escribe; repintar() vuelve a dibujar la lista.
+function asigEnlazar(root, pref, sel, visibles, guardar, repintar) {
+  const txt = () => { const t = el(pref + "_asigtxt"), c = el(pref + "_asigctl"); if (t) t.innerHTML = sel.size ? `<b>${sel.size}</b> marcados` : "Marca ☑ los que harás y asígnalos a tu nombre."; if (c) c.style.display = sel.size ? "inline-flex" : "none"; };
+  root.querySelectorAll(".asig-ck").forEach(c => {
+    c.onclick = e => e.stopPropagation();
+    c.onchange = () => { if (c.checked) sel.add(c.dataset.asig); else sel.delete(c.dataset.asig); txt(); };
+  });
+  if (el(pref + "_asigTodos")) el(pref + "_asigTodos").onclick = () => { visibles.forEach(id => sel.add(id)); root.querySelectorAll(".asig-ck").forEach(c => c.checked = true); txt(); };
+  if (el(pref + "_asigLimpiar")) el(pref + "_asigLimpiar").onclick = () => { sel.clear(); root.querySelectorAll(".asig-ck").forEach(c => c.checked = false); txt(); };
+  const correr = async quitar => {
+    const ids = [...sel], m = el(pref + "_asigmsg"); if (!ids.length) return;
+    let asig = null;
+    if (!quitar) { const uid = el(pref + "_asigU").value, u = USERS.find(x => x.uid === uid); if (!u) return; asig = { uid, nombre: u.name || u.email || "", por: (ME && (ME.name || ME.email)) || "", porUid: (ME && ME.uid) || "", at: Date.now() }; }
+    ["_asigOk", "_asigQuitar"].forEach(k => { if (el(pref + k)) el(pref + k).disabled = true; });
+    m.className = "msg"; m.innerHTML = `<span class="cx-spin"></span> Guardando ${ids.length}…`;
+    try { await guardar(ids, asig); sel.clear(); repintar(); }
+    catch (e) { m.className = "msg err"; m.textContent = "No se pudo guardar: " + (e.code || e.message || e); ["_asigOk", "_asigQuitar"].forEach(k => { if (el(pref + k)) el(pref + k).disabled = false; }); }
+  };
+  if (el(pref + "_asigOk")) el(pref + "_asigOk").onclick = () => correr(false);
+  if (el(pref + "_asigQuitar")) el(pref + "_asigQuitar").onclick = () => correr(true);
+}
+// Escribe de a 20 a la vez
+async function asigEnLotes(ids, fn) { for (let i = 0; i < ids.length; i += 20) await Promise.all(ids.slice(i, i + 20).map(fn)); }
+async function djAsigGuardar(ids, asig) {
+  await asigEnLotes(ids, async id => { const d = { dj_asig: asig || null, _upd: Date.now() }; await setDoc(doc(db, "recepciones", id), d, { merge: true }); rcPoner(id, d); const r = (LT_DATA || []).find(x => x.id === id); if (r) r.dj_asig = d.dj_asig; });
+  try { await setDoc(doc(collection(db, "bdlog")), { fechaISO: new Date().toISOString(), accion: asig ? "declaraciones_asignadas" : "declaraciones_sin_asignar", nombre: asig ? asig.nombre : "", detalle: ids.length + " declaraciones", porUid: ME && ME.uid, porNombre: (ME && (ME.name || ME.email)) || "" }); } catch (e) {}
+}
+// v197 · Actualizar contraseña del cliente desde cualquier lista (se guarda en la Base de Datos)
+function passEditar(c, desde, alListo) {
+  if (!c || !c._docid) { alert("Este cliente no está en la Base de Datos."); return; }
+  const bg = document.createElement("div");
+  bg.style = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:110;display:flex;align-items:center;justify-content:center;padding:20px";
+  bg.innerHTML = `<div style="background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;width:440px;max-width:96vw">
+    <h3 style="margin:0 0 4px">Actualizar contraseña</h3>
+    <p style="color:var(--muted);margin:0 0 12px">${escape(bdV(c, "nombre") || bdV(c, "razon"))} · NIT ${escape(bdV(c, "nit") || "—")}. Se guarda en la Base de Datos.</p>
+    <div class="field"><label>Contraseña (Portal de Impuestos)</label><input id="pe_p" value="${escape(bdV(c, "password"))}" autocomplete="off"></div>
+    <div class="field"><label>Contraseña SIAT (Desktop)</label><input id="pe_s" value="${escape(bdV(c, "passSiat"))}" autocomplete="off"></div>
+    <p class="msg" id="pe_msg" style="min-height:18px"></p>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost" id="pe_no" type="button">Cancelar</button><button class="btn" id="pe_ok" type="button">Guardar en la BD</button></div></div>`;
+  document.body.appendChild(bg);
+  const $ = id => bg.querySelector("#" + id);
+  $("pe_no").onclick = () => bg.remove();
+  bg.onclick = e => { if (e.target === bg) bg.remove(); };
+  $("pe_p").focus();
+  $("pe_ok").onclick = async () => {
+    const hP = bdKey2Header.password || BD_KEY2LBL.password, hS = bdKey2Header.passSiat || BD_KEY2LBL.passSiat;
+    const nP = $("pe_p").value.trim(), nS = $("pe_s").value.trim(), m = $("pe_msg"), d = { _upd: Date.now() }, cambio = [];
+    if (nP !== bdV(c, "password")) { d[hP] = nP; cambio.push("contraseña"); }
+    if (nS !== bdV(c, "passSiat")) { d[hS] = nS; cambio.push("contraseña SIAT"); }
+    if (!cambio.length) { bg.remove(); return; }
+    $("pe_ok").disabled = true; m.className = "msg"; m.textContent = "Guardando…";
+    try {
+      await setDoc(doc(db, BD_COLL, c._docid), d, { merge: true }); Object.assign(c, d); bdcPoner(c._docid, d);
+      try { await setDoc(doc(collection(db, "bdlog")), { fechaISO: new Date().toISOString(), accion: "cambio_contrasena", nombre: bdV(c, "nombre") || bdV(c, "razon"), detalle: "Actualizó " + cambio.join(" y ") + " desde " + desde, porUid: ME && ME.uid, porNombre: (ME && (ME.name || ME.email)) || "" }); } catch (e) {}
+      bg.remove(); if (alListo) alListo();
+    } catch (e) { $("pe_ok").disabled = false; m.className = "msg err"; m.textContent = "No se pudo guardar: " + (e.code || e.message); }
+  };
+}
 async function renderDDJJ() {
   el("v-declaraciones").innerHTML = `<h1>Declaraciones</h1><p class="lead"><span class="cx-spin"></span> Cargando…</p>`;
-  await Promise.all([ltLoad(), new Promise(res => bdEnsureLoaded(() => res()))]);
+  await Promise.all([ltLoad(), new Promise(res => bdEnsureLoaded(() => res())), asigCargarUsuarios()]);
   paintDDJJ();
 }
 function paintDDJJ() {
@@ -5761,6 +5851,7 @@ function paintDDJJ() {
   if (DJ_UI.est === "faltan") list = list.filter(r => !djHecho(djEstado(r)));
   else if (DJ_UI.est) list = list.filter(r => djEstado(r) === DJ_UI.est);
   if (DJ_UI.resp) list = list.filter(r => r.dj_rcvPor === DJ_UI.resp || r.dj_declaradoPor === DJ_UI.resp);
+  if (DJ_UI.asig) list = list.filter(r => asigPasa(r.dj_asig, DJ_UI.asig));
   // v183 · filtro por tipo de declaración (según el detalle del servicio)
   const tiposCnt = {}; list.forEach(r => { const t = djTipoDecl(r); tiposCnt[t] = (tiposCnt[t] || 0) + 1; });
   const tiposTot = list.length;
@@ -5782,8 +5873,8 @@ function paintDDJJ() {
   const cnt = k => base.filter(r => djEstado(r) === k).length;
   const ck = v => v ? `<span style="color:var(--ok);font-weight:700">✓</span>` : `<span style="color:var(--muted)">·</span>`;
   const rows = list.map((r, i) => `<tr class="dj-row" data-id="${r.id}" style="cursor:pointer">
-      <td class="mono dj-fijo1">${i + 1}</td>
-      <td class="dj-cli dj-fijo2"><b title="${escape(r.clienteNombre || "")}">${escape(r.clienteNombre || "—")}</b>${fichaOjo(r.nit)}${iueBadge(r.nit)}<div style="color:var(--muted);font-size:11.5px">NIT ${escape(String(r.nit || "—"))}${r.clienteId ? " · ID " + escape(String(r.clienteId)) : ""} · ${escape(r.rubro || "")}</div></td>
+      <td class="mono dj-fijo1" style="${asigBorde(r.dj_asig)}">${canEditClientes() ? `<input type="checkbox" class="asig-ck" data-asig="${r.id}" ${DJ_UI.sel.has(r.id) ? "checked" : ""}>` : ""}${i + 1}</td>
+      <td class="dj-cli dj-fijo2"><b title="${escape(r.clienteNombre || "")}">${escape(r.clienteNombre || "—")}</b>${fichaOjo(r.nit)}${iueBadge(r.nit)}${asigChip(r.dj_asig)}<div style="color:var(--muted);font-size:11.5px">NIT ${escape(String(r.nit || "—"))}${r.clienteId ? " · ID " + escape(String(r.clienteId)) : ""} · ${escape(r.rubro || "")}</div></td>
       <td class="dj-cut" style="font-size:12px" title="${escape(r.detalleServicio || "")}">${escape(r.detalleServicio || "—")}<div style="color:var(--muted);font-size:11px">${escape(r.fecha || djFechaTxt(r.fechaISO))}</div></td>
       <td>${escape(recPeriodoTxt(recPeriodoKey(r)))}</td>
       <td>${vtoCelda(vto(r))}</td>
@@ -5820,11 +5911,13 @@ function paintDDJJ() {
       <select id="dj_orden"><option value="">Orden: por recepción</option><option value="vence" ${DJ_UI.orden === "vence" ? "selected" : ""}>Orden: lo que vence primero</option></select>
       <select id="dj_per"><option value="">Todos los períodos</option>${periodos.map(k => `<option value="${k}" ${k === DJ_UI.per ? "selected" : ""}>${recPeriodoTxt(k)}</option>`).join("")}</select>
       <select id="dj_est"><option value="faltan" ${DJ_UI.est === "faltan" ? "selected" : ""}>Los que faltan (sin terminar)</option>${DJ_ESTADOS.map(([v, l]) => `<option value="${v}" ${v === DJ_UI.est ? "selected" : ""}>${l}</option>`).join("")}<option value="" ${DJ_UI.est === "" ? "selected" : ""}>Todos los estados</option></select>
+      ${asigFiltroHTML("dj_asig", DJ_UI.asig)}
       <select id="dj_resp"><option value="">Todo el equipo</option>${djEquipo().map(n => `<option ${n === DJ_UI.resp ? "selected" : ""}>${escape(n)}</option>`).join("")}</select>
       <input id="dj_q" placeholder="Buscar cliente, NIT, ID…" value="${escape(DJ_UI.q)}" style="flex:1;min-width:200px">
       <button class="mini" id="dj_reload">↻ Actualizar</button>
     </div>
     <style>.dj-tbl td,.dj-tbl th{white-space:nowrap;vertical-align:middle}.dj-tbl td.dj-cli{min-width:260px;max-width:340px;overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cli b{display:inline-block;max-width:300px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}.dj-tbl td.dj-cli div{overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cut{max-width:200px;overflow:hidden;text-overflow:ellipsis}.dj-tbl td.dj-cut div{overflow:hidden;text-overflow:ellipsis}.dj-tbl .dj-fijo1{position:sticky;left:0;z-index:2;background:var(--panel);width:38px;min-width:38px}.dj-tbl .dj-fijo2{position:sticky;left:38px;z-index:2;background:var(--panel);box-shadow:2px 0 0 var(--line)}.dj-tbl thead .dj-fijo1,.dj-tbl thead .dj-fijo2{z-index:3;background:inherit}.dj-tbl tbody tr:hover .dj-fijo1,.dj-tbl tbody tr:hover .dj-fijo2{background:var(--panel2)}.dj-tipos{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}.dj-tipos button{font-family:Akshar,'Plus Jakarta Sans',sans-serif;font-weight:600;font-size:13.5px;border:1px solid var(--line);background:var(--panel);color:var(--txt);border-radius:999px;padding:5px 12px}.dj-tipos button:hover{border-color:var(--accent)}.dj-tipos button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}.dj-tipos button span{opacity:.7;margin-left:4px;font-weight:500}.dj-kpis .kpi{padding:8px 12px}.dj-kpis .kpi .n{font-size:19px}.dj-kpis{margin-bottom:10px}</style>
+    ${canEditClientes() ? asigBarraHTML("dj", DJ_UI.sel, list.length) : ""}
     <div class="dj-tipos" id="dj_tipos"><button type="button" data-t="" class="${DJ_UI.tipo ? "" : "on"}">Todos<span>${tiposTot}</span></button>${DJ_TIPOS_DECL.map(([k, l]) => `<button type="button" data-t="${k}" class="${DJ_UI.tipo === k ? "on" : ""}">${l}<span>${tiposCnt[k] || 0}</span></button>`).join("")}</div>
     <div style="overflow:auto"><table class="dj-tbl" style="font-size:13px"><thead>
       <tr style="font-size:11px;letter-spacing:.04em"><th colspan="2" class="dj-fijo1" style="text-align:center;background:var(--panel2)"></th><th colspan="3" style="text-align:center;background:var(--panel2)">RECEPCIÓN</th><th colspan="3" style="text-align:center;background:var(--tint)">RCV</th><th colspan="4" style="text-align:center;background:var(--panel2)">DECLARACIÓN</th><th style="text-align:center;background:var(--tint)">SEGUIM.</th></tr>
@@ -5835,6 +5928,8 @@ function paintDDJJ() {
   el("dj_per").onchange = e => { DJ_UI.per = e.target.value; re(); };
   el("dj_est").onchange = e => { DJ_UI.est = e.target.value; re(); };
   el("dj_resp").onchange = e => { DJ_UI.resp = e.target.value; re(); };
+  el("dj_asig").onchange = e => { DJ_UI.asig = e.target.value; re(); };
+  if (canEditClientes()) asigEnlazar(el("v-declaraciones"), "dj", DJ_UI.sel, list.map(r => r.id), djAsigGuardar, re);
   el("dj_reload").onclick = async () => { await ltLoad(true); re(); };
   el("dj_orden").onchange = e => { DJ_UI.orden = e.target.value; re(); };
   el("v-declaraciones").querySelectorAll("#dj_tipos button").forEach(b => b.onclick = () => { DJ_UI.tipo = b.dataset.t; re(); });
@@ -8204,7 +8299,7 @@ function paintRepFinanzas() {
 }
 
 // ---------- FACTURACIÓN (subpestañas) ----------
-const FAC_UI = { tab: "pendientes", per: "", q: "", ycont: "CONTAX", yver: "faltan", ytipo: "", yfull: false, ymtipo: "", yord: "nombre", ydir: 1, yres: "dia", yresAb: false, yfilt: {} };
+const FAC_UI = { tab: "pendientes", per: "", q: "", ycont: "CONTAX", yver: "faltan", ytipo: "", yfull: false, ymtipo: "", yord: "nombre", ydir: 1, yres: "dia", yresAb: false, yfilt: {}, asig: "", sel: new Set() };
 // ============================================================
 //  Lista de facturación de repartidores (la de CONTROL · Facturas)
 //  Se lee en vivo del Portal de repartidores (portal-nummeros) con la cuenta de CONTROL
@@ -8523,7 +8618,7 @@ function yfHTML() {
   const v = FAC_UI.yver, tp = FAC_UI.ytipo;
   // Portal de Impuestos = solo contraseña del portal; Desktop = tiene contraseña SIAT
   const yfTipo = x => !x.cli ? "" : bdV(x.cli, "passSiat") ? "desktop" : bdV(x.cli, "password") ? "portal" : "";
-  const l = todas.filter(x => (!tp || yfTipo(x) === tp) && (v === "" || (v === "faltan" ? !x.tiene : v === "nosepudo" ? yfProblema(x) : v === "poremitir" ? x.estado === "porEmitir" : x.tiene))
+  let l = todas.filter(x => (!tp || yfTipo(x) === tp) && (v === "" || (v === "faltan" ? !x.tiene : v === "nosepudo" ? yfProblema(x) : v === "poremitir" ? x.estado === "porEmitir" : x.tiene))
     && (!q || [x.nombre, x.id, x.celular, x.semana, x.cli ? bdV(x.cli, "nit") : "", x.cli ? bdV(x.cli, "usuario") : "", x.cli ? bdV(x.cli, "correo") : ""].join(" ").toLowerCase().includes(q)));
   const fmtF = v => { if (!v) return ""; if (v.seconds) return new Date(v.seconds * 1000).toLocaleDateString("es-BO"); const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/); return escape(m ? m[3] + "/" + m[2] + "/" + m[1] : String(v)); };
   // Lo que CONTAX debe emitir: Total = Emitidas (desde el inicio) + Faltan + Con problema. Las que sube el repartidor no cuentan.
@@ -8539,6 +8634,7 @@ function yfHTML() {
   };
   const comentario = x => { const e = x.emi; if (!e || (!e.comentario && !e.motivo)) return "";
     return `${e.estado === "noSePudo" && e.motivo ? `<b style="color:#B4453C">${escape(e.motivo)}</b><br>` : ""}${escape(e.comentario || "")}<div style="color:var(--muted);font-size:11px">${escape(yfQuien(e.por))} · ${fmtF(e.fecha || e.fechaISO)}</div>`; };
+  if (FAC_UI.asig) l = l.filter(x => asigPasa(x.cli && x.cli._asigFac, FAC_UI.asig));
   YF.vista = l; const nFil = Object.keys(FAC_UI.yfilt).filter(c => (FAC_UI.yfilt[c] || []).length).length, lf = yfFiltrar(l);
   return `<div id="yf_caja"${FAC_UI.yfull ? ` class="rec-full"` : ""}>
     <p class="note" style="margin:0 0 10px">Solo las facturas que CONTAX <b>debe emitir</b>: las de semanas cargadas en CONTROL hasta el mes que el cliente pagó (suscripción de facturación o declaración). Si después se dio de baja, lo ya pagado se le sigue emitiendo; las semanas de meses que no pagó no salen${sinPago.length ? ` (<b>${sinPago.length}</b> ahora, de ${nCliG(sinPago)} clientes)` : ""}. Copia los accesos para entrar al SIAT y luego marca la factura como emitida o explica por qué no se pudo; el repartidor verá el motivo en su Portal. Se actualiza cada 10 minutos.</p>
@@ -8552,10 +8648,12 @@ function yfHTML() {
       <select id="yf_ver">${[["faltan", "Faltan y con problema"], ["poremitir", "Faltan emitir"], ["nosepudo", "Con problema"], ["con", "Con factura (semanas sin pagar)"], ["", "Todas"]].map(([k, t]) => `<option value="${k}" ${v === k ? "selected" : ""}>${t}</option>`).join("")}</select>
       <select id="yf_tipo">${[["", "Portal y Desktop"], ["portal", `Portal de Impuestos (${todas.filter(x => yfTipo(x) === "portal").length})`], ["desktop", `Desktop · SIAT (${todas.filter(x => yfTipo(x) === "desktop").length})`]].map(([k, t]) => `<option value="${k}" ${tp === k ? "selected" : ""}>${t}</option>`).join("")}</select>
       <input id="fac_q" placeholder="Buscar nombre, ID, celular, NIT, usuario, correo o semana…" value="${escape(FAC_UI.q)}" style="flex:1;min-width:200px">
+      ${asigFiltroHTML("yf_asig", FAC_UI.asig)}
       <button class="btn ghost" id="yf_rec">↻ Actualizar</button>
       <button class="btn ghost" id="yf_full">${FAC_UI.yfull ? "✕ Salir (Esc)" : "⛶ Pantalla completa"}</button>
     </div>
     <p style="color:var(--muted);font-size:13px;margin:0 0 6px">${lf.length} facturas · ${nCli(lf)} clientes · ${fmtBsY(lf.reduce((s, x) => s + x.importe, 0))} · toca un título para ordenar o ▾ para filtrar${nFil ? ` · <b>${nFil === 1 ? "1 columna filtrada" : nFil + " columnas filtradas"}</b> <a href="#" id="yf_sinf" style="color:#235347">Quitar filtros</a>` : ""}</p>
+    ${canEd ? asigBarraHTML("yf", FAC_UI.sel, new Set(lf.map(x => String(x.id))).size) : ""}
     ${yfTablaGrupos(lf, canEd, cred, comentario, fmtF)}</div>`;
 }
 const nCliG = a => new Set(a.map(x => String(x.id))).size;
@@ -8675,11 +8773,11 @@ function yfTablaGrupos(l, canEd, cred, comentario, fmtF) {
   let n = 0; const vis = []; for (const G of grupos) { if (n >= 500) break; vis.push(G); n += G.l.length; }
   // Accesos SIN compactos debajo del nombre (2 por línea)
   const acc = c => !c || !canEd ? "" : `<div class="yf-acc">${[["NIT", bdV(c, "nit")], ["Usuario", bdV(c, "usuario")], ["Contraseña", bdV(c, "password")], ["SIAT", bdV(c, "passSiat")]].filter(y => y[1])
-    .map(([t, val]) => `<span><em>${t}</em> <b class="mono">${escape(val)}</b><button class="mini yf-cp" type="button" data-v="${escape(val)}" title="Copiar">📋</button></span>`).join("")}</div>`;
+    .map(([t, val]) => `<span><em>${t}</em> <b class="mono">${escape(val)}</b><button class="mini yf-cp" type="button" data-v="${escape(val)}" title="Copiar">📋</button></span>`).join("")}${c._docid ? `<span><button class="mini yf-pass" type="button" data-doc="${escape(c._docid)}" title="Cambiar la contraseña en la Base de Datos">✏️ Actualizar contraseña</button></span>` : ""}</div>`;
   const filaHTML = (G, x, j, gi) => {
     const prim = j === 0, rs = G.l.length > 1 ? ` rowspan="${G.l.length}"` : "";
     return `<tr>
-      ${prim ? `<td class="mono yf-n"${rs}>${gi + 1}</td><td class="yf-rep"${rs}><b>${escape(G.nombre || "—")}</b>${G.cli ? fichaOjo(bdV(G.cli, "nit")) : ""}${G.l.length > 1 ? ` <span class="yf-cant">${G.l.length} facturas · ${fmtBsY(G.bs)}</span>` : ""}<div style="color:var(--muted);font-size:12px">ID ${escape(G.id)}${x.celular ? " · " + escape(String(x.celular).replace(/^591/, "")) : ""}${G.cli ? " · " + escape(bdV(G.cli, "nombre")) : ""}</div>${acc(G.cli)}</td>` : ""}
+      ${prim ? `<td class="mono yf-n"${rs} style="${G.cli && G.cli._asigFac && G.cli._asigFac.uid ? "border-left-color:" + asigColor(G.cli._asigFac.uid) + ";border-left-width:6px" : ""}">${canEd ? `<input type="checkbox" class="asig-ck" data-asig="${escape(String(G.id))}" ${FAC_UI.sel.has(String(G.id)) ? "checked" : ""}>` : ""}${gi + 1}</td><td class="yf-rep"${rs}><b>${escape(G.nombre || "—")}</b>${G.cli ? fichaOjo(bdV(G.cli, "nit")) : ""}${G.cli ? asigChip(G.cli._asigFac) : ""}${G.l.length > 1 ? ` <span class="yf-cant">${G.l.length} facturas · ${fmtBsY(G.bs)}</span>` : ""}<div style="color:var(--muted);font-size:12px">ID ${escape(G.id)}${x.celular ? " · " + escape(String(x.celular).replace(/^591/, "")) : ""}${G.cli ? " · " + escape(bdV(G.cli, "nombre")) : ""}</div>${acc(G.cli)}</td>` : ""}
       <td style="white-space:nowrap">${escape(String(x.semana).replace(/G\d+$/, ""))}${x.tipo === "retenido" ? `<div style="color:var(--muted);font-size:12px">Pagado sin factura</div>` : x.tipo === "enviado" ? `<div style="color:var(--muted);font-size:12px">Enviado a pagar</div>` : x.tipo === "hoja" ? `<div style="color:var(--muted);font-size:12px">Sistema anterior · sin pago registrado</div>` : ""}</td>
       <td class="mono" style="text-align:right;white-space:nowrap"><b>${fmtBsY(x.importe)}</b></td>
       <td>${yfChip(x.estado)}${x.f ? `<div class="mono" style="font-size:12px;margin-top:3px">${x.f.numero ? "N.º " + escape(String(x.f.numero)) + " · " : ""}${fmtF(x.f.fechaEmision)}${x.f.origen === "contax" ? `<br><span style="color:var(--muted)">por ${escape(yfQuien(x.f.registradoPor))}</span>` : ""}</div>` : ""}</td>
@@ -8709,9 +8807,15 @@ function yfTablaGrupos(l, canEd, cred, comentario, fmtF) {
     </table></div>${n < l.length ? `<p style="color:var(--muted)">Se muestran las primeras ${n} facturas; usa el buscador.</p>` : ""}`;
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && FAC_UI.yfull && el("yf_caja") && !document.querySelector("#yn_mot")) { FAC_UI.yfull = false; paintFacturacion(); } });
+// v197 · Asignación en Facturación: por repartidor, en su ficha de la Base de Datos (bdclientes._asigFac)
+async function yfAsigGuardar(ids, asig) {
+  const clis = [...new Set(ids.map(id => ((YF.filas || []).find(x => String(x.id) === id && x.cli && x.cli._docid) || {}).cli).filter(Boolean))];
+  await asigEnLotes(clis, async c => { const d = { _asigFac: asig || null, _upd: Date.now() }; await setDoc(doc(db, BD_COLL, c._docid), d, { merge: true }); Object.assign(c, d); bdcPoner(c._docid, d); });
+  try { await setDoc(doc(collection(db, "bdlog")), { fechaISO: new Date().toISOString(), accion: asig ? "facturacion_asignada" : "facturacion_sin_asignar", nombre: asig ? asig.nombre : "", detalle: clis.length + " repartidores", porUid: ME && ME.uid, porNombre: (ME && (ME.name || ME.email)) || "" }); } catch (e) {}
+}
 async function renderFacturacion() {
   el("v-facturacion").innerHTML = `<h1>Facturación</h1><p class="lead"><span class="cx-spin"></span> Cargando…</p>`;
-  await ltLoad();
+  await Promise.all([ltLoad(), asigCargarUsuarios()]);
   paintFacturacion();
 }
 function paintFacturacion() {
@@ -8780,6 +8884,9 @@ function paintFacturacion() {
   if (el("yf_repY")) el("yf_repY").onclick = () => yfReportarYango([...el("v-facturacion").querySelectorAll(".yf-ds:checked")].map(c => c.value)).catch(e => alert(e.message || e));
   el("v-facturacion").querySelectorAll("[data-yfanu]").forEach(b => b.onclick = () => yfYaAnulada(b.dataset.yfanu, b));
   el("v-facturacion").querySelectorAll(".yf-cp").forEach(b => b.onclick = () => { try { navigator.clipboard.writeText(b.dataset.v); b.textContent = "✓"; setTimeout(() => { b.textContent = "📋"; }, 1200); } catch (e) {} });
+  if (el("yf_asig")) el("yf_asig").onchange = e => { FAC_UI.asig = e.target.value; paintFacturacion(); };
+  el("v-facturacion").querySelectorAll(".yf-pass").forEach(b => b.onclick = () => passEditar(BD.find(c => c._docid === b.dataset.doc), "Facturación", paintFacturacion));
+  if (el("yf_asigbar")) asigEnlazar(el("v-facturacion"), "yf", FAC_UI.sel, [...new Set((YF.vista ? yfFiltrar(YF.vista) : []).map(x => String(x.id)))], yfAsigGuardar, paintFacturacion);
   if (el("yf_rec")) el("yf_rec").onclick = () => { YF.err = ""; YF.filas = null; paintFacturacion(); yfCargar(true).then(() => paintFacturacion(), () => paintFacturacion()); };
   if (el("fac_per")) el("fac_per").onchange = e => { FAC_UI.per = e.target.value; paintFacturacion(); };
   if (el("fac_q")) el("fac_q").oninput = e => { FAC_UI.q = e.target.value; clearTimeout(FAC_UI._t); FAC_UI._t = setTimeout(() => { paintFacturacion(); const x = el("fac_q"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 250); };
