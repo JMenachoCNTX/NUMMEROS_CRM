@@ -3,7 +3,7 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "195";
+const APP_VERSION = "196";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -714,7 +714,38 @@ async function renderInicio() {
         <h1 style="font-size:34px;margin:0 0 6px;font-weight:600;color:#fff">${saludo}, ${nombre}.</h1>
         <p style="margin:0;color:#DAF1DE;font-size:15px">Sistemas a la medida de tu empresa.</p>
       </div>
-    </div>`;
+    </div>
+    <div id="ini_tareas"></div>`;
+  evLoad().then(inicioTareasPintar).catch(() => {});
+}
+// v196 · Pendientes del calendario en Inicio: atrasados, en plazo y los que empiezan en los próximos 3 días
+function evPorAtender(dias) {
+  const hoy = todayISO(), hasta = evMasDias(hoy, dias || 0);
+  return evEntre(evMasDias(hoy, -60), hasta).filter(e => !e.done && (e.tipo === "tarea" || e.tipo === "vencimiento") && e.fechaISO <= hasta)
+    .sort((a, b) => String(a.venceISO || a.fechaISO).localeCompare(String(b.venceISO || b.fechaISO)));
+}
+function evEstado(e) {
+  const hoy = todayISO(), v = e.venceISO || e.fechaISO;
+  if (v < hoy) return ["Atrasada", "#B4453C"];
+  if (v === hoy) return ["Vence hoy", "#B4453C"];
+  if (e.fechaISO <= hoy) return ["En plazo hasta el " + evFechaTxt(v), "#C77C2E"];
+  return ["Empieza el " + evFechaTxt(e.fechaISO), "#235347"];
+}
+function inicioTareasPintar() {
+  const w = el("ini_tareas"); if (!w) return;
+  const L = evPorAtender(3);
+  if (!L.length) { w.innerHTML = ""; return; }
+  w.innerHTML = `<div style="margin-top:18px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      <h2 style="margin:0;font-size:17px">Pendientes del calendario (${L.length})</h2>
+      <button class="mini" id="ini_cal">Ver calendario</button></div>
+    ${L.map(e => { const [t, c] = evEstado(e); return `<div class="ev-row" style="display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-left:3px solid ${c};border-radius:9px;padding:9px 11px;margin-bottom:7px">
+      <div style="flex:1;min-width:0"><div style="font-weight:600">${escape(e.titulo || "")}</div>
+        <div style="font-size:12px;color:var(--muted)"><b style="color:${c}">${escape(t)}</b> · ${escape(evPlazoTxt(e))}${e.asignadoNombre ? " · Asignada a " + escape(e.asignadoNombre) : ""}</div></div>
+      <button class="btn ini-term" data-id="${e.id}" data-occ="${e._occ || ""}" style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;background:#2E7D5B;border-color:#2E7D5B;color:#fff;flex-shrink:0">${EV_ICO_OK}${escape(e.textoHecho || "Hecho")}</button></div>`; }).join("")}
+  </div>`;
+  w.querySelectorAll(".ini-term").forEach(b => b.onclick = () => { b.disabled = true; evTerminar(b.dataset.id, true, b.dataset.occ || undefined); });
+  el("ini_cal").onclick = () => { const b = document.querySelector('nav.tabs button[data-v="calendario"]'); if (b) switchView("calendario", b); };
 }
 
 // ---------- Respuestas rápidas (CRUD + Google Sheets) ----------
@@ -8799,17 +8830,58 @@ function evOcurre(e, iso) {
   return false;
 }
 function evHecha(e, iso) { return e.repite ? !!(e.hechas && e.hechas[iso]) : !!e.done; }
-// Copias de cada repetición entre dos fechas (para el calendario y los próximos eventos)
+// v196 · Día hábil: sábados, domingos y feriados de Bolivia (nacionales + 24/09 Santa Cruz). Si un feriado fijo cae domingo, se descansa el lunes.
+function evIso(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function evMasDias(iso, n) { const d = evDiaDe(iso); d.setDate(d.getDate() + (Number(n) || 0)); return evIso(d); }
+function evPascua(y) { const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1; return new Date(y, mes - 1, dia); }
+const EV_FER = {};
+function evFeriados(y) {
+  if (EV_FER[y]) return EV_FER[y];
+  const S = new Set();
+  ["01-01", "01-22", "05-01", "06-21", "08-06", "09-24", "11-02", "12-25"].forEach(md => { const iso = y + "-" + md; S.add(iso); if (evDiaDe(iso).getDay() === 0) S.add(evMasDias(iso, 1)); });
+  const pas = evIso(evPascua(y)); [-48, -47, -2, 60].forEach(n => S.add(evMasDias(pas, n))); // Carnaval (lunes y martes), Viernes Santo, Corpus Christi
+  return (EV_FER[y] = S);
+}
+function evEsHabil(iso) { const d = evDiaDe(iso), w = d.getDay(); return w > 0 && w < 6 && !evFeriados(d.getFullYear()).has(iso); }
+function evSigHabil(iso) { let x = iso, n = 0; while (!evEsHabil(x) && n++ < 15) x = evMasDias(x, 1); return x; }
+// Fechas reales de una repetición: inicio y fecha límite (plazoDias después), corridas al siguiente día hábil si «habil»
+function evRango(e, nominal) {
+  const ini = e.habil ? evSigHabil(nominal) : nominal;
+  let vence = e.plazoDias > 0 ? evMasDias(nominal, e.plazoDias) : ini;
+  // Cada mes: el plazo es el mismo DÍA del mes (ej. del 25 al 30; en febrero, hasta el 28)
+  if (e.plazoDias > 0 && e.repite === "mensual" && e.fechaISO) {
+    const a = evDiaDe(e.fechaISO), b = evDiaDe(evMasDias(e.fechaISO, e.plazoDias)), n = evDiaDe(nominal);
+    const meses = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth(), m0 = new Date(n.getFullYear(), n.getMonth() + meses, 1);
+    vence = evIso(new Date(m0.getFullYear(), m0.getMonth(), Math.min(b.getDate(), new Date(m0.getFullYear(), m0.getMonth() + 1, 0).getDate())));
+  }
+  if (e.habil) vence = evSigHabil(vence);
+  return { ini, vence: vence < ini ? ini : vence };
+}
+// Copias de cada repetición entre dos fechas (para el calendario y los próximos eventos).
+// Entra si su plazo (inicio → fecha límite) toca el rango. fechaISO = inicio real, venceISO = fecha límite, _occ = día nominal (clave de «hechas»).
 function evEntre(desde, hasta) {
   const out = [];
   EVENTOS.forEach(e => {
-    if (!e.repite) { if (e.fechaISO >= desde && e.fechaISO <= hasta) out.push(e); return; }
-    for (let d = evDiaDe(desde > e.fechaISO ? desde : e.fechaISO), fin = evDiaDe(hasta); d <= fin; d.setDate(d.getDate() + 1)) {
-      const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-      if (evOcurre(e, iso)) { const h = (e.hechas || {})[iso]; out.push(Object.assign({}, e, { fechaISO: iso, _occ: iso, done: !!h, terminadoPor: h ? h.por : "", terminadoAt: h ? h.at : 0 })); }
+    if (!e.fechaISO) return;
+    if (!e.repite) { const r = evRango(e, e.fechaISO); if (r.ini <= hasta && r.vence >= desde) out.push(Object.assign({}, e, { fechaISO: r.ini, venceISO: r.vence })); return; }
+    const atras = evMasDias(desde, -((Number(e.plazoDias) || 0) + 10));
+    for (let d = evDiaDe(atras > e.fechaISO ? atras : e.fechaISO), fin = evDiaDe(hasta); d <= fin; d.setDate(d.getDate() + 1)) {
+      const iso = evIso(d);
+      if (!evOcurre(e, iso)) continue;
+      const r = evRango(e, iso); if (r.ini > hasta || r.vence < desde) continue;
+      const h = (e.hechas || {})[iso]; out.push(Object.assign({}, e, { fechaISO: r.ini, venceISO: r.vence, _occ: iso, done: !!h, terminadoPor: h ? h.por : "", terminadoAt: h ? h.at : 0 }));
     }
   });
   return out.sort((a, b) => (a.fechaISO + (a.hora || "")).localeCompare(b.fechaISO + (b.hora || "")));
+}
+function evFechaTxt(iso) { return iso ? iso.split("-").reverse().join("/") : "—"; }
+function evPlazoTxt(e) { return e.venceISO && e.venceISO !== e.fechaISO ? "Del " + evFechaTxt(e.fechaISO) + " al " + evFechaTxt(e.venceISO) : "Para el " + evFechaTxt(e.fechaISO); }
+// Repinta lo que esté abierto después de terminar o reabrir una tarea
+function evRepintar() {
+  const vis = id => el(id) && el(id).offsetParent !== null;
+  if (vis("v-ficha")) paintFicha(); else if (vis("v-calendario")) paintCalendario();
+  if (vis("v-inicio")) inicioTareasPintar();
+  if (el("av_cal")) avCalMostrar();
 }
 // Tarea que se repite: la repetición pendiente más antigua (desde hace 60 días) o la próxima
 function evPendiente(e) {
@@ -8845,21 +8917,21 @@ const EV_ICO_RE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" s
 async function evTerminar(id, terminar, occ) {
   const e = EVENTOS.find(x => x.id === id); if (!e) return;
   if (e.repite) {
-    occ = occ || (evPendiente(e) || {}).fechaISO; if (!occ) return;
+    occ = occ || (evPendiente(e) || {})._occ; if (!occ) return;
     const h = Object.assign({}, e.hechas || {});
     if (terminar) h[occ] = { por: (ME && (ME.name || ME.email)) || "", at: Date.now() }; else delete h[occ];
-    try { await updateDoc(doc(db, "eventos", id), { hechas: h }); e.hechas = h; if (el("v-ficha") && el("v-ficha").offsetParent !== null) paintFicha(); else paintCalendario(); } catch (err) { alert("No se pudo actualizar: " + (err.code || err.message)); }
+    try { await updateDoc(doc(db, "eventos", id), { hechas: h }); e.hechas = h; evRepintar(); } catch (err) { alert("No se pudo actualizar: " + (err.code || err.message)); }
     return;
   }
   const datos = terminar
     ? { done: true, terminadoPor: (ME && (ME.name || ME.email)) || "", terminadoPorUid: (ME && ME.uid) || "", terminadoAt: Date.now() }
     : { done: false, terminadoPor: "", terminadoPorUid: "", terminadoAt: 0, reabiertoPor: (ME && (ME.name || ME.email)) || "", reabiertoAt: Date.now() };
-  try { await setDoc(doc(db, "eventos", id), datos, { merge: true }); Object.assign(e, datos); if (el("v-ficha") && el("v-ficha").offsetParent !== null) paintFicha(); else paintCalendario(); } catch (err) { alert("No se pudo actualizar: " + (err.code || err.message)); }
+  try { await setDoc(doc(db, "eventos", id), datos, { merge: true }); Object.assign(e, datos); evRepintar(); } catch (err) { alert("No se pudo actualizar: " + (err.code || err.message)); }
 }
 // Subpestañas Tareas pendientes / Tareas terminadas (registro de avance del equipo)
 // Una tarea (para la lista del calendario y para la Ficha del cliente)
 function calTareaFila(e, hechas, hoy) {
-    const vencida = !hechas && e.fechaISO && e.fechaISO < hoy;
+    const vencida = !hechas && e.fechaISO && (e.venceISO || e.fechaISO) < hoy;
     const paraMi = e.asignadoUid && ME && e.asignadoUid === ME.uid;
     return `<div class="ev-row" style="border-left:3px solid ${hechas ? "#2E7D5B" : vencida ? "#B4453C" : evColor("tarea")}">
       <div style="flex:1;min-width:0">
@@ -8867,19 +8939,19 @@ function calTareaFila(e, hechas, hoy) {
         ${e.asignadoUid ? `<div style="margin:3px 0"><span class="badge ${paraMi ? "danger" : "mut"}" style="display:inline-flex;align-items:center;gap:4px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></svg>Asignada a ${paraMi ? "ti" : escape(e.asignadoNombre || "—")}</span>${e.asignadoPor ? ` <span style="font-size:11.5px;color:var(--muted)">por ${escape(e.asignadoPor)}</span>` : ""}</div>` : ""}
         ${e.cliente ? `<div style="font-size:12px;color:var(--muted)">Cliente: ${escape(e.cliente)}${e.clienteNit ? " · NIT " + escape(e.clienteNit) : ""}</div>` : ""}
         ${e.nota ? `<div style="font-size:12.5px;margin-top:3px">${escape(e.nota)}</div>` : ""}
-        <div style="font-size:12px;color:var(--muted);margin-top:5px">Para el ${escape(e.fechaISO ? e.fechaISO.split("-").reverse().join("/") : "—")}${vencida ? ' · <b style="color:#B4453C">Atrasada</b>' : ""}${e.repite ? " · " + escape(evRepiteTxt(e)) : ""}
+        <div style="font-size:12px;color:var(--muted);margin-top:5px">${escape(evPlazoTxt(e))}${vencida ? ' · <b style="color:#B4453C">Atrasada</b>' : ""}${e.repite ? " · " + escape(evRepiteTxt(e)) : ""}
           · Creada por <b>${escape(e.createdByNombre || "—")}</b>${evFechaTs(e.createdAt) ? " el " + escape(evFechaTs(e.createdAt)) : ""}${e.origen === "recepcion" ? " · desde Recepción" : ""}</div>
         ${hechas ? `<div style="font-size:12px;color:#2E7D5B;margin-top:2px">Terminada por <b>${escape(e.terminadoPor || "—")}</b>${e.terminadoAt ? " el " + escape(evFechaTs(e.terminadoAt)) : ""}</div>` : ""}
       </div>
       <div style="display:flex;gap:6px;flex-shrink:0;align-items:flex-start">
         ${hechas
           ? `<button class="mini ev-reab" data-id="${e.id}" data-occ="${e._occ || ""}" style="display:inline-flex;align-items:center;gap:5px">${EV_ICO_RE}Reabrir</button>`
-          : `<button class="btn ev-term" data-id="${e.id}" data-occ="${e._occ || ""}" style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;background:#2E7D5B;border-color:#2E7D5B;color:#fff">${EV_ICO_OK}Terminar</button>
+          : `<button class="btn ev-term" data-id="${e.id}" data-occ="${e._occ || ""}" style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;background:#2E7D5B;border-color:#2E7D5B;color:#fff">${EV_ICO_OK}${escape(e.textoHecho || "Terminar")}</button>
              <button class="mini ev-edit" data-id="${e.id}">Editar</button>`}
       </div></div>`;
 }
 function calTareasHTML(hechas) {
-  let L = EVENTOS.filter(e => e.tipo === "tarea" && !e.repite && !!e.done === hechas);
+  let L = EVENTOS.filter(e => e.tipo === "tarea" && !e.repite && !!e.done === hechas).map(e => { const r = evRango(e, e.fechaISO || ""); return Object.assign({}, e, { fechaISO: r.ini, venceISO: r.vence }); });
   // Tareas que se repiten: pendientes = su próxima repetición; terminadas = cada repetición hecha
   EVENTOS.filter(e => e.tipo === "tarea" && e.repite).forEach(e => {
     if (hechas) Object.keys(e.hechas || {}).forEach(iso => { const h = e.hechas[iso]; L.push(Object.assign({}, e, { fechaISO: iso, _occ: iso, done: true, terminadoPor: h.por, terminadoAt: h.at })); });
@@ -8920,9 +8992,9 @@ function paintCalendario() {
   for (let i = 0; i < startDow; i++) cells += `<div class="cal-cell cal-empty"></div>`;
   for (let d = 1; d <= daysInMonth; d++) {
     const iso = isoOf(calYear, calMonth, d);
-    const evs = delMes.filter(e => e.fechaISO === iso);
+    const evs = delMes.filter(e => e.fechaISO === iso || e.venceISO === iso);
     const isToday = iso === today;
-    const chips = evs.slice(0, 3).map(e => `<div class="cal-chip" title="${escape((e.hora ? e.hora + ' · ' : '') + (e.titulo || ''))}" style="border-left:3px solid ${evColor(e.tipo)};${e.done ? 'opacity:.5;text-decoration:line-through' : ''}">${e.hora ? `<b>${escape(e.hora)}</b> ` : ''}${escape(e.titulo || '')}</div>`).join("");
+    const chips = evs.slice(0, 3).map(e => `<div class="cal-chip" title="${escape((e.hora ? e.hora + ' · ' : '') + (e.titulo || ''))}" style="border-left:3px solid ${evColor(e.tipo)};${e.done ? 'opacity:.5;text-decoration:line-through' : ''}">${e.venceISO === iso && e.fechaISO !== iso ? '<b>Vence:</b> ' : ''}${e.hora ? `<b>${escape(e.hora)}</b> ` : ''}${escape(e.titulo || '')}</div>`).join("");
     const more = evs.length > 3 ? `<div class="cal-more">+${evs.length - 3} más</div>` : "";
     cells += `<div class="cal-cell${isToday ? ' cal-today' : ''}" data-day="${iso}">
       <div class="cal-dnum">${d}</div>${chips}${more}</div>`;
@@ -8933,7 +9005,7 @@ function paintCalendario() {
   const prox = evEntre(today, limitISO).slice(0, 25);
   const proxRows = prox.map(e => `<div class="ev-row" style="border-left:3px solid ${evColor(e.tipo)}">
       <div style="flex:1;min-width:0">
-        <div style="font-size:12px;color:var(--muted)">${escape(fmtFecha(e.fechaISO))}${e.hora ? ' · ' + escape(e.hora) : ''} · ${escape(evTipoLbl(e.tipo))}</div>
+        <div style="font-size:12px;color:var(--muted)">${escape(evPlazoTxt(e))}${e.hora ? ' · ' + escape(e.hora) : ''} · ${escape(evTipoLbl(e.tipo))}${e.habil ? ' · día hábil' : ''}</div>
         <div style="font-weight:600;${e.done ? 'opacity:.5;text-decoration:line-through' : ''}">${escape(e.titulo || '')}</div>
         ${e.cliente ? `<div style="font-size:12px;color:var(--muted)">${escape(e.cliente)}</div>` : ''}
         ${e.nota ? `<div style="font-size:12px;color:var(--muted)">${escape(e.nota)}</div>` : ''}
@@ -9034,7 +9106,15 @@ function openEventoModal(e, fechaDefault) {
     <div class="field"><label>Tipo</label><select id="ev_tipo">${EV_TIPOS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
     <div class="grid2">
       <div class="field"><label>¿Se repite?</label><select id="ev_repite">${EV_REPITE.map(([k, l]) => `<option value="${k}" ${e && (e.repite || "") === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-      <div class="field" id="ev_hasta_box" style="${e && e.repite ? "" : "display:none"}"><label>Hasta (opcional)</label><input id="ev_hasta" type="date" value="${e ? escape(e.repiteHasta || "") : ""}"></div>
+      <div class="field" id="ev_hasta_box" style="${e && e.repite ? "" : "display:none"}"><label>Repetir hasta (opcional)</label><input id="ev_hasta" type="date" value="${e ? escape(e.repiteHasta || "") : ""}"></div>
+    </div>
+    <div class="field"><label>Plazo hasta (opcional)</label><input id="ev_plazo" type="date" value="${e && e.plazoDias > 0 && e.fechaISO ? evMasDias(e.fechaISO, e.plazoDias) : ""}">
+      <div class="note" style="margin:4px 0 0">Si la tarea se puede hacer en varios días (ej. del 1 al 5), pon aquí el último día. Si se repite, cada mes tiene el mismo plazo.</div></div>
+    <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin:0 0 10px"><input type="checkbox" id="ev_habil" ${e && e.habil ? "checked" : ""} style="width:18px;height:18px;margin:0">Si cae sábado, domingo o feriado, pasarla al siguiente día hábil</label>
+    <div class="field" style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px">
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin:0;font-weight:600"><input type="checkbox" id="ev_insistir" ${e && e.insistir ? "checked" : ""} style="width:18px;height:18px;margin:0">Avisar con una ventana hasta que se marque como hecha</label>
+      <div id="ev_insbox" style="${e && e.insistir ? "" : "display:none"}"><div class="note" style="margin:6px 0">Desde el día de inicio, la ventana sale al entrar al panel y cada 30 minutos.</div>
+      <input id="ev_txthecho" value="${e ? escape(e.textoHecho || "") : ""}" placeholder="Texto del botón (ej. Pagado, Planilla enviada)"></div>
     </div>
     <div class="field"><label>Cliente (opcional)</label><input id="ev_cliente" list="ev_clist" value="${escape(cliVal)}" placeholder="Escribe o elige de la lista de la Base de Datos" autocomplete="off"><datalist id="ev_clist">${clientesList}</datalist>
       <div class="note" id="ev_clinote" style="margin:4px 0 0">Toca el campo o escribe para ver los clientes. Si eliges uno, la tarea aparece también en su Ficha del cliente.</div></div>
@@ -9052,6 +9132,7 @@ function openEventoModal(e, fechaDefault) {
   bg.querySelector("#ev_tipo").value = e ? (e.tipo || "tarea") : "tarea";
   bg.querySelector("#ev_repite").onchange = function () { bg.querySelector("#ev_hasta_box").style.display = this.value ? "" : "none"; };
   bg.querySelector("#ev_asig_chk").onchange = function () { bg.querySelector("#ev_asig").style.display = this.checked ? "" : "none"; };
+  bg.querySelector("#ev_insistir").onchange = function () { bg.querySelector("#ev_insbox").style.display = this.checked ? "" : "none"; };
   // La lista de usuarios se carga si todavía no se abrió la pestaña Usuarios
   const pintarAsig = () => { const sel = bg.querySelector("#ev_asig"); if (!sel) return; const cur = sel.value || (e && e.asignadoUid) || "";
     sel.innerHTML = '<option value="">— elegir a quién —</option>' + evAsignables().map(u => `<option value="${escape(u.uid)}" ${cur === u.uid ? "selected" : ""}>${escape(u.name || u.email)}${u.role ? " · " + escape(ROLE_LABELS[u.role] || u.role) : ""}</option>`).join(""); };
@@ -9071,7 +9152,12 @@ function openEventoModal(e, fechaDefault) {
     const conAsig = bg.querySelector("#ev_asig_chk").checked, asigUid = conAsig ? bg.querySelector("#ev_asig").value : "";
     if (conAsig && !asigUid) { m.className = "msg err"; m.textContent = "Elige a quién asignar la tarea (o quita el check)."; return; }
     const au = asigUid ? (USERS.find(u => u.uid === asigUid) || {}) : null;
+    const plazo = bg.querySelector("#ev_plazo").value;
+    if (plazo && plazo < fecha) { m.className = "msg err"; m.textContent = "El plazo no puede ser antes de la fecha."; return; }
+    const plazoDias = plazo ? Math.round((evDiaDe(plazo) - evDiaDe(fecha)) / 86400000) : 0;
+    const insistir = bg.querySelector("#ev_insistir").checked;
     const item = {
+      plazoDias, habil: bg.querySelector("#ev_habil").checked, insistir, textoHecho: insistir ? bg.querySelector("#ev_txthecho").value.trim() : "",
       titulo, fechaISO: fecha, hora: bg.querySelector("#ev_hora").value || "",
       tipo: bg.querySelector("#ev_tipo").value, cliente: cli.nombre, clienteNit: cli.nit, clienteBdId: cli.bdId,
       nota: bg.querySelector("#ev_nota").value.trim(), updatedAt: serverTimestamp(),
@@ -9848,8 +9934,31 @@ const AV_REPETIR_MS = 5 * 60000;
 function avRecibe(t) { return !!(ME && AVISOS_CFG[t] && AVISOS_CFG[t][ME.uid]); }
 function avFechaHora(iso) { if (!iso) return ""; const d = new Date(iso); if (isNaN(d)) return String(iso); const p = n => String(n).padStart(2, "0"); return p(d.getDate()) + "/" + p(d.getMonth() + 1) + "/" + d.getFullYear() + " " + p(d.getHours()) + ":" + p(d.getMinutes()); }
 function avBs(n) { return "Bs " + (Number(n) || 0).toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+// v196 · Tareas del calendario con «Avisar hasta que se marque como hecha»: ventana al entrar y cada 30 min mientras sigan pendientes.
+// Si está asignada a alguien, solo le sale a esa persona. Antes de volver a mostrarla se recargan los eventos (otro pudo marcarla).
+const AV_CAL = { ini: false, cerradoMs: 0 };
+function avCalLista() { return evPorAtender(0).filter(e => e.insistir && (!e.asignadoUid || (ME && e.asignadoUid === ME.uid))); }
+async function avCalRevisar(recargar) {
+  if (document.hidden || el("av_cal") || Date.now() - AV_CAL.cerradoMs < 30 * 60000) return;
+  if (recargar || !evLoaded) { if (evLoaded && !avCalLista().length) return; await evLoad(); }
+  if (avCalLista().length) avCalMostrar();
+}
+function avCalMostrar() {
+  const L = avCalLista();
+  if (!L.length) { const w = el("av_cal"); if (w) w.remove(); return; }
+  const bg = avVentana("av_cal", `<div style="padding:18px 20px">
+    <div style="display:flex;gap:10px;align-items:flex-start"><div style="font-size:30px;line-height:1">📅</div><div style="flex:1"><h3 style="margin:0;color:#0B2B26">${L.length === 1 ? "Hay 1 tarea del calendario por hacer" : "Hay " + L.length + " tareas del calendario por hacer"}</h3>
+      <p style="margin:4px 0 0;font-size:13px;color:#163832">Esta ventana vuelve a salir cada 30 minutos hasta que se marquen como hechas.</p></div></div>
+    <div style="margin-top:12px">${L.map(e => { const [t, c] = evEstado(e); return `<div style="display:flex;gap:10px;align-items:center;border:1px solid #DAF1DE;border-left:4px solid ${c};border-radius:9px;padding:9px 11px;margin-bottom:7px">
+      <div style="flex:1;min-width:0"><div style="font-weight:700">${escape(e.titulo || "")}</div><div style="font-size:12px;color:#163832"><b style="color:${c}">${escape(t)}</b> · ${escape(evPlazoTxt(e))}</div>${e.nota ? `<div style="font-size:12px;color:#163832;margin-top:2px">${escape(e.nota)}</div>` : ""}</div>
+      <button class="btn avc-ok" data-id="${e.id}" data-occ="${e._occ || ""}" style="flex-shrink:0;background:#2E7D5B;border-color:#2E7D5B;color:#fff">✓ ${escape(e.textoHecho || "Hecho")}</button></div>`; }).join("")}</div>
+    <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn sec" id="av_cal_x" style="border:1px solid #8EB69B">Recordar en 30 min</button></div></div>`);
+  bg.querySelector("#av_cal_x").onclick = () => { AV_CAL.cerradoMs = Date.now(); bg.remove(); };
+  bg.querySelectorAll(".avc-ok").forEach(b => b.onclick = () => { b.disabled = true; evTerminar(b.dataset.id, true, b.dataset.occ || undefined); });
+}
 function avIniciar() {
   if (!ME) return;
+  if (!AV_CAL.ini) { AV_CAL.ini = true; setTimeout(() => avCalRevisar(false).catch(() => {}), 3000); setInterval(() => avCalRevisar(true).catch(() => {}), 5 * 60000); }
   if (avRecibe("revision") && !AVE.revIni) {
     AVE.revIni = true;
     onSnapshot(query(collection(db, "recepciones"), where("pasarela.estado", "==", "revision")), q => {
