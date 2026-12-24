@@ -2240,6 +2240,8 @@ async function bdLog(e) {
   try {
     const entry = { fechaISO: new Date().toISOString(), accion: e.accion || "", nombre: e.nombre || "", estadoAnterior: e.estadoAnterior || "", estadoNuevo: e.estadoNuevo || "", detalle: e.detalle || "", porUid: (ME && ME.uid) || "", porNombre: (ME && (ME.name || ME.email)) || "", createdAt: serverTimestamp() };
     await setDoc(doc(collection(db, "bdlog")), entry);
+    // v200: si se reactivó un cliente, sus facturas desistidas vuelven solas a la lista para emitir
+    if (entry.accion === "cambio_estado" && yfEsReactivacion(entry)) setTimeout(() => yfAlReactivar(entry.nombre).catch(er => console.warn("Desistidas:", er)), 8000);
   } catch (err) {}
 }
 function esBaja(estado) { return /inactiv|negra|suspend|baja/i.test(String(estado || "").normalize("NFD").replace(/[̀-ͯ]/g, "")); }
@@ -8417,6 +8419,7 @@ async function yfCargar(forzar) {
       const deHoja = x.origen === "hojaControl";   // semanas que deben factura según la hoja CONTROL, sin pago registrado
       l.forEach(h => { if (deHoja || yfSinFactura(h[6])) agregar(h[2], h[3], "", h[0], h[4], deHoja ? "hoja" : "retenido", { rango: h[1] || "", fechaPago: deHoja ? "" : (x.fecha || ""), uid: yfUid(h[2]), mesCarga: deHoja ? "" : mesDeTs(x.fecha) }); }); });
     filas.sort((a, b) => yfNorm(a.nombre).localeCompare(yfNorm(b.nombre)) || yfSemN(a.semana) - yfSemN(b.semana));
+    try { await yfVolverReactivados(filas); } catch (e) { console.warn("Desistidas de reactivados:", e); }
     YF.filas = filas; YF.at = Date.now(); YF.err = "";
     return filas;
   })();
@@ -8665,7 +8668,7 @@ function yfDesistidasHTML(l, canEd, fmtF) {
   const g = {}; l.forEach(x => (g[x.id] = g[x.id] || { id: x.id, nombre: x.nombre, l: [] }).l.push(x));
   const rep = l.filter(x => x.emi && x.emi.reportadoYango).length;
   return `<details style="margin:0 0 12px;border:1px solid var(--line);border-radius:10px;padding:8px 12px"><summary style="cursor:pointer;font-weight:600">🚫 Desistidas: ${l.length} facturas de ${Object.keys(g).length} clientes${rep ? ` · ${rep} ya reportadas a Yango` : ""}</summary>
-    <p class="note" style="margin:8px 0">CONTAX dejó de intentar emitirlas. En enero, los que no nos dejaron trabajar se reportan a Yango con «📤 Reportar a Yango» (descarga la lista y los marca como reportados).</p>
+    <p class="note" style="margin:8px 0">CONTAX dejó de intentar emitirlas. Salen de aquí solas cuando la semana ya tiene factura en CONTROL o cuando el cliente se reactiva y tiene pagado ese mes (vuelven a la lista para emitir). En enero, los que no nos dejaron trabajar se reportan a Yango con «📤 Reportar a Yango» (descarga la lista y los marca como reportados).</p>
     ${canEd ? `<div style="display:flex;gap:8px;margin:0 0 8px"><button class="btn" id="yf_repY" style="background:#B4453C;border-color:#B4453C;padding:6px 12px">📤 Reportar a Yango (marcados)</button></div>` : ""}
     <div style="overflow:auto;max-height:360px"><table style="font-size:12.5px"><thead><tr>${canEd ? '<th><input type="checkbox" id="yf_dsAll"></th>' : ""}<th>Repartidor</th><th>Semanas</th><th>Motivo</th><th>Quién / cuándo</th><th></th></tr></thead><tbody>
     ${Object.values(g).map(G => { const e = G.l[0].emi || {}; return `<tr>${canEd ? `<td><input type="checkbox" class="yf-ds" value="${escape(G.id)}"></td>` : ""}<td><b>${escape(G.nombre || "—")}</b><div style="color:var(--muted)">ID ${escape(G.id)}</div></td>
@@ -8715,12 +8718,45 @@ function yfDesistir(clave) {
 async function yfDesistidaVolver(id) {
   const l = (YF.filas || []).filter(x => x.id === id && x.desistida && x.emi && x.emi._id); if (!l.length) return;
   if (!confirm("¿Volver a poner en la lista para emitir las " + l.length + " facturas de " + (l[0].nombre || id) + "?")) return;
-  await yfConectar();
-  const quien = String(auth.currentUser.email || ""), fechaISO = new Date().toISOString();
-  for (const x of l) { const up = { estado: "comentario", desistida: false, motivo: "", comentario: "Volvió a la lista para emitir", por: quien, fecha: serverTimestamp(), fechaISO, historial: (x.emi.historial || []).concat([{ motivo: "Volvió a la lista", comentario: "", por: quien, fechaISO }]).slice(-20) };
-    await setDoc(doc(YF.db, "emisionContax", x.emi._id), up, { merge: true }); Object.assign(x.emi, up); x.desistida = false; x.estado = "porEmitir"; }
-  try { await setDoc(doc(collection(db, "bdlog")), { fechaISO, accion: "factura_yango_desistida_vuelve", nombre: l[0].nombre, detalle: l.map(x => x.semana).join(", "), porUid: auth.currentUser.uid, porNombre: (ME && ME.name) || quien }); } catch (e) {}
+  await yfVolverLista(l, "Volvió a la lista para emitir");
   paintFacturacion();
+}
+// Quita la marca de desistida: la semana vuelve a «Por emitir» en el Panel, CONTROL y el Portal
+async function yfVolverLista(l, comentario) {
+  await yfConectar();
+  const quien = String(auth.currentUser.email || ""), fechaISO = new Date().toISOString(), hechas = [];
+  for (const x of l) { const up = { estado: "comentario", desistida: false, motivo: "", comentario, por: quien, fecha: serverTimestamp(), fechaISO, historial: (x.emi.historial || []).concat([{ motivo: "Volvió a la lista", comentario: comentario === "Volvió a la lista para emitir" ? "" : comentario, por: quien, fechaISO }]).slice(-20) };
+    await setDoc(doc(YF.db, "emisionContax", x.emi._id), up, { merge: true }); Object.assign(x.emi, up, { fecha: null }); x.desistida = false; if (!x.f) x.estado = "porEmitir"; hechas.push(x); }
+  const g = {}; hechas.forEach(x => (g[x.id] = g[x.id] || []).push(x));
+  for (const k of Object.keys(g)) try { await setDoc(doc(collection(db, "bdlog")), { fechaISO, accion: "factura_yango_desistida_vuelve", nombre: g[k][0].nombre, detalle: g[k].map(x => x.semana).join(", ") + (comentario === "Volvió a la lista para emitir" ? "" : " · " + comentario), porUid: auth.currentUser.uid, porNombre: (ME && ME.name) || quien }); } catch (e) {}
+}
+// v200 · Si el cliente se reactivó DESPUÉS de desistir, sus desistidas sin factura y cubiertas por un pago vuelven solas a la lista.
+// La fecha de reactivación sale de bdlog («cambio_estado» a ACTIVO), que anotan el Panel y también la pasarela.
+const yfEsReactivacion = h => yfNorm(h.estadoNuevo).trim() === "ACTIVO" && !!String(h.estadoAnterior || "").trim() && yfNorm(h.estadoAnterior).trim() !== "ACTIVO";
+// Cuáles vuelven (sin leer ni guardar nada): filas de la lista + registros de bdlog
+function yfQueVuelven(filas, logs) {
+  const nom = t => yfNorm(t).replace(/\s+/g, " ").trim(), ult = {};
+  logs.filter(yfEsReactivacion).forEach(h => { const k = nom(h.nombre), f = String(h.fechaISO || ""); if (k && (!ult[k] || ult[k] < f)) ult[k] = f; });
+  return filas.filter(x => yfPuedeVolver(x)).map(x => ({ x, f: [bdV(x.cli, "nombre"), bdV(x.cli, "razon")].map(t => ult[nom(t)] || "").sort().pop() }))
+    .filter(o => o.f && o.f > String(o.x.emi.fechaISO));
+}
+const yfPuedeVolver = x => !!(x.desistida && !x.tiene && x.cliActivo && x.cubierta && !YF.sinCob && x.emi && x.emi._id && x.emi.fechaISO);
+async function yfVolverReactivados(filas) {
+  if (YF.sinEmi || !canEditClientes()) return;
+  const c = filas.filter(yfPuedeVolver); if (!c.length) return;
+  const nombres = [...new Set(c.flatMap(x => [bdV(x.cli, "nombre"), bdV(x.cli, "razon")]).map(t => String(t || "")).filter(Boolean))], logs = [];
+  for (let i = 0; i < nombres.length; i += 30) (await getDocs(query(collection(db, "bdlog"), where("nombre", "in", nombres.slice(i, i + 30))))).forEach(d => { if (d.data().accion === "cambio_estado") logs.push(d.data()); });
+  const porFecha = {}; yfQueVuelven(filas, logs).forEach(o => { const f = new Date(Date.parse(o.f) - 4 * 3600e3).toISOString().slice(0, 10).split("-").reverse().join("/"); (porFecha[f] = porFecha[f] || []).push(o.x); });
+  for (const f of Object.keys(porFecha)) await yfVolverLista(porFecha[f], "Volvió sola a la lista: el cliente se reactivó el " + f);
+}
+// Al reactivar a alguien en el Panel: si parece tener desistidas (pocos documentos) se relee la lista en segundo plano, sin esperar a que abran Facturación
+async function yfAlReactivar(nombre) {
+  if (!canEditClientes()) return;
+  await yfConectar();
+  const p = new Set(yfPal(nombre)), q = await getDocs(query(collection(YF.db, "emisionContax"), where("desistida", "==", true)));
+  if (!q.docs.some(d => yfPal(d.data().nombre).filter(w => p.has(w)).length >= 2)) return;
+  await yfCargar(true);
+  if (el("yf_caja") && !document.querySelector("#yd_ok")) paintFacturacion();
 }
 async function yfReportarYango(ids) {
   const l = (YF.filas || []).filter(x => ids.includes(x.id) && x.desistida && x.emi && x.emi._id);
