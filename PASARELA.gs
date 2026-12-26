@@ -3202,7 +3202,7 @@ function tgIA_(m, yo, pregunta, grupo) {
   hist = msgs.concat([{ role: "assistant", content: r.texto }]).slice(-8);
   var s = JSON.stringify(hist); while (s.length > 90000 && hist.length > 2) { hist = hist.slice(2); s = JSON.stringify(hist); }
   try { cache.put(kH, s, 3600); } catch (e) {}
-  responder(tgIAHtml_(r.texto) + "\n\n<i>🤖 " + r.ia + "</i>");
+  responder(tgIAHtml_(r.texto) + "\n\n<i>— Asistente CONTAX</i>");   // la IA que respondió (r.ia) no se muestra
 }
 // Pregunta a DeepSeek y, si falla, a Gemini. Se turnan: cada pregunta empieza por la otra.
 function tgIAPreguntar_(system, msgs) {
