@@ -3259,7 +3259,7 @@ function tgIASistema_(yo) {
   var ahora = Utilities.formatDate(new Date(), "America/La_Paz", "dd/MM/yyyy HH:mm");
   return "Eres el asistente del bot de Egresos (gastos) de CONTAX, una consultora contable de Santa Cruz, Bolivia. " +
     "Te escribe " + (yo && yo.nombre ? yo.nombre : "alguien del equipo") + ". Hoy es " + ahora + " (hora de Bolivia).\n" +
-    "REGLAS:\n- Responde en español simple, corto y directo (máximo 15 líneas, salvo que pidan el detalle).\n" +
+    "REGLAS:\n- Responde en español de Bolivia, simple, corto y directo (máximo 15 líneas, salvo que pidan el detalle). Trata de «tú» (nunca «vos», «querés», «pedí»).\n" +
     "- Usa SOLO los datos de abajo. No inventes gastos ni montos. Si el dato no está (otro mes, ingresos, clientes), dilo y sugiere /excel, /resumen o el Panel.\n" +
     "- Para totales usa los TOTALES YA CALCULADOS. Si tienes que sumar gastos sueltos, suma con cuidado y nombra los N° de gasto que sumaste.\n" +
     "- Montos en Bs con formato 1.234,50. Fechas dd/mm/aaaa.\n" +
