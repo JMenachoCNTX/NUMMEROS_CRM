@@ -3367,11 +3367,32 @@ function tgDiarioSiToca_() {
   p.setProperty("TG_DIARIO", hoy);
   var per = tgUsuarios_().permitidos || {};
   if (!Object.keys(per).some(function (id) { return per[id] && per[id].avisos && per[id].avisos.diario; })) return;
+  tgAvisar_("diario", tgDiarioTexto_(hoy));
+}
+/* Prueba desde el editor: arma el resumen de ayer y lo muestra en el registro, sin mandarlo */
+function tgDiarioProbar() { console.log(tgDiarioTexto_(Utilities.formatDate(new Date(), "America/La_Paz", "yyyy-MM-dd"))); }
+function tgDiarioTexto_(hoy) {
   var fin = new Date(hoy + "T04:00:00Z"), ini = new Date(fin.getTime() - 86400000);   // ayer 00:00 a 24:00 hora Bolivia
   var rango = [["fechaISO", "GREATER_THAN_OR_EQUAL", ini.toISOString()], ["fechaISO", "LESS_THAN", fin.toISOString()]];
   var recs = fsQuery_("recepciones", rango, 1000).map(function (x) { return x.data; }).filter(function (r) { return !r.eliminado; });
   var pas = recs.filter(function (r) { return r.origen === "pasarela" || r.atencion === "PASARELA"; });
   var ing = recs.reduce(function (s, r) { return s + (r.tipoPago === "DEUDOR" ? 0 : Number(r.importe) || 0); }, 0);
+  // Recepciones por importe (20, 30, 50, 60 y otros)
+  var porImp = {}, deud = 0;
+  recs.forEach(function (r) {
+    if (r.tipoPago === "DEUDOR") { deud++; return; }
+    var v = Math.round((Number(r.importe) || 0) * 100) / 100, k = [20, 30, 50, 60].indexOf(v) >= 0 ? String(v) : "otros";
+    porImp[k] = porImp[k] || { n: 0, bs: 0, det: {} }; porImp[k].n++; porImp[k].bs += v;
+    if (k === "otros") porImp[k].det[v] = (porImp[k].det[v] || 0) + 1;
+  });
+  var impTxt = ["20", "30", "50", "60", "otros"].map(function (k) {
+    var x = porImp[k] || { n: 0, bs: 0, det: {} };
+    if (k === "otros") {
+      var det = Object.keys(x.det).map(Number).sort(function (m, n) { return m - n; }).map(function (v) { return x.det[v] + " de Bs " + pasFmt_(v); }).join(", ");
+      return "\n   • Otros importes: <b>" + x.n + "</b> · Bs " + pasFmt_(x.bs) + (det ? "  <i>(" + det + ")</i>" : "");
+    }
+    return "\n   • De Bs " + k + ": <b>" + x.n + "</b> · Bs " + pasFmt_(x.bs);
+  }).join("") + (deud ? "\n   • Deudores (sin cobro): <b>" + deud + "</b>" : "");
   var egs = fsQuery_("egresos", rango, 1000).map(function (x) { return x.data; });
   var gas = egs.reduce(function (s, e) { return s + (Number(e.importe) || 0); }, 0);
   var rev = fsCount_("recepciones", [["pasarela.estado", "EQUAL", "revision"]]);
@@ -3379,10 +3400,10 @@ function tgDiarioSiToca_() {
   var egRev = fsCount_("egresos", [["porRevisar", "EQUAL", true]]);
   var cob = fsCount_("tgCobros", [["estado", "EQUAL", "pendiente"]]);
   var ayer = Utilities.formatDate(ini, "America/La_Paz", "dd/MM/yyyy");
-  tgAvisar_("diario", "☀️ <b>Buenos días. Resumen de ayer (" + ayer + ")</b>\n\n" +
-    "📥 Recepciones: <b>" + recs.length + "</b> · Bs " + pasFmt_(ing) + (pas.length ? "  (" + pas.length + " por la pasarela)" : "") +
-    "\n📤 Gastos: <b>" + egs.length + "</b> · Bs " + pasFmt_(gas) +
-    "\n\n<b>Pendientes hoy</b>\n🔎 Pagos en revisión: " + rev + "\n💸 Retiros de billetera: " + ret + "\n🧾 Gastos por revisar: " + egRev + "\n📥 Cobros de Telegram por registrar: " + cob);
+  return ("☀️ <b>Buenos días. Resumen de ayer (" + ayer + ")</b>\n\n" +
+    "📥 Recepciones: <b>" + recs.length + "</b> · Bs " + pasFmt_(ing) + (pas.length ? "  (" + pas.length + " por la pasarela)" : "") + impTxt +
+    "\n\n📤 Gastos: <b>" + egs.length + "</b> · Bs " + pasFmt_(gas) +
+    "\n\n<b>Pendientes hoy</b>\n🔎 Pagos en revisión: " + rev + "\n💸 Retiros de billetera: " + ret + "\n🧾 Gastos del bot sin marcar «✓ Revisado» en el Panel: " + egRev + "\n📥 Cobros de Telegram por registrar: " + cob);
 }
 // ---------- Panel → Configuración → Bot de Telegram (solo Admin) ----------
 function admTelegram_(d) {
