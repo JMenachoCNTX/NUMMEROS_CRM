@@ -366,6 +366,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
   - **/excel [mm/aaaa]** (`tgExcel_`, `tgExcelArmar_`, `tgXlsx_`): arma un .xlsx a mano (XML + `Utilities.zip`, sin SpreadsheetApp ni permisos nuevos) con hoja «Gastos AAAA-MM» (detalle, fecha real, filtro, total con SUBTOTAL) y hoja «Por cuenta», y lo manda con `sendDocument`. Prueba sin enviar: `tgExcelProbar()` (18/12/2026: 10 gastos, Bs 4.251, OK).
   - Menú de comandos de Telegram con /excel, /cuentas y /nuevacuenta (`TG_CMDS` = "3").
   - **Pendientes pedidos por Jhonny (18/12/2026):** límites por cuenta contable con aviso al pasarlos (necesita cuentas y montos) y recordatorio de gastos fijos del mes (necesita la lista y el día de pago de cada uno).
+- **Puente 84 (26/12/2026) · resumen diario del bot de Egresos:** las recepciones de ayer se cuentan por importe (Bs 20, 30, 50, 60 y «otros importes» con el detalle; deudores aparte). El texto lo arma `tgDiarioTexto_(hoy)`; `tgDiarioProbar()` lo muestra en el registro sin mandarlo. «Gastos por revisar» = egresos del bot con `porRevisar: true` (se quitan con «✓ Revisado» en Panel → Egresos). Pegado en el editor (antes = commit del puente 83).
 - Puente 79 (15/12/2026): el recordatorio del bot de Telegram (`tgcRecordatorios_`, 3 días y 1 día antes) usa `pasDiaHabil_`/`pasFeriados_`, las mismas reglas de días hábiles, y la IA de la pasarela conoce la regla. Respaldo del 78: `respaldo-puente-78-2026-12-15.gs`.
 
 ### v182 · Declaraciones más ordenada (15/12/2026)
