@@ -2963,7 +2963,7 @@ function tgCrear_(chat, yo, e) {
     compBanco: e.compBanco || "", compDepositante: e.compDepositante || "", compNroOperacion: e.compNroOperacion || "", compFecha: e.compFecha || "",
     compUrl: e.compUrl || "", proveedor: e.proveedor || "", nroFactura: e.nroFactura || "",
     cuentaOrigen: e.cuentaOrigen || "", origenLeido: e.origenLeido || {}, origenPendiente: !e.cuentaOrigen,
-    origen: "telegram", porRevisar: true, registradoPorUid: "telegram", registradoPorNombre: (yo.nombre || "") + " (Telegram)"
+    origen: "telegram", porRevisar: false, revisadoPor: (yo.nombre || "") + " (al subirlo por Telegram)", revisadoISO: new Date().toISOString(), registradoPorUid: "telegram", registradoPorNombre: (yo.nombre || "") + " (Telegram)"
   };
   if (rep.length) {
     eg.posibleRepetido = rep.map(function (x) { return x.nroGasto; });
@@ -3155,7 +3155,6 @@ function tgResumen_(chat, arg) {
   var txt = "📊 <b>Gastos de " + nomMes(cur) + "</b>\nTotal: <b>Bs " + pasFmt_(a.t) + "</b> en " + a.n + " gastos" + dif(a.t, b.t) +
     "\n" + nomMes(prev) + ": Bs " + pasFmt_(b.t) + " en " + b.n + " gastos\n\n" +
     (a.n ? "<b>Por cuenta contable</b>\n" + lineas(a.porC, b.porC) + "\n\n<b>Por cuenta de origen</b>\n" + lineas(a.porO) : "Todavía no hay gastos este mes.") +
-    (a.rev ? "\n\n🔎 " + a.rev + " gasto(s) por revisar en Panel → Egresos." : "") +
     "\n\n<i>Otro mes: /resumen 11/2026</i>";
   tgEnviar_(chat, txt);
 }
@@ -3369,6 +3368,15 @@ function tgDiarioSiToca_() {
   if (!Object.keys(per).some(function (id) { return per[id] && per[id].avisos && per[id].avisos.diario; })) return;
   tgAvisar_("diario", tgDiarioTexto_(hoy));
 }
+/* Una sola vez (26/12/2026): los gastos del bot que quedaron «Por revisar» pasan a revisados (los revisó quien los subió) */
+function tgMarcarRevisados() {
+  var l = fsQuery_("egresos", [["porRevisar", "EQUAL", true]], 500), n = 0;
+  l.forEach(function (x) {
+    if (x.data.origen !== "telegram") return;
+    fsUpsert_("egresos/" + x.id, { porRevisar: false, revisadoPor: (x.data.atencion || "") + " (al subirlo por Telegram)", revisadoISO: new Date().toISOString() }); n++;
+  });
+  console.log("Marcados como revisados: " + n + " de " + l.length);
+}
 /* Prueba desde el editor: arma el resumen de ayer y lo muestra en el registro, sin mandarlo */
 function tgDiarioProbar() { console.log(tgDiarioTexto_(Utilities.formatDate(new Date(), "America/La_Paz", "yyyy-MM-dd"))); }
 function tgDiarioTexto_(hoy) {
@@ -3397,13 +3405,12 @@ function tgDiarioTexto_(hoy) {
   var gas = egs.reduce(function (s, e) { return s + (Number(e.importe) || 0); }, 0);
   var rev = fsCount_("recepciones", [["pasarela.estado", "EQUAL", "revision"]]);
   var ret = fsCount_("retiros", [["estado", "EQUAL", "pendiente"]]);
-  var egRev = fsCount_("egresos", [["porRevisar", "EQUAL", true]]);
   var cob = fsCount_("tgCobros", [["estado", "EQUAL", "pendiente"]]);
   var ayer = Utilities.formatDate(ini, "America/La_Paz", "dd/MM/yyyy");
   return ("☀️ <b>Buenos días. Resumen de ayer (" + ayer + ")</b>\n\n" +
     "📥 Recepciones: <b>" + recs.length + "</b> · Bs " + pasFmt_(ing) + (pas.length ? "  (" + pas.length + " por la pasarela)" : "") + impTxt +
     "\n\n📤 Gastos: <b>" + egs.length + "</b> · Bs " + pasFmt_(gas) +
-    "\n\n<b>Pendientes hoy</b>\n🔎 Pagos en revisión: " + rev + "\n💸 Retiros de billetera: " + ret + "\n🧾 Gastos del bot sin marcar «✓ Revisado» en el Panel: " + egRev + "\n📥 Cobros de Telegram por registrar: " + cob);
+    "\n\n<b>Pendientes hoy</b>\n🔎 Pagos en revisión: " + rev + "\n💸 Retiros de billetera: " + ret + "\n📥 Cobros de Telegram por registrar: " + cob);
 }
 // ---------- Panel → Configuración → Bot de Telegram (solo Admin) ----------
 function admTelegram_(d) {
