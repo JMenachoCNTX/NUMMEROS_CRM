@@ -2769,7 +2769,8 @@ var TG_AYUDA = "🧾 <b>Bot de CONTAX</b>\n\n" +
   "• /cuentas · lista de cuentas contables. /nuevacuenta NOMBRE · crea una. En cada gasto, «➕ Nueva cuenta» la crea y la asigna.\n" +
   "• /excel · te mando en Excel los gastos del mes (otro mes: <code>/excel 11/2026</code>).\n" +
   "• Si un gasto se parece a otro ya anotado (mismo monto y proveedor o detalle en pocos días), te aviso para que lo anules si está repetido.\n\n" +
-  "En un grupo: <code>gasto 35 taxi</code> y <code>/buscar …</code>.";
+  "• 🤖 <b>Pregúntale a la IA</b> sobre los gastos: <code>/ia ¿cuánto gastamos en taxi este mes?</code> (en privado basta con escribir la pregunta).\n\n" +
+  "En un grupo: <code>gasto 35 taxi</code>, <code>/buscar …</code> y, para la IA, <code>/ia …</code>, mencionar al bot o responder a su mensaje.";
 // Activador de tiempo (cada minuto): lee los mensajes nuevos del bot y los atiende
 function tgRevisar() {
   var token = tgToken_(), tokenC = tgProps_().getProperty("TGC_TOKEN"); if (!token && !tokenC) return;
@@ -2780,7 +2781,7 @@ function tgRevisar() {
     try { tgcRecordatorios_(); } catch (e) { console.error(e); }
     if (!token) return;
     var p = tgProps_(), offset = Number(p.getProperty("TG_OFFSET") || 0);
-    if (p.getProperty("TG_CMDS") !== "3") { tgComandos_(token); p.setProperty("TG_CMDS", "3"); }
+    if (p.getProperty("TG_CMDS") !== "4") { tgComandos_(token); p.setProperty("TG_CMDS", "4"); }
     var r = tgApi_("getUpdates", { offset: offset, timeout: 0, allowed_updates: ["message", "callback_query"] }, token);
     (r.result || []).forEach(function (u) {
       p.setProperty("TG_OFFSET", String(u.update_id + 1));   // aunque falle, no se vuelve a procesar
@@ -2797,6 +2798,7 @@ function tgComandos_(token) {
     { command: "cuentas", description: "Lista de cuentas contables" },
     { command: "nuevacuenta", description: "Crear una cuenta contable" },
     { command: "cobro", description: "Registrar el comprobante de un cobro" },
+    { command: "ia", description: "Preguntarle a la IA sobre los gastos" },
     { command: "buscar", description: "Buscar un cliente por nombre o NIT" },
     { command: "ayuda", description: "Cómo usar el bot" }] }, token);
 }
@@ -2851,6 +2853,14 @@ function tgMensaje_(m) {
       return tgCuentaParaGasto_(chat, yo, pc[1], texto);
     }
   }
+  // Puente 86: preguntas con IA (en el grupo: /ia, mencionar al bot o responder a su mensaje)
+  var esIA = cmd === "ia" || cmd === "pregunta";
+  if (!esIA && grupo && texto && !cmd && !m.photo && !m.document && !/^gasto\b/i.test(texto)) {
+    var botU = String(tgProps_().getProperty("TG_BOT") || "").toLowerCase(), crudo = String(m.text || m.caption || "").toLowerCase();
+    var rm = m.reply_to_message, rf = rm && rm.from;
+    if ((botU && crudo.indexOf("@" + botU) >= 0) || (rf && rf.is_bot && (!botU || String(rf.username || "").toLowerCase() === botU))) esIA = true;
+  }
+  if (esIA) return tgIA_(m, yo, cmd ? arg : texto, grupo);
   if (cmd === "resumen") return tgResumen_(chat, arg);
   if (cmd === "excel") return tgExcel_(chat, arg);
   if (cmd === "buscar" || cmd === "cliente") return arg ? tgBuscar_(chat, arg) : tgEnviar_(chat, "Escribe el nombre o el NIT, ej. <code>/buscar juan perez</code>");
@@ -2871,6 +2881,7 @@ function tgMensaje_(m) {
   }
   if (!texto) { tgEnviar_(chat, TG_AYUDA); return; }
   if (/^\s*(?:bs\.?\s*)?\d+(?:[.,]\d{1,2})?\s+\S/i.test(texto) && !/^\d{5,}\s*$/.test(texto)) return tgGastoTexto_(chat, yo, texto, false);
+  if (tgEsPregunta_(texto)) return tgIA_(m, yo, texto, false);
   return tgBuscar_(chat, texto);
 }
 function tgGastoTexto_(chat, yo, texto, enGrupo) {
@@ -3157,6 +3168,118 @@ function tgResumen_(chat, arg) {
     (a.n ? "<b>Por cuenta contable</b>\n" + lineas(a.porC, b.porC) + "\n\n<b>Por cuenta de origen</b>\n" + lineas(a.porO) : "Todavía no hay gastos este mes.") +
     "\n\n<i>Otro mes: /resumen 11/2026</i>";
   tgEnviar_(chat, txt);
+}
+
+// ---------- Puente 86 · Preguntas con IA en el bot de Egresos ----------
+// Privado: /ia …, o escribir una pregunta («¿cuánto…?», «qué…», «compara…»). Grupo: /ia …, mencionar al bot
+// o responder a un mensaje del bot. Usa las claves de IA del Panel (config/app): primero DeepSeek y, si no
+// responde, Gemini (y al revés). Solo lee los gastos; no registra ni cambia nada.
+var TG_IA_MAX_HORA = 40;     // preguntas por hora en cada chat
+var TG_IA_MESES = 4;         // meses de gastos que ve la IA (el actual y los 3 anteriores)
+function tgEsPregunta_(t) {
+  return /\?/.test(t) || /^\s*(cu[aá]nt|qu[eé]\b|cu[aá]l|c[oó]mo|d[oó]nde|qui[eé]n|por ?qu[eé]|cu[aá]ndo|dame|dime|mu[eé]strame|muestra|compar|lista|explica|resum|hay\b|en qu[eé]|analiza)/i.test(t);
+}
+function tgIA_(m, yo, pregunta, grupo) {
+  var chat = m.chat.id;
+  var responder = function (txt) {
+    var d = { chat_id: chat, text: txt, parse_mode: "HTML", disable_web_page_preview: true };
+    if (grupo) d.reply_to_message_id = m.message_id;
+    var r = tgApi_("sendMessage", d);
+    if (r && r.ok === false) { delete d.parse_mode; d.text = txt.replace(/<[^>]+>/g, ""); r = tgApi_("sendMessage", d); }
+    return r;
+  };
+  pregunta = String(pregunta || "").trim();
+  if (!pregunta) return responder("🤖 Hazme una pregunta sobre los gastos, ej. <code>/ia ¿cuánto gastamos en taxi este mes?</code>");
+  var cache = CacheService.getScriptCache(), kL = "tgia_n_" + chat, n = Number(cache.get(kL) || 0);
+  if (n >= TG_IA_MAX_HORA) return responder("⏳ Llegamos al límite de " + TG_IA_MAX_HORA + " preguntas por hora en este chat. Prueba en un rato.");
+  cache.put(kL, String(n + 1), 3600);
+  tgApi_("sendChatAction", { chat_id: chat, action: "typing" });
+  var kH = "tgia_h_" + chat + "_" + ((m.from || {}).id || ""), hist = [];
+  try { hist = JSON.parse(cache.get(kH) || "[]"); } catch (e) { hist = []; }
+  var msgs = hist.concat([{ role: "user", content: pregunta }]);
+  var r = tgIAPreguntar_(tgIASistema_(yo), msgs);
+  if (!r.ok) return responder("⚠️ La IA no pudo responder ahora. Prueba en unos minutos.\n<i>" + tgEsc_(String(r.error).slice(0, 300)) + "</i>");
+  hist = msgs.concat([{ role: "assistant", content: r.texto }]).slice(-8);
+  var s = JSON.stringify(hist); while (s.length > 90000 && hist.length > 2) { hist = hist.slice(2); s = JSON.stringify(hist); }
+  try { cache.put(kH, s, 3600); } catch (e) {}
+  responder(tgIAHtml_(r.texto) + "\n\n<i>🤖 " + r.ia + "</i>");
+}
+// Pregunta a DeepSeek y, si falla, a Gemini. Se turnan: cada pregunta empieza por la otra.
+function tgIAPreguntar_(system, msgs) {
+  var k = sistemaIAClaves_(), lista = [];
+  if (k.deepseek) lista.push(["DeepSeek", function () { return sistemaIADeepseek_(k.deepseek, system, msgs, 1500); }]);
+  if (k.gemini) lista.push(["Gemini", function () { return sistemaIAGemini_(k, system, msgs, null); }]);
+  if (!lista.length) return { ok: false, error: "No hay claves de IA en Panel → Configuración." };
+  var p = tgProps_(), turno = Number(p.getProperty("TG_IA_TURNO") || 0);
+  if (lista.length > 1) { if (turno % 2) lista.reverse(); p.setProperty("TG_IA_TURNO", String(turno + 1)); }
+  var errores = [];
+  for (var i = 0; i < lista.length; i++) {
+    try {
+      var t = String(lista[i][1]() || "").trim();
+      if (t) return { ok: true, texto: t, ia: lista[i][0] };
+      errores.push(lista[i][0] + ": respuesta vacía");
+    } catch (e) { errores.push(String(e && e.message || e)); }
+  }
+  return { ok: false, error: errores.join(" · ") };
+}
+// Datos de gastos para la IA (se guardan 10 min en caché para no leer Firebase en cada pregunta)
+function tgIADatos_() {
+  var cache = CacheService.getScriptCache(), c = cache.get("tgia_ctx"); if (c) return c;
+  var hoy = new Date(), cur = Utilities.formatDate(hoy, "America/La_Paz", "yyyy-MM");
+  var y = Number(cur.slice(0, 4)), mo = Number(cur.slice(5, 7)), meses = [];
+  for (var i = TG_IA_MESES - 1; i >= 0; i--) { var d = new Date(Date.UTC(y, mo - 1 - i, 1)); meses.push(Utilities.formatDate(d, "UTC", "yyyy-MM")); }
+  var desde = new Date(Date.UTC(y, mo - 1 - TG_IA_MESES, 1)).toISOString();   // un mes de margen (la fecha real puede ser anterior al registro)
+  var docs = fsQuery_("egresos", [["fechaISO", "GREATER_THAN_OR_EQUAL", desde]], 3000).map(function (x) { return x.data; })
+    .filter(function (e) { return meses.indexOf(tgMesDe_(e)) >= 0; });
+  docs.sort(function (a, b) { return tgDiaDe_(a) - tgDiaDe_(b); });
+  var tot = {}, add = function (mes, grupo, k, v) { tot[mes] = tot[mes] || { total: 0, n: 0 }; var g = tot[mes][grupo] = tot[mes][grupo] || {}; g[k] = (g[k] || 0) + v; };
+  var lineas = docs.map(function (e) {
+    var mes = tgMesDe_(e), v = Number(e.importe) || 0;
+    tot[mes] = tot[mes] || { total: 0, n: 0 }; tot[mes].total += v; tot[mes].n++;
+    add(mes, "cuenta", e.cuentaContable || "SIN CUENTA", v);
+    add(mes, "origen", e.cuentaOrigen || "SIN CUENTA DE ORIGEN", v);
+    add(mes, "persona", String(e.atencion || "SIN NOMBRE"), v);
+    return [e.nroGasto || "", e.fecha || "", pasFmt_(v), e.cuentaContable || "", e.cuentaOrigen || "", e.proveedor || "",
+      String(e.detalle || "").replace(/\s+/g, " ").slice(0, 90), e.tipoPago || "", e.atencion || "", e.nroFactura || ""].join(" | ");
+  });
+  var fmtG = function (g) { return Object.keys(g || {}).sort(function (a, b) { return g[b] - g[a]; }).map(function (k) { return "  - " + k + ": Bs " + pasFmt_(g[k]); }).join("\n"); };
+  var resumen = meses.map(function (mes) {
+    var t = tot[mes]; if (!t) return "MES " + mes + ": sin gastos";
+    return "MES " + mes + ": total Bs " + pasFmt_(t.total) + " en " + t.n + " gastos\n Por cuenta contable:\n" + fmtG(t.cuenta) +
+      "\n Por cuenta de origen:\n" + fmtG(t.origen) + "\n Por persona que lo anotó:\n" + fmtG(t.persona);
+  }).join("\n\n");
+  var txt = "MESES INCLUIDOS: " + meses.join(", ") + "\n\nTOTALES YA CALCULADOS (úsalos para responder sumas):\n" + resumen +
+    "\n\nCUENTAS CONTABLES QUE EXISTEN: " + tgCuentas_().join(", ") +
+    "\nCUENTAS DE ORIGEN: " + tgOrigenes_().join(", ") +
+    "\n\nDETALLE DE GASTOS (N° | fecha | importe Bs | cuenta contable | sale de | proveedor | detalle | forma de pago | anotado por | N° factura):\n" + lineas.join("\n");
+  if (txt.length < 95000) { try { cache.put("tgia_ctx", txt, 600); } catch (e) {} }
+  return txt;
+}
+function tgIASistema_(yo) {
+  var ahora = Utilities.formatDate(new Date(), "America/La_Paz", "dd/MM/yyyy HH:mm");
+  return "Eres el asistente del bot de Egresos (gastos) de CONTAX, una consultora contable de Santa Cruz, Bolivia. " +
+    "Te escribe " + (yo && yo.nombre ? yo.nombre : "alguien del equipo") + ". Hoy es " + ahora + " (hora de Bolivia).\n" +
+    "REGLAS:\n- Responde en español simple, corto y directo (máximo 15 líneas, salvo que pidan el detalle).\n" +
+    "- Usa SOLO los datos de abajo. No inventes gastos ni montos. Si el dato no está (otro mes, ingresos, clientes), dilo y sugiere /excel, /resumen o el Panel.\n" +
+    "- Para totales usa los TOTALES YA CALCULADOS. Si tienes que sumar gastos sueltos, suma con cuidado y nombra los N° de gasto que sumaste.\n" +
+    "- Montos en Bs con formato 1.234,50. Fechas dd/mm/aaaa.\n" +
+    "- Sin tablas ni títulos con #. Para listas usa «• ». Pon en **negrita** solo las cifras importantes.\n" +
+    "- No puedes registrar, cambiar ni anular gastos. Si lo piden, explica: mandar la foto del comprobante, escribir «gasto 35 taxi» en el grupo (o «35 taxi» en privado), o el botón 🗑 Anular del gasto.\n" +
+    "- Si ves algo raro (gasto muy alto, posible repetido, sin cuenta contable), puedes mencionarlo en una línea.\n\n" +
+    "DATOS:\n" + tgIADatos_();
+}
+function tgIAHtml_(t) {
+  var s = tgEsc_(String(t || "").replace(/^#{1,6}\s*/gm, "").replace(/^\s*[-*]\s+/gm, "• "));
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  if (s.length > 3800) s = s.slice(0, 3800).replace(/<[^>]*$/, "") + "…";
+  return s;
+}
+// Prueba desde el editor: muestra en el registro la respuesta, sin mandar nada a Telegram
+function tgIAProbar() {
+  var r = tgIAPreguntar_(tgIASistema_({ nombre: "Prueba" }), [{ role: "user", content: "¿Cuánto gastamos este mes y en qué cuenta se gastó más? Compáralo con el mes pasado." }]);
+  console.log(r.ok ? "[" + r.ia + "]\n" + r.texto : "ERROR: " + r.error);
+  var r2 = tgIAPreguntar_(tgIASistema_({ nombre: "Prueba" }), [{ role: "user", content: "¿Cuál fue el gasto más alto de este mes?" }]);
+  console.log(r2.ok ? "[" + r2.ia + "]\n" + r2.texto : "ERROR: " + r2.error);
 }
 
 // ---------- Puente 83 · Aviso de gasto repetido ----------
