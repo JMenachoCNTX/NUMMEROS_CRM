@@ -202,6 +202,12 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ----- Presupuesto (Finanzas → Presupuesto, v201) -----
+    // Costos fijos, deudas, créditos y compras: solo admin y supervisor.
+    match /presupuesto/{id} {
+      allow read, write: if isSup();
+    }
+
     // ----- Aviso emergente del Portal del Cliente (v121) -----
     // Lo lee cualquiera: el Portal del Cliente no inicia sesión en Firebase y es solo una imagen de publicidad.
     // Solo el administrador lo crea, cambia o borra (Panel → Comunicados).

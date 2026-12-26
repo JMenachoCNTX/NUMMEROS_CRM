@@ -3,10 +3,10 @@
 //  VERSIÓN 1  ·  2026-09-07
 //  Presencia · Reportes · Clientes · Base de Datos (Google Sheets) · IA
 // ============================================================
-const APP_VERSION = "200";
+const APP_VERSION = "201";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, increment, FieldPath, query, where, orderBy, limit, startAfter, documentId, onSnapshot, runTransaction, deleteField } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 if (!window.APP_CONFIG || !window.APP_CONFIG.firebase) {
   document.body.innerHTML = '<div style="color:#fff;font-family:sans-serif;padding:40px">Falta config.js con los datos de Firebase.</div>';
@@ -254,7 +254,7 @@ el("agentLogout").onclick = () =>signOut(auth);
 // Secciones del menú (apartados) y las pestañas (views) que contienen
 const NAV_SECTIONS = [
   { key: "portal",   label: "PORTAL",          views: ["inicio", "dashboard", "basedatos", "comunicados", "ficha", "tarifas", "calendario", "sistemas"] },
-  { key: "finanzas", label: "FINANZAS",        views: ["recepcion", "pasarela", "arqueo", "egresos", "repfinanzas"] },
+  { key: "finanzas", label: "FINANZAS",        views: ["recepcion", "pasarela", "arqueo", "egresos", "presupuesto", "repfinanzas"] },
   { key: "listas",   label: "LISTAS",          views: ["control", "declaraciones", "tramites", "riders", "eeff", "facturacion"] },
   { key: "crm",      label: "CRM",             views: ["bandeja", "respuestas"] },
   { key: "reportes", label: "REPORTES",        views: ["presence", "historial", "reports"] },
@@ -262,7 +262,7 @@ const NAV_SECTIONS = [
 ];
 const VIEW_LABELS = {
   inicio: "Inicio", dashboard: "Dashboard", basedatos: "Clientes", comunicados: "Comunicados", ficha: "Ficha del cliente", tarifas: "Tarifas y Suscripciones", calendario: "Calendario", sistemas: "Sistemas",
-  recepcion: "Recepción", pasarela: "Pasarela de pagos", arqueo: "Arqueo", egresos: "Egresos", repfinanzas: "Reportes financieros",
+  recepcion: "Recepción", pasarela: "Pasarela de pagos", arqueo: "Arqueo", egresos: "Egresos", presupuesto: "Presupuesto", repfinanzas: "Reportes financieros",
   control: "Control del mes", declaraciones: "Declaraciones", tramites: "Trámites", riders: "Riders nuevos", eeff: "Estados Fin. (EEFF)", facturacion: "Facturación",
   bandeja: "Bandeja", respuestas: "Respuestas",
   presence: "Presencia", historial: "Historial", reports: "Reportes",
@@ -285,7 +285,7 @@ function roleViewsFor(role) {
   if (custom && Array.isArray(custom)) return custom;
   return DEFAULT_ROLE_VIEWS[role] || [];
 }
-function canSeeView(v) { if (!ME) return false; if (v === "comunicados") return isAdmin(); if (v === "riders" && !(ROLE_VIEWS && ROLE_VIEWS[ME.role] && ROLE_VIEWS[ME.role].indexOf("riders") >= 0)) return canSeeView("tramites"); if (ME.role === "admin" || v === "sistemas") return true; return roleViewsFor(ME.role).indexOf(v) >= 0; }
+function canSeeView(v) { if (!ME) return false; if (v === "comunicados" || v === "presupuesto") return isAdmin(); if (v === "riders" && !(ROLE_VIEWS && ROLE_VIEWS[ME.role] && ROLE_VIEWS[ME.role].indexOf("riders") >= 0)) return canSeeView("tramites"); if (ME.role === "admin" || v === "sistemas") return true; return roleViewsFor(ME.role).indexOf(v) >= 0; }
 function isAdmin() { return !!(ME && (ME.role === "admin" || ME.role === "supervisor")); }
 // Corregir el período o eliminar recepciones: admin/supervisor, o quien el admin habilitó en Usuarios (v119)
 let RECEP_PERM = {};
@@ -682,6 +682,7 @@ function switchView(v, btn) {
   if (v === "sistemas") renderSistemas();
   if (v === "arqueo") renderArqueo();
   if (v === "egresos") renderEgresos();
+  if (v === "presupuesto") renderPresupuesto();
   if (v === "repfinanzas") renderRepFinanzas();
   if (v === "presence") renderPresence();
   if (v === "historial") renderHistorial();
@@ -4731,6 +4732,17 @@ async function registrarEgreso() {
     egComprobante = null; egCompData = null;
     await egLoad(); paintEgresos();
   } catch (e) { btn.disabled = false; btn.textContent = "Registrar egreso"; msg.className = "msg err"; msg.textContent = "Error: " + (e.code || e.message); }
+}
+
+// ---------- PRESUPUESTO (v201) · la pantalla y los cálculos están en presupuesto.js ----------
+async function renderPresupuesto() {
+  const root = el("v-presupuesto");
+  let m; try { m = await import("./presupuesto.js?v=" + APP_VERSION); }
+  catch (e) { root.innerHTML = `<h1>Presupuesto</h1><p class="msg err">No se pudo abrir el presupuesto. Recarga la página.</p>`; return; }
+  await m.render({
+    root, db, escape, money, quien: () => (ME && (ME.name || ME.email)) || "", cuentas: async () => recListas(await loadConfigDoc()).cuentas,
+    fs: { collection, doc, getDocs, setDoc, updateDoc, deleteDoc, query, where, serverTimestamp, FieldPath, deleteField }
+  });
 }
 
 // ---------- DASHBOARD ----------
