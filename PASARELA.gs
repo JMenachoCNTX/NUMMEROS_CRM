@@ -2119,10 +2119,22 @@ function sistemaIA_(d) {
       if (!k.gemini) return { ok: false, error: "falta_gemini" };
       return { ok: true, texto: sistemaIAGemini_(k, system, msgs, d.archivo) };
     }
-    if (k.deepseek) return { ok: true, texto: sistemaIADeepseek_(k.deepseek, system, msgs, maxTok) };
-    if (k.gemini) return { ok: true, texto: sistemaIAGemini_(k, system, msgs, null) };
-    return { ok: false, error: "faltan_keys" };
   } catch (err) { return { ok: false, error: String(err && err.message || err) }; }
+  // Puente 87: texto → DeepSeek o Gemini (d.prefer elige cuál va primero); si una falla, responde la otra.
+  var orden = [];
+  if (k.deepseek) orden.push("deepseek");
+  if (k.gemini) orden.push("gemini");
+  if (!orden.length) return { ok: false, error: "faltan_keys" };
+  if (d.prefer === "gemini") orden.reverse();
+  var errores = [];
+  for (var i = 0; i < orden.length; i++) {
+    try {
+      var t = orden[i] === "deepseek" ? sistemaIADeepseek_(k.deepseek, system, msgs, maxTok) : sistemaIAGemini_(k, system, msgs, null);
+      if (String(t || "").trim()) return { ok: true, texto: t, ia: orden[i] };
+      errores.push(orden[i] + ": respuesta vacía");
+    } catch (err) { errores.push(String(err && err.message || err)); }
+  }
+  return { ok: false, error: errores.join(" · ") };
 }
 function sistemaIADeepseek_(key, system, msgs, maxTok) {
   var body = { model: "deepseek-chat", max_tokens: maxTok, messages: (system ? [{ role: "system", content: system }] : []).concat(msgs) };
