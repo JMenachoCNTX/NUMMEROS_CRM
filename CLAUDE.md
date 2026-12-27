@@ -37,6 +37,7 @@ CONTAX (estudio contable, Santa Cruz) con la marca NUMMEROS by CONTAX.
 - **Reglas:** copiar `firestore-rules-COMPLETO.txt` y pegarlo en Firebase → `crm-contax` → Firestore → Reglas → Publicar.
 - **Apps Script:** pegar `PUENTE-RECIBOS.gs`, `PASARELA.gs` y `appsscript.json` en el proyecto de script y crear
   **Implementar → Gestionar implementaciones → Nueva versión** (así la URL `/exec` no cambia). Esa misma URL la usan CONTROL y `pagos-config.js`.
+- **Publicador (27/12/2026, preferido; no necesita la Mac):** Apps Script y reglas se publican desde GitHub con el repo privado `ROBOTS-NUMMEROS` (README → Publicador): subir aquí el cambio a `main` y luego poner en `publicar/pedido.json` `scripts: ["panel"]` o `reglas: ["crm-contax"]`. Pegar a mano queda solo como respaldo. Reglas: siempre con el «sí» de Jhonny.
 - **Versiones:** el commit empieza con "vNN: ..." (hoy v195; puente versión 80, publicada el 15/12/2026). Al subir versión se cambia `APP_VERSION` en `app.js` y el
   "vNN" y `?v=NN` en `index.html` (para que el navegador no use la copia vieja). `APP_VERSION` de `config.js` está desactualizado.
 
