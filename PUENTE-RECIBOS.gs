@@ -34,6 +34,10 @@ function doGet(e) {
     var q; try { q = MailApp.getRemainingDailyQuota(); } catch (err) { q = "no disponible: " + err.message; }
     return ContentService.createTextOutput(JSON.stringify({ correosRestantesHoy: q })).setMimeType(ContentService.MimeType.JSON);
   }
+  // Widget del iPhone: solo cantidades y totales (PASARELA.gs → wgSalida_)
+  if (e && e.parameter && e.parameter.widget === "1") {
+    return ContentService.createTextOutput(JSON.stringify(wgSalida_())).setMimeType(ContentService.MimeType.JSON);
+  }
   return ContentService.createTextOutput("PUENTE DE RECIBOS CONTAX activo. Usa POST para enviar una Orden de Recepción.")
     .setMimeType(ContentService.MimeType.TEXT);
 }

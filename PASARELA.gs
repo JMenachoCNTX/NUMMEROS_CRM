@@ -2801,6 +2801,7 @@ function tgRevisar() {
       catch (e) { console.error(e); try { tgEnviar_((u.message || (u.callback_query || {}).message || {}).chat.id, "⚠️ No pude hacerlo: " + tgEsc_(e.message || e) + "\nInténtalo de nuevo o hazlo en el Panel."); } catch (e2) {} }
     });
     try { tgDiarioSiToca_(); } catch (e) { console.error(e); }
+    try { wgMantener_(); } catch (e) { console.error(e); }   // totales del widget del iPhone (puente 88)
   } finally { cache.remove("tg_corriendo"); }
 }
 function tgComandos_(token) {
@@ -3981,4 +3982,125 @@ function rrhhHandle_(d) {
 function probarAccesoRRHH() {
   var r = ctrlItk_(RRHH_PROYECTO, "accounts:lookup", { email: ["info@contaxbolivia.com"] });
   Logger.log("rrhh-nummeros: acceso correcto (" + ((r.users || []).length) + " cuenta con ese correo)");
+}
+
+/**********************************************************************
+ * WIDGET DEL IPHONE (puente 88) — solo cantidades y totales en Bs, sin nombres ni NIT.
+ * wgMantener_ (lo llama tgRevisar) recalcula cada 10 min y deja el resultado en la propiedad WG_RES;
+ * doGet ?widget=1 solo lo devuelve: abrir el enlace muchas veces no gasta lecturas de Firebase.
+ * Recepciones: lectura completa cada 6 h y, entre medio, solo lo cambiado (_upd). Facturas de Yango: cada 4 h.
+ **********************************************************************/
+var WG = { cadaMin: 10, completoH: 6, facturasH: 4 };
+function wgSalida_() {
+  var t = PropertiesService.getScriptProperties().getProperty("WG_RES");
+  return t ? JSON.parse(t) : { ok: false, error: "sin_datos" };
+}
+function wgMesBO_(iso) { var t = Date.parse(iso || ""); return isNaN(t) ? "" : new Date(t - 4 * 3600e3).toISOString().slice(0, 7); }
+function wgDiaBO_(iso) { var t = Date.parse(iso || ""); return isNaN(t) ? "" : new Date(t - 4 * 3600e3).toISOString().slice(0, 10); }
+function wgMantener_() {
+  var p = PropertiesService.getScriptProperties(), ahora = Date.now();
+  if (ahora - Number(p.getProperty("WG_AT") || 0) < WG.cadaMin * 60e3) return;
+  p.setProperty("WG_AT", String(ahora));   // antes de calcular: si falla, espera otros 10 min
+  p.setProperty("WG_RES", JSON.stringify(wgCalcular_(ahora)));
+}
+function wgProbar() { console.log(JSON.stringify(wgCalcular_(Date.now()), null, 1)); }
+// Lee documentos con solo los campos necesarios; donde = filtros de fsFiltros_ o null (toda la colección)
+function wgLeer_(base, coll, campos, donde) {
+  var q = { from: [{ collectionId: coll }], select: { fields: campos.map(function (f) { return { fieldPath: f }; }) } };
+  if (donde) q.where = fsFiltros_(donde);
+  return (fsReq_(base + ":runQuery", "post", { structuredQuery: q }) || []).filter(function (x) { return x.document; })
+    .map(function (x) { var o = fsDec_(x.document.fields || {}); o._id = x.document.name.split("/").pop(); return o; });
+}
+// Igual que djEstado + djHecho del Panel («externo» = lo declaró el cliente: cuenta como hecha)
+function wgDjHecho_(r) {
+  if (["pendiente", "rcv", "falta_declarar", "terminado", "externo"].indexOf(r.dj_estado) >= 0) return r.dj_estado === "terminado" || r.dj_estado === "externo";
+  return !!(r.dj_fechaDeclaracion || r.dj_declaradoPor);
+}
+function wgRecepciones_(ahora, desde) {
+  var campos = ["tipo", "servicio", "servicioNombre", "detalleServicio", "periodoTipo", "periodoMes", "periodoAnio", "mesRecepcion", "fechaISO", "nit", "clienteNombre",
+    "clienteCelular", "eliminado", "pasarela.estado", "importe", "tipoPago", "dj_estado", "dj_fechaDeclaracion", "dj_declaradoPor"];
+  var c = pasCache_("wg_rec"), nuevo = !c || c.desde !== desde || ahora - c.full > WG.completoH * 3600e3;
+  if (nuevo) c = { desde: desde, full: ahora, r: {} };
+  var l = wgLeer_(fsBase_(), "recepciones", campos, nuevo ? [["fechaISO", "GREATER_THAN_OR_EQUAL", desde]] : [["_upd", "GREATER_THAN", c.sync - 600000]]);
+  l.forEach(function (r) {
+    delete c.r[r._id];
+    var e = r.pasarela && r.pasarela.estado;
+    if (r.eliminado || e === "revision" || e === "rechazado" || String(r.fechaISO || "") < desde) return;   // igual que recValida
+    var cat = bajaCat_(r), x = { f: r.fechaISO, c: cat, p: bajaPer_(r), v: r.tipoPago === "DEUDOR" ? 0 : Number(r.importe) || 0, h: cat === "declaracion" && wgDjHecho_(r) ? 1 : 0 };
+    if (cat === "facturacion" && r.tipoPago !== "DEUDOR") { x.n = bajaNit_(r.nit); x.t = String(r.clienteCelular || "").replace(/\D/g, "").slice(-8); x.m = String(r.clienteNombre || ""); }
+    c.r[r._id] = x;
+  });
+  c.sync = ahora;
+  pasCachePut_("wg_rec", c, 21600);
+  return Object.keys(c.r).map(function (k) { return c.r[k]; });
+}
+function wgCalcular_(ahora) {
+  var hoy = new Date(ahora - 4 * 3600e3).toISOString().slice(0, 10), mes = hoy.slice(0, 7), per = bajaPerMenos_(mes, 1);
+  var desde = new Date(Date.parse(per + "-01T04:00:00Z") - 15 * 86400e3).toISOString();   // incluye a quienes pagaron por adelantado
+  var recs = wgRecepciones_(ahora, desde);
+  var suma = function (l) { return { n: l.length, bs: Math.round(l.reduce(function (s, x) { return s + x.v; }, 0) * 100) / 100 }; };
+  var delDia = recs.filter(function (x) { return wgDiaBO_(x.f) === hoy; }), delMes = recs.filter(function (x) { return wgMesBO_(x.f) === mes; });
+  var decl = recs.filter(function (x) { return x.c === "declaracion" && x.p === per; }), fact = recs.filter(function (x) { return x.c === "facturacion" && x.p === mes; });
+  var cat = function (k) { return function (x) { return x.c === k; }; };
+  var egs = wgLeer_(fsBase_(), "egresos", ["importe"], [["fechaISO", "GREATER_THAN_OR_EQUAL", new Date(Date.parse(hoy + "T04:00:00Z")).toISOString()],
+    ["fechaISO", "LESS_THAN", new Date(Date.parse(hoy + "T04:00:00Z") + 86400e3).toISOString()]]).map(function (e) { return { v: Number(e.importe) || 0 }; });
+  var hechas = decl.filter(function (x) { return x.h; }).length, otros = delMes.filter(function (x) { return x.c !== "declaracion" && x.c !== "facturacion"; });
+  var facturas = null;
+  try { facturas = wgFacturas_(ahora, mes, fact); } catch (e) { console.warn("Widget, facturas: " + e); }
+  return { ok: true, at: new Date(ahora).toISOString(), dia: hoy, mes: mes, periodo: per,
+    hoy: { recepciones: suma(delDia), egresos: suma(egs) },
+    declaraciones: suma(decl), facturacion: suma(fact),
+    general: { total: suma(delMes), declaraciones: suma(delMes.filter(cat("declaracion"))), facturacion: suma(delMes.filter(cat("facturacion"))), otros: suma(otros) },
+    trabajo: { declaraciones: { hechas: hechas, pendientes: decl.length - hechas }, facturas: facturas } };
+}
+// Facturas de Yango de los suscriptores de facturación del mes, con la regla de Panel → Facturas pendientes (yfCargar):
+// pendientes = semanas por pagar o pagadas «con retención», sin factura vigente y no desistidas; emitidas = las de CONTAX en el mes.
+function wgFacturas_(ahora, mes, subs) {
+  var c = pasCache_("wg_fac");
+  if (!c || c.mes !== mes || c.subs !== subs.length || ahora - c.at > WG.facturasH * 3600e3) {
+    if (c && c.mes === mes && ahora - c.at < 3600e3) return c.v;   // si solo cambió la cantidad de suscriptores, como mucho 1 vez por hora
+    c = { mes: mes, subs: subs.length, at: ahora, v: wgFacturasLeer_(mes, subs) };
+    pasCachePut_("wg_fac", c, 21600);
+  }
+  return c.v;
+}
+function wgFacturasLeer_(mes, subs) {
+  var bdy = {}; try { bdy = ygMapaBDY_(); } catch (e) { console.warn("Widget, BDYango: " + e); }
+  var pal = function (t) { return bajaNorm_(t).split(/[^A-Z]+/).filter(function (w) { return w.length >= 3; }); };
+  var ids = {}, cels = {}, noms = [], ya = {};
+  subs.forEach(function (s) {
+    if (s.n) (bdy[s.n] || []).forEach(function (id) { ids[id] = 1; });
+    if (s.t && s.t.length === 8) cels[s.t] = 1;
+    if (s.m) noms.push(pal(s.m));
+  });
+  var esSub = function (id, nombre, cel) {
+    id = String(id); if (ya[id]) return true;
+    var c8 = String(cel || "").replace(/\D/g, "").slice(-8), p = pal(nombre);
+    var si = !!ids[id] || (c8.length === 8 && !!cels[c8]) || (p.length >= 2 && noms.some(function (n) { return p.every(function (w) { return n.indexOf(w) >= 0; }); }));
+    if (si) ya[id] = 1; return si;
+  };
+  var B = ygBase_(), facDe = {}, emi = {}, vistas = {}, pend = 0, emitidas = 0;
+  var sem = wgLeer_(B, "semanas", ["id", "nombre", "celular", "semana", "importe"], [["estado", "IN", ["pendiente", "en_planilla"]]]);
+  var fac = wgLeer_(B, "facturas", ["id", "nombre", "semanas", "estado", "origen", "subido"], null);
+  var hist = wgLeer_(B, "historialPagos", ["filas", "origen"], null);
+  wgLeer_(B, "emisionContax", ["id", "semana", "desistida"], null).forEach(function (x) { if (x.desistida) emi[x.id + "|" + x.semana] = 1; });
+  fac.forEach(function (f) {
+    if (f.estado === "anulada") return;
+    (f.semanas || []).forEach(function (sm) { var k = f.id + "|" + sm, a = facDe[k]; if (!a || String(f.subido || "") > String(a.subido || "")) facDe[k] = f; });
+  });
+  var fila = function (id, nombre, cel, semana, importe) {
+    var k = id + "|" + semana; if (vistas[k] || !(Number(importe) > 0)) return; vistas[k] = 1;
+    var f = facDe[k], tiene = f && (f.origen === "contax" || f.estado === "aprobada" || f.estado === "recibida");
+    if (!tiene && !emi[k] && esSub(id, nombre, cel)) pend++;
+  };
+  sem.forEach(function (x) { fila(x.id, x.nombre, x.celular, x.semana, x.importe); });
+  hist.forEach(function (x) {
+    var l = []; try { l = JSON.parse(x.filas || "[]"); } catch (e) {}
+    l.forEach(function (h) {
+      var n = typeof h[6] === "object" && h[6] ? String(h[6].numero || "") : String(h[6] == null ? "" : h[6]).trim();
+      if (x.origen === "hojaControl" || !n || /RETEN|FALTA/i.test(n)) fila(h[2], h[3], "", h[0], h[4]);
+    });
+  });
+  fac.forEach(function (f) { if (f.origen === "contax" && f.estado !== "anulada" && wgMesBO_(f.subido) === mes && esSub(f.id, f.nombre, "")) emitidas++; });
+  return { emitidas: emitidas, pendientes: pend };
 }
